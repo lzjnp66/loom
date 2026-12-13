@@ -34,6 +34,7 @@ namespace PenguinWall
         public Dictionary<string, string> Headers = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public string Error = "";
         public string BlockedHost = "";
+        public bool ChallengeRequired;
     }
 
     /// <summary>
@@ -51,6 +52,26 @@ namespace PenguinWall
 
         private static readonly Regex DefaultMediaUrlRegex = new Regex(
             @"(?:\.(?:m3u8|mp4|flv)(?:$|[?#]))|(?:/hls/.*\.m3u8)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex WrapperParserQueryRegex = new Regex(
+            @"(?:^|[?&])(?:url|v|play|src|link)=https?(?::\/\/|%3a%2f%2f)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex QueryFilenameMediaRegex = new Regex(
+            @"(?:^|[?&;])filename\*?=(?:UTF-8'')?[^&#""';\s]*\.(?:m3u8|mp4|flv|webm)(?:[&#""';\s]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ContentDispositionMediaRegex = new Regex(
+            @"\.(?:m3u8|mp4|flv|webm)(?:[""';\s]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HumanVerifyTitleRegex = new Regex(
+            @"(?:人机验证|安全验证|滑块验证|访问验证|Just a moment|Attention Required|Verify you are human|Checking your browser|One more step)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex NonVideoExtRegex = new Regex(
+            @"\.(?:html?|php|aspx?|jsp|js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|json|xml|txt)(?:$|[?#])",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         private readonly Dispatcher _dispatcher;
@@ -204,9 +225,9 @@ namespace PenguinWall
             string ct = NormalizeMediaType(contentType);
             if (ct.Length == 0) return false;
             return ct.Contains("mpegurl")
-                || ct == "video/mp4"
-                || ct == "video/x-flv"
-                || ct == "video/webm";
+                || ct.StartsWith("video/", StringComparison.Ordinal)
+                || ct == "application/mp4"
+                || ct == "application/dash+xml";
         }
 
         public static bool IsDisallowedContentType(string contentType)
@@ -248,6 +269,47 @@ namespace PenguinWall
             return string.Equals(sa, sb, StringComparison.Ordinal);
         }
 
+        public static bool IsWrapperParserUrl(string url)
+        {
+            string u = (url ?? "").Trim();
+            if (u.IndexOf('?') < 0) return false;
+            return WrapperParserQueryRegex.IsMatch(u);
+        }
+
+        public static bool HasMediaContentDisposition(string contentDisposition)
+        {
+            string cd = (contentDisposition ?? "").Trim();
+            if (cd.Length == 0) return false;
+            return ContentDispositionMediaRegex.IsMatch(cd);
+        }
+
+        public static bool IsHumanVerifyTitle(string title)
+        {
+            string t = (title ?? "").Trim();
+            if (t.Length == 0) return false;
+            return HumanVerifyTitleRegex.IsMatch(t);
+        }
+
+        public static bool IsLargeRangeMediaStream(int statusCode, string contentType, bool hasRangeReq, string contentRange)
+        {
+            if (statusCode != 206 || !hasRangeReq || IsDisallowedContentType(contentType)) return false;
+            string ct = NormalizeMediaType(contentType);
+            bool allowCt = ct.Length == 0
+                || ct == "application/octet-stream"
+                || ct == "binary/octet-stream"
+                || ct.StartsWith("video/", StringComparison.Ordinal);
+            if (!allowCt) return false;
+
+            string cr = (contentRange ?? "").Trim();
+            int slash = cr.LastIndexOf('/');
+            if (slash < 0 || slash + 1 >= cr.Length) return false;
+            string totalPart = cr.Substring(slash + 1).Trim();
+            long totalSize;
+            if (!long.TryParse(totalPart, NumberStyles.Integer, CultureInfo.InvariantCulture, out totalSize))
+                return false;
+            return totalSize >= 1024L * 1024L;
+        }
+
         public static bool MatchesMediaUrl(string url, string contentType, string matchPattern)
         {
             if (IsDisallowedContentType(contentType))
@@ -267,7 +329,22 @@ namespace PenguinWall
                 }
                 catch (Exception) { }
             }
-            return DefaultMediaUrlRegex.IsMatch(pathUrl);
+            if (DefaultMediaUrlRegex.IsMatch(pathUrl))
+                return true;
+
+            if (!IsWrapperParserUrl(u))
+            {
+                if (!string.IsNullOrEmpty(matchPattern))
+                {
+                    try
+                    {
+                        if (Regex.IsMatch(u, matchPattern, RegexOptions.IgnoreCase)) return true;
+                    }
+                    catch (Exception) { }
+                }
+                if (QueryFilenameMediaRegex.IsMatch(u)) return true;
+            }
+            return false;
         }
 
         public static bool LooksLikeM3u8Bytes(byte[] bytes)
@@ -303,19 +380,23 @@ namespace PenguinWall
         {
             return "(function(){if(window.__pwSniffInjected)return;window.__pwSniffInjected=true;"
                 + "var sent={};"
-                + "function report(u){if(!u||typeof u!=='string')return;var s=u.trim();"
+                + "function postHost(s,fv){try{if(window.chrome&&window.chrome.webview){window.chrome.webview.postMessage(JSON.stringify({__pwSniffUrl:s,fromVideo:!!fv}));return true;}}catch(e){}return false;}"
+                + "if(window===window.top){window.addEventListener('message',function(ev){try{var d=ev&&ev.data;if(d&&d.__pwSniffBridge===1&&d.__pwSniffUrl)postHost(d.__pwSniffUrl,d.fromVideo);}catch(e){}});}"
+                + "function report(u,fv){if(!u||typeof u!=='string')return;var s=u.trim();"
                 + "if(!/^https?:\\/\\//i.test(s)||sent[s])return;sent[s]=1;"
-                + "try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(JSON.stringify({__pwSniffUrl:s}));}catch(e){}}"
+                + "if(!postHost(s,fv)){try{if(window!==window.top&&window.top)window.top.postMessage({__pwSniffBridge:1,__pwSniffUrl:s,fromVideo:!!fv},'*');}catch(e){}}}"
+                + "function scanVid(v){try{if(v.currentSrc)report(v.currentSrc,true);if(v.src)report(v.src,true);"
+                + "var srcs=v.querySelectorAll('source');for(var j=0;j<srcs.length;j++){if(srcs[j].src)report(srcs[j].src,true);}}catch(e){}}"
                 + "function poke(){try{"
                 + "var vids=document.querySelectorAll('video');"
-                + "for(var i=0;i<vids.length;i++){var v=vids[i];try{v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}"
-                + "if(v.currentSrc)report(v.currentSrc);if(v.src)report(v.src);"
-                + "var srcs=v.querySelectorAll('source');for(var j=0;j<srcs.length;j++){if(srcs[j].src)report(srcs[j].src);}}"
+                + "for(var i=0;i<vids.length;i++){var v=vids[i];"
+                + "if(!v.__pwBound){v.__pwBound=true;var fn=(function(el){return function(){scanVid(el);};})(v);v.addEventListener('loadedmetadata',fn);v.addEventListener('play',fn);v.addEventListener('loadstart',fn);}"
+                + "try{v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}scanVid(v);}"
                 + "var btns=document.querySelectorAll('.dplayer-play-icon,.art-state,.vjs-big-play-button,.plyr__control--overlaid,.xgplayer-start,[class*=\"play-btn\"],button[aria-label*=\"Play\"],button[aria-label*=\"播放\"]');"
                 + "for(var k=0;k<btns.length;k++){try{btns[k].click();}catch(e){}}"
                 + "}catch(e){}}"
                 + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',poke);"
-                + "setTimeout(poke,400);setTimeout(poke,1400);setTimeout(poke,3000);"
+                + "setTimeout(poke,400);setTimeout(poke,1400);setTimeout(poke,3000);setTimeout(poke,5000);"
                 + "})();";
         }
 
@@ -423,8 +504,15 @@ namespace PenguinWall
             }
 
             string firstBlockedHost = "";
+            int reqCount = 0;
+            int respCount = 0;
+            string lastTitle = "";
+            string lastNavInfo = "";
+            List<string> diagSamples = new List<string>();
+            bool challengeNotified = false;
             try
             {
+                Log.Write("video: sniff start " + startUri.Host + startUri.AbsolutePath + " (source=" + sourceId + ", timeout=" + timeoutMs + "ms)");
                 CoreWebView2Environment env = await WebWallpaper.Environment();
                 if (_disposed || gen != _activeGen) return;
 
@@ -460,6 +548,53 @@ namespace PenguinWall
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
                 try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildAutoPlayProbeScript()); } catch (Exception) { }
 
+                Action checkHumanVerifyTitle = delegate
+                {
+                    if (gen != _activeGen || _completingGen == gen || challengeNotified) return;
+                    string curTitle = "";
+                    try { curTitle = (core.DocumentTitle ?? "").Trim(); } catch (Exception) { }
+                    if (curTitle.Length > 0) lastTitle = curTitle;
+                    if (!IsHumanVerifyTitle(curTitle)) return;
+
+                    challengeNotified = true;
+                    string capturedTitle = curTitle;
+                    DispatcherTimer chTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
+                    chTimer.Interval = TimeSpan.FromMilliseconds(3500);
+                    chTimer.Tick += delegate
+                    {
+                        chTimer.Stop();
+                        if (gen != _activeGen || _completingGen == gen) return;
+                        string latestTitle = "";
+                        try { latestTitle = (core.DocumentTitle ?? "").Trim(); } catch (Exception) { }
+                        if (latestTitle.Length > 0) lastTitle = latestTitle;
+                        if (IsHumanVerifyTitle(latestTitle))
+                        {
+                            Log.Write("video: sniff challenge detected (source=" + sourceId + ", title=" + latestTitle + ")");
+                            Complete(gen, new VideoSniffResult
+                            {
+                                ReqId = reqId,
+                                Ok = false,
+                                ChallengeRequired = true,
+                                Error = "播放页触发人机验证（" + capturedTitle + "），请点击「人工过盾并重试」"
+                            });
+                        }
+                    };
+                    chTimer.Start();
+                };
+
+                core.DocumentTitleChanged += delegate(object sender, object args)
+                {
+                    if (gen != _activeGen || _completingGen == gen) return;
+                    checkHumanVerifyTitle();
+                };
+
+                core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
+                {
+                    if (gen != _activeGen || _completingGen == gen) return;
+                    lastNavInfo = (e.IsSuccess ? "ok" : "fail:" + e.WebErrorStatus) + " http=" + e.HttpStatusCode;
+                    checkHumanVerifyTitle();
+                };
+
                 core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
                 {
                     e.Handled = true;
@@ -490,6 +625,7 @@ namespace PenguinWall
                 core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
                 {
                     if (gen != _activeGen) return;
+                    reqCount++;
                     string url = e.Request != null ? e.Request.Uri : "";
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
@@ -528,6 +664,7 @@ namespace PenguinWall
                 core.WebResourceResponseReceived += delegate(object sender, CoreWebView2WebResourceResponseReceivedEventArgs e)
                 {
                     if (gen != _activeGen || _completingGen == gen) return;
+                    respCount++;
                     string url = e.Request != null ? e.Request.Uri : "";
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
@@ -543,6 +680,8 @@ namespace PenguinWall
                         return;
 
                     string ct = "";
+                    string contentDisposition = "";
+                    string contentRange = "";
                     long contentLength = -1;
                     try
                     {
@@ -550,6 +689,10 @@ namespace PenguinWall
                         {
                             if (e.Response.Headers.Contains("Content-Type"))
                                 ct = e.Response.Headers.GetHeader("Content-Type") ?? "";
+                            if (e.Response.Headers.Contains("Content-Disposition"))
+                                contentDisposition = e.Response.Headers.GetHeader("Content-Disposition") ?? "";
+                            if (e.Response.Headers.Contains("Content-Range"))
+                                contentRange = e.Response.Headers.GetHeader("Content-Range") ?? "";
                             if (e.Response.Headers.Contains("Content-Length"))
                             {
                                 long parsedLen;
@@ -560,17 +703,31 @@ namespace PenguinWall
                     }
                     catch (Exception) { }
 
+                    bool isNonMedia = nonMediaUrls.Contains(url);
+                    if (!isNonMedia && diagSamples.Count < 15)
+                    {
+                        diagSamples.Add(statusCode + "|" + NormalizeMediaType(ct) + "|" + host + resUri.AbsolutePath);
+                    }
+
                     if (IsSamePageWithoutFragment(url, startUri.ToString()) && !IsMediaContentType(ct))
                         return;
 
+                    bool hasRangeReq = false;
+                    try { hasRangeReq = e.Request != null && e.Request.Headers != null && e.Request.Headers.Contains("Range"); }
+                    catch (Exception) { }
+
                     Dictionary<string, string> captured = ExtractCapturedHeaders(e.Request != null ? e.Request.Headers : null, req.Headers);
-                    if (MatchesMediaUrl(url, ct, matchPattern))
+                    bool matchedByUrl = MatchesMediaUrl(url, ct, matchPattern);
+                    bool matchedByCd = !IsDisallowedContentType(ct) && HasMediaContentDisposition(contentDisposition);
+                    bool matchedByRange = !isNonMedia && IsLargeRangeMediaStream(statusCode, ct, hasRangeReq, contentRange);
+                    if (matchedByUrl || matchedByCd || matchedByRange)
                     {
-                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, url, ct, statusCode, captured, allowedHosts);
+                        string effCt = !string.IsNullOrEmpty(ct) ? ct : (matchedByRange ? "video/mp4" : "");
+                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, url, effCt, statusCode, captured, allowedHosts);
                         return;
                     }
 
-                    if (!IsSamePageWithoutFragment(url, startUri.ToString()) && ShouldProbeM3u8Body(url, ct, contentLength, nonMediaUrls.Contains(url)))
+                    if (!IsSamePageWithoutFragment(url, startUri.ToString()) && ShouldProbeM3u8Body(url, ct, contentLength, isNonMedia))
                     {
                         ProbeM3u8ResponseAsync(gen, core, reqId, sourceId, url, statusCode, e.Response, captured, allowedHosts);
                     }
@@ -587,14 +744,20 @@ namespace PenguinWall
                         Dictionary<string, object> obj = ser.DeserializeObject(rawMsg) as Dictionary<string, object>;
                         if (obj == null || !obj.ContainsKey("__pwSniffUrl") || obj["__pwSniffUrl"] == null) return;
                         string sniffUrl = Convert.ToString(obj["__pwSniffUrl"], CultureInfo.InvariantCulture).Trim();
+                        bool fromVideo = obj.ContainsKey("fromVideo") && obj["fromVideo"] is bool && (bool)obj["fromVideo"];
                         Uri mediaUri;
                         if (!Uri.TryCreate(sniffUrl, UriKind.Absolute, out mediaUri) || !IsNetworkScheme(mediaUri)) return;
                         string host = NormalizeHost(mediaUri.Host);
                         if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts)) return;
-                        if (!MatchesMediaUrl(sniffUrl, "", matchPattern)) return;
+                        bool directMatch = MatchesMediaUrl(sniffUrl, "", matchPattern);
+                        bool videoElementFallback = fromVideo
+                            && !IsSamePageWithoutFragment(sniffUrl, startUri.ToString())
+                            && !IsWrapperParserUrl(sniffUrl)
+                            && !NonVideoExtRegex.IsMatch(StripQueryAndFragment(sniffUrl));
+                        if (!directMatch && !videoElementFallback) return;
                         Dictionary<string, string> captured = ExtractCapturedHeaders(null, req.Headers);
                         if (!captured.ContainsKey("Referer")) captured["Referer"] = startUri.ToString();
-                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, sniffUrl, "", 200, captured, allowedHosts);
+                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, sniffUrl, fromVideo && !directMatch ? "video/mp4" : "", 200, captured, allowedHosts);
                     }
                     catch (Exception) { }
                 };
@@ -605,6 +768,7 @@ namespace PenguinWall
                 {
                     timer.Stop();
                     if (gen != _activeGen) return;
+                    Log.Write("video: sniff timeout (" + timeoutMs + "ms, source=" + sourceId + ", title=" + lastTitle + ", nav=" + lastNavInfo + ", reqs=" + reqCount + ", resps=" + respCount + ", samples=" + string.Join("; ", diagSamples.ToArray()) + ")");
                     string err = string.IsNullOrEmpty(firstBlockedHost)
                         ? "网页嗅探超时（" + (timeoutMs / 1000) + " 秒内未捕获到媒体流）"
                         : "网页嗅探超时，且已拦截越界域名：" + firstBlockedHost;
@@ -619,17 +783,36 @@ namespace PenguinWall
                 _timer = timer;
                 timer.Start();
 
+                List<string> hdrLines = new List<string>();
                 if (req.Headers != null && req.Headers.Count > 0)
                 {
-                    List<string> hdrLines = new List<string>();
                     foreach (KeyValuePair<string, string> kv in req.Headers)
                     {
-                        if (!string.IsNullOrEmpty(kv.Key) && kv.Value != null)
-                            hdrLines.Add(kv.Key + ": " + kv.Value);
+                        string hk = (kv.Key ?? "").Trim();
+                        if (hk.Length == 0 || kv.Value == null) continue;
+                        if (string.Equals(hk, "Host", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(hk, "Connection", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(hk, "Content-Length", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(hk, "Transfer-Encoding", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(hk, "Accept-Encoding", StringComparison.OrdinalIgnoreCase))
+                            continue;
+                        if (string.Equals(hk, "Cookie", StringComparison.OrdinalIgnoreCase) && kv.Value.Trim().Length == 0)
+                            continue;
+                        hdrLines.Add(hk + ": " + kv.Value);
                     }
-                    CoreWebView2WebResourceRequest navReq = env.CreateWebResourceRequest(
-                        startUri.ToString(), "GET", null, string.Join("\r\n", hdrLines.ToArray()));
-                    core.NavigateWithWebResourceRequest(navReq);
+                }
+                if (hdrLines.Count > 0)
+                {
+                    try
+                    {
+                        CoreWebView2WebResourceRequest navReq = env.CreateWebResourceRequest(
+                            startUri.ToString(), "GET", null, string.Join("\r\n", hdrLines.ToArray()));
+                        core.NavigateWithWebResourceRequest(navReq);
+                    }
+                    catch (Exception)
+                    {
+                        core.Navigate(startUri.ToString());
+                    }
                 }
                 else
                 {

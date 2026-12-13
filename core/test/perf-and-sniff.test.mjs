@@ -458,6 +458,12 @@ test('SNIFF-1: allowSourceHost / /v1/video/sources/allow-host 与播放器一键
         if (url.includes('/v1/video/session')) {
           return { status: 200, text: async () => JSON.stringify({ ok: true, sessionId: 's-new', proxyPath: '/v1/video/hls?sid=s-new', isHls: true }) };
         }
+        if (url.includes('/v1/video/shield')) {
+          return { status: 200, text: async () => JSON.stringify({ ok: true, sourceId: parsedBody && parsedBody.sourceId }) };
+        }
+        if (url.includes('/v1/video/play')) {
+          return { status: 200, text: async () => JSON.stringify({ ok: false, error: 'shield-retry-triggered' }) };
+        }
         return { status: 200, text: async () => '{}' };
       },
     };
@@ -498,6 +504,31 @@ test('SNIFF-1: allowSourceHost / /v1/video/sources/allow-host 与播放器一键
     assert.equal(sessCall.body.url, 'https://cdn.player.example/stream.m3u8');
     assert.equal(sessCall.body.headers.Cookie, 'tk=1');
     assert.equal(PW.ui.video.sessionId, 's-new');
+
+    // 4. 嗅探触发人机验证 -> 展示人工过盾按钮 -> 点击调用 /v1/video/shield 并重播
+    PW.ui.video.detail = { sourceId: 'kk-sniff', detailId: '1', name: '测试剧', episodes: [[{ name: '第1集', url: 'https://www.kk.example/play/1-1.html' }]] };
+    PW.ui.video.lineIndex = 0;
+    PW.ui.video.epIndex = 0;
+    PW.ui.video.sniffReqId = 'req-ch';
+    PW.ui.video.sniffPageUrl = 'https://www.kk.example/play/1-1.html';
+    PW.ui.video.sniffing = true;
+    PW.handleVideoSniffResult({
+      reqId: 'req-ch',
+      ok: false,
+      challengeRequired: true,
+      error: '播放页触发人机验证（人机验证），请点击「人工过盾并重试」',
+    });
+    assert.equal(PW.ui.video.sniffChallenge, true);
+    assert.ok(PW.videoPlayerStageHtml().includes('data-video-player="sniffShield"'));
+
+    apiCalls.length = 0;
+    PW.handleVideoPlayerClick({ dataset: { videoPlayer: 'sniffShield' } });
+    await new Promise((r) => setTimeout(r, 30));
+    const shieldCall = apiCalls.find((c) => c.url.includes('/v1/video/shield'));
+    assert.ok(shieldCall, '点击 sniffShield 应调用 /v1/video/shield');
+    assert.equal(shieldCall.body.sourceId, 'kk-sniff');
+    assert.equal(shieldCall.body.url, 'https://www.kk.example/play/1-1.html');
+    assert.ok(apiCalls.some((c) => c.url.includes('/v1/video/play')), '过盾成功后应自动重试播放');
   } finally {
     video.close();
     store.close();
@@ -532,9 +563,17 @@ test('SNIFF-2: C# 5 语法红线、WebView2 桥接/嗅探静态契约与前端 <
     'AddScriptToExecuteOnDocumentCreatedAsync',
     'IsPrivateOrLoopbackHost',
     'CompleteWithCapturedStreamAsync',
+    'ChallengeRequired',
+    'IsWrapperParserUrl',
+    'HasMediaContentDisposition',
+    'IsLargeRangeMediaStream',
+    'IsHumanVerifyTitle',
+    '__pwSniffBridge',
+    'video: sniff timeout',
   ]) {
     assert.ok(snifferCs.includes(sym), 'VideoSniffer.cs missing ' + sym);
   }
+  assert.ok(read('src/MainWindow.Video.cs').includes('msg["challengeRequired"] = res.ChallengeRequired;'));
 
   const uiDir = path.join(ROOT, 'ui', 'js');
   for (const file of fs.readdirSync(uiDir).filter((f) => /^views-.*\.js$/i.test(f))) {

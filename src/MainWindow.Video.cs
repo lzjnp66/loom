@@ -1216,6 +1216,7 @@ namespace PenguinWall
             msg["headers"] = res.Headers ?? new Dictionary<string, string>();
             msg["error"] = res.Error ?? "";
             msg["blockedHost"] = res.BlockedHost ?? "";
+            msg["challengeRequired"] = res.ChallengeRequired;
             Send(msg);
         }
 

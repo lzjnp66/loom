@@ -153,17 +153,7 @@
 
     videoApi("/v1/video/history", {
       method: "POST",
-      body: {
-        sourceId: st.detail.sourceId,
-        detailId: st.detail.detailId,
-        name: st.detail.name || "",
-        cover: st.detail.cover || "",
-        lineIndex: lineIdx,
-        epIndex: epIdx,
-        epName: ep.name || ("第" + (epIdx + 1) + "集"),
-        positionSec: Math.round(pos * 10) / 10,
-        durationSec: Math.round(dur * 10) / 10,
-      },
+      body: { sourceId: st.detail.sourceId, detailId: st.detail.detailId, name: st.detail.name || "", cover: st.detail.cover || "", lineIndex: lineIdx, epIndex: epIdx, epName: ep.name || ("第" + (epIdx + 1) + "集"), positionSec: Math.round(pos * 10) / 10, durationSec: Math.round(dur * 10) / 10 },
     }).then(function (res) {
       if (res && res.ok && Array.isArray(res.history)) st.history = res.history;
     });
@@ -180,6 +170,7 @@
     st.playerError = "";
     st.blockedHost = "";
     st.pendingSniffHit = null;
+    st.sniffChallenge = false;
 
     var groups = st.detail.episodes || [];
     var list = groups[lineIdx] || groups[0] || [];
@@ -199,13 +190,7 @@
 
     videoApi("/v1/video/play", {
       method: "POST",
-      body: {
-        sourceId: st.detail.sourceId,
-        detailId: st.detail.detailId,
-        lineIndex: lineIdx,
-        epIndex: st.epIndex,
-        episodeUrl: ep.url,
-      },
+      body: { sourceId: st.detail.sourceId, detailId: st.detail.detailId, lineIndex: lineIdx, epIndex: st.epIndex, episodeUrl: ep.url },
     }).then(function (res) {
       if (!res || !res.ok) {
         st.playerError = (res && res.error) || "播放地址解析失败";
@@ -222,18 +207,11 @@
         var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
         st.sniffing = true;
         st.sniffReqId = reqId;
+        st.sniffPageUrl = res.pageUrl || "";
+        st.sniffChallenge = false;
         st.playerError = "";
         st.blockedHost = "";
-        send({
-          cmd: "videoSniff",
-          reqId: reqId,
-          sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""),
-          pageUrl: res.pageUrl,
-          match: res.match || "",
-          timeoutMs: res.timeoutMs || 15000,
-          allowedHosts: res.allowedHosts || [],
-          headers: res.headers || {},
-        });
+        send({ cmd: "videoSniff", reqId: reqId, sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: res.timeoutMs || 15000, allowedHosts: res.allowedHosts || [], headers: res.headers || {} });
         if (PW.renderVideo) PW.renderVideo();
         return;
       }
@@ -252,6 +230,7 @@
     st.playerError = "";
     st.blockedHost = "";
     st.pendingSniffHit = null;
+    st.sniffChallenge = false;
     if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
     if (st.detachedMode && st.detachedMode !== "none") {
       st.paused = false;
@@ -286,6 +265,7 @@
     st.sniffReqId = "";
     if (!msg.ok || !msg.url) {
       st.blockedHost = msg.blockedHost || "";
+      st.sniffChallenge = !!msg.challengeRequired;
       st.playerError = msg.error || "网页嗅探未捕获到媒体流";
       st.pendingSniffHit = (msg.blockedHost && msg.url) ? { url: msg.url, contentType: msg.contentType || "", headers: msg.headers || {} } : null;
       if (PW.renderVideo) PW.renderVideo();
@@ -463,11 +443,13 @@
     var aspects = [["contain", "适应"], ["cover", "填充"], ["16:9", "16:9"], ["4:3", "4:3"]];
 
     var canAllow = st.blockedHost && st.detail && st.detail.sourceId;
+    var canSniffShield = !st.blockedHost && st.playerError && (st.sniffChallenge || st.sniffPageUrl) && st.detail && st.detail.sourceId;
     var blockedBanner = st.blockedHost
       ? '<div class="vid-blocked-banner"><span><b>白名单拦截：</b>域名 <code>' + esc(st.blockedHost) +
         "</code> 未写入当前影视源 allowedHosts</span>" +
         (canAllow ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="allowBlockedHost">加入本源白名单并重试</button>' : "") + "</div>"
-      : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span></div>" : "");
+      : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span>" +
+        (canSniffShield ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">人工过盾并重试</button>' : "") + "</div>" : "");
 
     var sniffBanner = st.sniffing
       ? '<div class="vid-sniff-banner"><span>正在通过隐藏浏览器窗口嗅探真实视频流…</span>' +
@@ -509,53 +491,26 @@
       : "";
 
     return '<div class="vid-player-card" id="vidPlayerCard">' +
-      '<div class="vid-stage ' + aspectClass + '" id="vidStage">' +
-        '<video id="vidVideo" playsinline></video>' +
-        '<canvas id="vidDanmakuCanvas" class="vid-dm-canvas"></canvas>' +
-        '<div id="vidSubOverlay" class="vid-sub-overlay"></div>' +
-      "</div>" +
-      detachedBanner +
-      sniffBanner +
-      blockedBanner +
+      '<div class="vid-stage ' + aspectClass + '" id="vidStage"><video id="vidVideo" playsinline></video><canvas id="vidDanmakuCanvas" class="vid-dm-canvas"></canvas><div id="vidSubOverlay" class="vid-sub-overlay"></div></div>' +
+      detachedBanner + sniffBanner + blockedBanner +
       '<div class="vid-controls">' +
-        '<div class="vid-seek-row">' +
-          '<input type="range" id="vidSeek" min="0" max="100" step="1" value="' + Math.floor(st.currentTime || 0) + '">' +
-          '<span class="vid-time" id="vidTime">' + formatSec(st.currentTime) + " / " + formatSec(st.duration) + "</span>" +
-        "</div>" +
+        '<div class="vid-seek-row"><input type="range" id="vidSeek" min="0" max="100" step="1" value="' + Math.floor(st.currentTime || 0) + '"><span class="vid-time" id="vidTime">' + formatSec(st.currentTime) + " / " + formatSec(st.duration) + "</span></div>" +
         '<div class="vid-ctrl-row">' +
           '<div class="vid-ctrl-group">' +
             '<button class="btn tiny primary" id="vidPlayBtn" data-video-player="toggle">' + (st.paused ? "播放" : "暂停") + "</button>" +
-            '<button class="btn tiny ghost" data-video-player="prev">上一集</button>' +
-            '<button class="btn tiny ghost" data-video-player="next">下一集</button>' +
+            '<button class="btn tiny ghost" data-video-player="prev">上一集</button><button class="btn tiny ghost" data-video-player="next">下一集</button>' +
             '<button class="btn tiny ghost" data-video-player="mute">' + (st.muted ? "取消静音" : "静音") + "</button>" +
             '<input type="range" class="vid-vol" id="vidVol" min="0" max="100" step="2" value="' + (st.volume != null ? st.volume : 80) + '" title="音量">' +
           "</div>" +
           '<div class="vid-ctrl-group">' +
-            '<button class="btn tiny ' + (st.v2BarOpen ? "primary" : "ghost") + '" data-video-overlay="toggleBar">字幕/弹幕/跳过</button>' +
-            extBtn +
+            '<button class="btn tiny ' + (st.v2BarOpen ? "primary" : "ghost") + '" data-video-overlay="toggleBar">字幕/弹幕/跳过</button>' + extBtn +
             '<button class="btn tiny ' + (st.detachedMode === "mini" ? "primary" : "ghost") + '" data-video-player="mini">' + (st.detachedMode === "mini" ? "关闭小窗" : "置顶小窗") + "</button>" +
-            screenSelect +
-            castBtn +
-            lineSelect +
-            '<select class="vid-select" id="vidRate" title="倍速">' +
-              rates.map(function (r) {
-                return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>";
-              }).join("") +
-            "</select>" +
-            '<select class="vid-select" id="vidAspect" title="画面比例">' +
-              aspects.map(function (a) {
-                return '<option value="' + a[0] + '"' + ((st.aspect || "contain") === a[0] ? " selected" : "") + ">" + a[1] + "</option>";
-              }).join("") +
-            "</select>" +
-            '<label class="vid-chip" style="display:inline-flex;align-items:center;gap:5px;">' +
-              '<input type="checkbox" id="vidAutoNext"' + (st.autoNext !== false ? " checked" : "") + ">连播" +
-            "</label>" +
+            screenSelect + castBtn + lineSelect +
+            '<select class="vid-select" id="vidRate" title="倍速">' + rates.map(function (r) { return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>"; }).join("") + "</select>" +
+            '<select class="vid-select" id="vidAspect" title="画面比例">' + aspects.map(function (a) { return '<option value="' + a[0] + '"' + ((st.aspect || "contain") === a[0] ? " selected" : "") + ">" + a[1] + "</option>"; }).join("") + "</select>" +
+            '<label class="vid-chip" style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="vidAutoNext"' + (st.autoNext !== false ? " checked" : "") + ">连播</label>" +
             '<button class="btn tiny ghost" data-video-player="fullscreen">全屏</button>' +
-          "</div>" +
-        "</div>" +
-      "</div>" +
-      (PW.videoOverlayToolbarHtml ? PW.videoOverlayToolbarHtml() : "") +
-    "</div>";
+          "</div></div></div>" + (PW.videoOverlayToolbarHtml ? PW.videoOverlayToolbarHtml() : "") + "</div>";
   }
 
   function handleVideoPlayerClick(target) {
@@ -622,6 +577,18 @@
       st.sniffReqId = "";
       send({ cmd: "video", action: "cancelSniff" });
       if (PW.renderVideo) PW.renderVideo();
+      return true;
+    }
+    if (act === "sniffShield") {
+      if (!st.detail || !st.detail.sourceId) return true;
+      toast("正在打开网页过盾窗口…");
+      videoApi("/v1/video/shield", { method: "POST", body: { sourceId: st.detail.sourceId, url: st.sniffPageUrl || "" } }).then(function (res) {
+        if (!res || !res.ok) { toast((res && res.error) || "人机验证未完成", "warn"); return; }
+        st.playerError = "";
+        st.sniffChallenge = false;
+        toast("过盾完成，正在重试播放");
+        videoPlayEpisode(st.epIndex, { lineIndex: st.lineIndex, seekToSec: Number(st.currentTime) || 0 });
+      });
       return true;
     }
     if (act === "allowBlockedHost") {
