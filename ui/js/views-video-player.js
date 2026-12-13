@@ -179,6 +179,7 @@
     st.pendingSeekSec = Number(options.seekToSec) || 0;
     st.playerError = "";
     st.blockedHost = "";
+    st.pendingSniffHit = null;
 
     var groups = st.detail.episodes || [];
     var list = groups[lineIdx] || groups[0] || [];
@@ -236,21 +237,45 @@
         if (PW.renderVideo) PW.renderVideo();
         return;
       }
-      var base = String(S.core.baseUrl).replace(/\/$/, "");
-      var sep = res.proxyPath.indexOf("?") >= 0 ? "&" : "?";
-      st.sessionId = res.sessionId || "";
-      st.isHls = !!res.isHls;
-      st.proxyUrl = base + res.proxyPath + sep + "token=" + encodeURIComponent(S.core.token);
-      st.playerError = "";
-      st.blockedHost = "";
+      applyProxySession(res);
       log("video: play " + st.detail.sourceId + ":" + st.detail.detailId + " ep=" + (st.epIndex + 1));
-      if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
-      if (st.detachedMode && st.detachedMode !== "none") {
-        st.paused = false;
-        st.playing = true;
-        send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
+    });
+  }
+
+  function applyProxySession(sess) {
+    var st = vs();
+    var base = String(S.core.baseUrl).replace(/\/$/, "");
+    var sep = sess.proxyPath.indexOf("?") >= 0 ? "&" : "?";
+    st.sessionId = sess.sessionId || "";
+    st.isHls = !!sess.isHls;
+    st.proxyUrl = base + sess.proxyPath + sep + "token=" + encodeURIComponent(S.core.token);
+    st.playerError = "";
+    st.blockedHost = "";
+    st.pendingSniffHit = null;
+    if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
+    if (st.detachedMode && st.detachedMode !== "none") {
+      st.paused = false;
+      st.playing = true;
+      send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
+    }
+    if (PW.renderVideo) PW.renderVideo();
+  }
+
+  function startSniffSession(hit) {
+    var st = vs();
+    if (!hit || !hit.url) return;
+    videoApi("/v1/video/session", {
+      method: "POST",
+      body: { sourceId: st.detail ? st.detail.sourceId : "", url: hit.url, contentType: hit.contentType || "", headers: hit.headers || {} },
+    }).then(function (sess) {
+      if (!sess || !sess.ok || !sess.proxyPath) {
+        st.blockedHost = (sess && sess.blockedHost) || "";
+        st.playerError = (sess && sess.error) || "注册代理会话失败";
+        if (PW.renderVideo) PW.renderVideo();
+        return;
       }
-      if (PW.renderVideo) PW.renderVideo();
+      applyProxySession(sess);
+      log("video: sniff play -> " + st.sessionId);
     });
   }
 
@@ -262,40 +287,11 @@
     if (!msg.ok || !msg.url) {
       st.blockedHost = msg.blockedHost || "";
       st.playerError = msg.error || "网页嗅探未捕获到媒体流";
+      st.pendingSniffHit = (msg.blockedHost && msg.url) ? { url: msg.url, contentType: msg.contentType || "", headers: msg.headers || {} } : null;
       if (PW.renderVideo) PW.renderVideo();
       return;
     }
-    videoApi("/v1/video/session", {
-      method: "POST",
-      body: {
-        sourceId: st.detail ? st.detail.sourceId : "",
-        url: msg.url,
-        contentType: msg.contentType || "",
-        headers: msg.headers || {},
-      },
-    }).then(function (sess) {
-      if (!sess || !sess.ok || !sess.proxyPath) {
-        st.blockedHost = (sess && sess.blockedHost) || "";
-        st.playerError = (sess && sess.error) || "注册代理会话失败";
-        if (PW.renderVideo) PW.renderVideo();
-        return;
-      }
-      var base = String(S.core.baseUrl).replace(/\/$/, "");
-      var sep = sess.proxyPath.indexOf("?") >= 0 ? "&" : "?";
-      st.sessionId = sess.sessionId || "";
-      st.isHls = !!sess.isHls;
-      st.proxyUrl = base + sess.proxyPath + sep + "token=" + encodeURIComponent(S.core.token);
-      st.playerError = "";
-      st.blockedHost = "";
-      log("video: sniff play -> " + st.sessionId);
-      if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
-      if (st.detachedMode && st.detachedMode !== "none") {
-        st.paused = false;
-        st.playing = true;
-        send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
-      }
-      if (PW.renderVideo) PW.renderVideo();
-    });
+    startSniffSession(msg);
   }
 
   function syncPlayerDomControls() {
@@ -466,9 +462,11 @@
     var rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
     var aspects = [["contain", "适应"], ["cover", "填充"], ["16:9", "16:9"], ["4:3", "4:3"]];
 
+    var canAllow = st.blockedHost && st.detail && st.detail.sourceId;
     var blockedBanner = st.blockedHost
       ? '<div class="vid-blocked-banner"><span><b>白名单拦截：</b>域名 <code>' + esc(st.blockedHost) +
-        "</code> 未写入当前影视源 allowedHosts（如需放行请手动编辑源 JSON）</span></div>"
+        "</code> 未写入当前影视源 allowedHosts</span>" +
+        (canAllow ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="allowBlockedHost">加入本源白名单并重试</button>' : "") + "</div>"
       : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span></div>" : "");
 
     var sniffBanner = st.sniffing
@@ -624,6 +622,24 @@
       st.sniffReqId = "";
       send({ cmd: "video", action: "cancelSniff" });
       if (PW.renderVideo) PW.renderVideo();
+      return true;
+    }
+    if (act === "allowBlockedHost") {
+      if (!st.blockedHost || !st.detail || !st.detail.sourceId) return true;
+      var hostToAllow = st.blockedHost;
+      var cachedHit = st.pendingSniffHit;
+      videoApi("/v1/video/sources/allow-host", {
+        method: "POST",
+        body: { sourceId: st.detail.sourceId, host: hostToAllow },
+      }).then(function (res) {
+        if (!res || !res.ok) { toast((res && res.error) || "加入白名单失败", "warn"); return; }
+        if (Array.isArray(res.sources)) st.sources = res.sources;
+        st.blockedHost = "";
+        st.playerError = "";
+        toast("已放行域名 " + hostToAllow + "，正在重试播放");
+        if (cachedHit && cachedHit.url) startSniffSession(cachedHit);
+        else videoPlayEpisode(st.epIndex, { lineIndex: st.lineIndex, seekToSec: Number(st.currentTime) || 0 });
+      });
       return true;
     }
     if (act === "external") {
@@ -796,32 +812,23 @@
         if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
         send({ cmd: "video", action: "startCast", spec: cs });
       }
-    } else if (act === "detachedProgress") {
-      if (msg.currentTime != null) st.currentTime = Number(msg.currentTime) || 0;
+    } else if (act === "detachedProgress" || act === "restoreFromDetached") {
+      if (act === "restoreFromDetached") st.detachedMode = "none";
+      if (msg.currentTime != null) { st.currentTime = Number(msg.currentTime) || 0; if (act === "restoreFromDetached") st.pendingSeekSec = st.currentTime; }
       if (msg.duration != null) st.duration = Number(msg.duration) || st.duration;
       if (typeof msg.paused === "boolean") { st.paused = msg.paused; st.playing = !msg.paused; }
       if (typeof msg.dmOn === "boolean") st.dmOn = msg.dmOn;
       if (typeof msg.subOn === "boolean") st.subOn = msg.subOn;
       if (msg.volume != null) st.volume = Number(msg.volume) || 0;
       if (typeof msg.muted === "boolean") st.muted = msg.muted;
-      syncPlayerDomControls();
-      videoSaveProgressNow(false);
+      if (act === "detachedProgress") { syncPlayerDomControls(); videoSaveProgressNow(false); }
+      else { videoSaveProgressNow(true); if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo(); }
     } else if (act === "detachedEnded") {
       videoSaveProgressNow(true);
       if (st.autoNext !== false && st.detail && st.detail.episodes) {
         var eps2 = st.detail.episodes[Number(st.lineIndex) || 0] || [];
         if (st.epIndex + 1 < eps2.length) videoPlayEpisode(st.epIndex + 1, { lineIndex: st.lineIndex });
       }
-    } else if (act === "restoreFromDetached") {
-      st.detachedMode = "none";
-      if (msg.currentTime != null) { st.currentTime = Number(msg.currentTime) || 0; st.pendingSeekSec = st.currentTime; }
-      if (typeof msg.paused === "boolean") { st.paused = msg.paused; st.playing = !msg.paused; }
-      if (typeof msg.dmOn === "boolean") st.dmOn = msg.dmOn;
-      if (typeof msg.subOn === "boolean") st.subOn = msg.subOn;
-      if (msg.volume != null) st.volume = Number(msg.volume) || st.volume;
-      if (typeof msg.muted === "boolean") st.muted = msg.muted;
-      videoSaveProgressNow(true);
-      if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo();
     }
     return true;
   }

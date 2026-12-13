@@ -485,12 +485,130 @@
     return false;
   }
 
+  function runProgressiveReaderSearch(query) {
+    var st = rd();
+    var q = String(query || st.searchQuery || "").trim();
+    if (!q) { toast("先输入想搜的书名或作者", "warn"); return; }
+    st.searchQuery = q;
+    st.subTab = "search";
+    st.searchResults = [];
+    st.searchStatus = [];
+    var enabled = (st.sources || []).filter(function (s) { return s.enabled && s.search && s.search.url; });
+    if (st.searchSourceId) enabled = enabled.filter(function (s) { return s.id === st.searchSourceId; });
+    var seq = (st.searchSeq || 0) + 1;
+    st.searchSeq = seq;
+    st.searchLoading = true;
+    st.searchDone = 0;
+    st.searchTotal = Math.max(1, enabled.length);
+    if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+
+    if (enabled.length <= 1) {
+      var singleUrl = "/v1/reader/search?q=" + encodeURIComponent(q) + "&page=1&timeoutMs=8000"
+        + (enabled.length === 1 ? ("&sourceIds=" + encodeURIComponent(enabled[0].id)) : "");
+      PW.readerApi(singleUrl).then(function (res) {
+        if (st.searchSeq !== seq) return;
+        st.searchLoading = false;
+        st.searchDone = 1;
+        if (res && res.ok) {
+          st.searchResults = res.results || [];
+          st.searchStatus = res.sourceStatus || [];
+        } else {
+          toast((res && res.error) || "搜索失败", "warn");
+        }
+        if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+      });
+      return;
+    }
+
+    var cursor = 0;
+    function runWorker() {
+      if (st.searchSeq !== seq || cursor >= enabled.length) return Promise.resolve();
+      var src = enabled[cursor++];
+      var url = "/v1/reader/search?q=" + encodeURIComponent(q) + "&page=1&timeoutMs=8000&sourceIds=" + encodeURIComponent(src.id);
+      return PW.readerApi(url).then(function (res) {
+        if (st.searchSeq !== seq) return;
+        if (res && res.ok) {
+          if (Array.isArray(res.results)) st.searchResults = st.searchResults.concat(res.results);
+          if (Array.isArray(res.sourceStatus)) st.searchStatus = st.searchStatus.concat(res.sourceStatus);
+        } else {
+          st.searchStatus.push({
+            sourceId: src.id,
+            sourceName: src.name,
+            ok: false,
+            error: (res && res.error) || "请求失败",
+            cfChallenge: !!(res && res.cfChallenge),
+            blockedHost: (res && res.blockedHost) || "",
+          });
+        }
+        st.searchDone = (st.searchDone || 0) + 1;
+        if (st.searchDone >= st.searchTotal) st.searchLoading = false;
+        if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+        return runWorker();
+      });
+    }
+    var pool = Math.min(4, enabled.length);
+    for (var i = 0; i < pool; i++) runWorker();
+  }
+
+  function openReaderOnlineDetailFast(sourceId, detailUrl) {
+    var st = rd();
+    var seq = (st.detailSeq || 0) + 1;
+    st.detailSeq = seq;
+    st.subTab = "detail";
+    st.detail = { sourceId: sourceId, detailUrl: detailUrl, name: "加载中…", chapters: [], loading: true };
+    if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+
+    PW.readerApi("/v1/reader/detail?sourceId=" + encodeURIComponent(sourceId) + "&detailUrl=" + encodeURIComponent(detailUrl) + "&initialTocPages=1").then(function (res) {
+      if (st.detailSeq !== seq) return;
+      if (!res || !res.ok) {
+        st.detail = {
+          sourceId: sourceId,
+          detailUrl: detailUrl,
+          name: "详情加载失败",
+          intro: (res && res.error) || "",
+          blockedHost: (res && res.blockedHost) || "",
+          cfChallenge: !!(res && res.cfChallenge),
+          chapters: [],
+        };
+        if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+        return;
+      }
+      st.detail = res;
+      if (res.tocPartial) {
+        st.detail.tocLoading = true;
+        if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+        PW.readerApi("/v1/reader/toc?sourceId=" + encodeURIComponent(sourceId) + "&tocUrl=" + encodeURIComponent(res.tocUrl || detailUrl)).then(function (tocRes) {
+          if (st.detailSeq !== seq) return;
+          if (tocRes && tocRes.ok && Array.isArray(tocRes.chapters)) {
+            if (st.detail && st.detail.sourceId === sourceId && st.detail.detailUrl === detailUrl) {
+              st.detail.chapters = tocRes.chapters;
+              st.detail.chapterCount = tocRes.chapters.length;
+              st.detail.tocPartial = false;
+              st.detail.tocLoading = false;
+              st.detail.tocTruncated = !!tocRes.tocTruncated;
+            }
+            if (st.book && st.book.sourceId === sourceId && (st.book.detailUrl === detailUrl || st.book.tocUrl === res.tocUrl)) {
+              st.chapters = tocRes.chapters;
+            }
+          } else if (st.detail) {
+            st.detail.tocLoading = false;
+          }
+          if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+        });
+        return;
+      }
+      if (ui.view === "reader" && PW.renderReader) PW.renderReader();
+    });
+  }
+
   PW.handleReaderShieldClick = handleReaderShieldClick;
   PW.loadReaderChapter = loadReaderChapter;
   PW.loadReaderPrefs = loadReaderPrefs;
+  PW.openReaderOnlineDetailFast = openReaderOnlineDetailFast;
   PW.openReaderShield = openReaderShield;
   PW.pushReaderLiveSnapshot = pushReaderLiveSnapshot;
   PW.renderReaderPage = renderReaderPage;
+  PW.runProgressiveReaderSearch = runProgressiveReaderSearch;
   PW.saveReaderPrefs = saveReaderPrefs;
   PW.stepReaderPage = stepReaderPage;
   PW.syncReaderLayoutAfterMount = syncReaderLayoutAfterMount;

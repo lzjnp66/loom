@@ -14,7 +14,10 @@ import {
   createRuleRunner,
   evalRule,
   fetchAllowed,
+  isPrivateOrLoopbackHost,
   normalizeAllowedHosts,
+  normalizeHostname,
+  normalizeHttpTimeoutMs,
   renderUrlTemplate,
   resolveUrl,
 } from './rule-engine.mjs';
@@ -30,7 +33,7 @@ import {
 import { createVideoDebugger } from './video-studio.mjs';
 
 export const VIDEO_SOURCE_SCHEMA = 'penguin.video.source/1';
-const SEARCH_CONCURRENCY = 4;
+const SEARCH_CONCURRENCY = 6;
 
 export function createVideo({
   store,
@@ -322,7 +325,7 @@ export function createVideo({
 
   // ---------------------------------------------------------------- 请求与规则执行辅助
 
-  async function requestSource(source, rawUrl, { interactive = true, throwOnChallenge = true } = {}) {
+  async function requestSource(source, rawUrl, { interactive = true, throwOnChallenge = true, timeoutMs = undefined } = {}) {
     const absUrl = resolveUrl(rawUrl, source.baseUrl);
     const started = Date.now();
     const reqOpts = {
@@ -336,6 +339,9 @@ export function createVideo({
       lookup,
       transport,
     };
+    if (timeoutMs !== undefined && timeoutMs !== null && Number(timeoutMs) > 0) {
+      reqOpts.timeoutMs = normalizeHttpTimeoutMs(timeoutMs);
+    }
     const res = webviewBridge && typeof webviewBridge.fetchWithShield === 'function'
       ? await webviewBridge.fetchWithShield({ ...reqOpts, interactive, fetchAllowedFn: fetchAllowed })
       : await fetchAllowed(reqOpts);
@@ -517,7 +523,7 @@ export function createVideo({
     };
   }
 
-  async function search({ query = '', sourceIds = null, page = 1 } = {}) {
+  async function search({ query = '', sourceIds = null, page = 1, timeoutMs = undefined } = {}) {
     assertEnabled();
     const key = String(query || '').trim();
     if (!key) throw new Error('请输入搜索关键词');
@@ -546,7 +552,7 @@ export function createVideo({
             key,
             page: pg,
           });
-          const resp = await requestSource(source, searchUrl, { interactive: false });
+          const resp = await requestSource(source, searchUrl, { interactive: false, timeoutMs });
           const items = await extractCards(source, source.search, resp.data, { key, page: pg });
           perSource[idx] = {
             items,
@@ -1046,6 +1052,38 @@ export function createVideo({
     };
   }
 
+  function allowSourceHost(sourceId, rawHost) {
+    assertEnabled();
+    const host = normalizeHostname(rawHost);
+    if (!host || !host.includes('.') || isPrivateOrLoopbackHost(host)) {
+      const err = new Error('仅允许将公网域名加入白名单：' + String(rawHost || ''));
+      err.code = 'INVALID_HOST';
+      throw err;
+    }
+    const entry = getSource(sourceId);
+    const existing = Array.isArray(entry.source.allowedHosts) ? entry.source.allowedHosts : [];
+    const nextHosts = normalizeAllowedHosts({
+      baseUrl: entry.source.baseUrl,
+      allowedHosts: [...existing, host],
+    });
+    if (!existing.includes(host)) {
+      updateSourceOnDisk(entry, (item) => ({
+        ...item,
+        allowedHosts: normalizeAllowedHosts({
+          baseUrl: item.baseUrl || entry.source.baseUrl,
+          allowedHosts: [...(Array.isArray(item.allowedHosts) ? item.allowedHosts : []), host],
+        }),
+      }));
+    }
+    return {
+      ok: true,
+      sourceId: entry.source.id,
+      host,
+      allowedHosts: nextHosts,
+      sources: listSources(),
+    };
+  }
+
   function close() {
     try { runner.close(); } catch { /* already closed */ }
   }
@@ -1059,6 +1097,7 @@ export function createVideo({
     importSources,
     toggleSource,
     deleteSource,
+    allowSourceHost,
     exportSources,
     pingSource,
     subscribeUrl,

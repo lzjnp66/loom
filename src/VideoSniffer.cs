@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
@@ -53,6 +56,7 @@ namespace PenguinWall
         private readonly Dispatcher _dispatcher;
         private bool _disposed;
         private int _activeGen;
+        private int _completingGen;
         private Window _window;
         private WebView2 _web;
         private DispatcherTimer _timer;
@@ -266,6 +270,55 @@ namespace PenguinWall
             return DefaultMediaUrlRegex.IsMatch(pathUrl);
         }
 
+        public static bool LooksLikeM3u8Bytes(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length < 7) return false;
+            int idx = 0;
+            if (bytes.Length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
+                idx = 3;
+            while (idx < bytes.Length && (bytes[idx] == 0x20 || bytes[idx] == 0x09 || bytes[idx] == 0x0d || bytes[idx] == 0x0a))
+                idx++;
+            if (idx + 7 > bytes.Length) return false;
+            return bytes[idx] == '#' && bytes[idx + 1] == 'E' && bytes[idx + 2] == 'X'
+                && bytes[idx + 3] == 'T' && bytes[idx + 4] == 'M'
+                && bytes[idx + 5] == '3' && bytes[idx + 6] == 'U';
+        }
+
+        private static bool ShouldProbeM3u8Body(string url, string ct, long contentLength, bool isNonMediaContext)
+        {
+            if (isNonMediaContext || IsDisallowedContentType(ct)) return false;
+            if (contentLength > 2 * 1024 * 1024) return false;
+            string lowCt = NormalizeMediaType(ct);
+            string lowUrl = (url ?? "").ToLowerInvariant();
+            return lowCt.Length == 0
+                || lowCt == "text/plain"
+                || lowCt == "application/octet-stream"
+                || lowCt.Contains("vnd.")
+                || lowUrl.Contains("m3u8")
+                || lowUrl.Contains("hls")
+                || lowUrl.Contains("play");
+        }
+
+        private static string BuildAutoPlayProbeScript()
+        {
+            return "(function(){if(window.__pwSniffInjected)return;window.__pwSniffInjected=true;"
+                + "var sent={};"
+                + "function report(u){if(!u||typeof u!=='string')return;var s=u.trim();"
+                + "if(!/^https?:\\/\\//i.test(s)||sent[s])return;sent[s]=1;"
+                + "try{if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(JSON.stringify({__pwSniffUrl:s}));}catch(e){}}"
+                + "function poke(){try{"
+                + "var vids=document.querySelectorAll('video');"
+                + "for(var i=0;i<vids.length;i++){var v=vids[i];try{v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}"
+                + "if(v.currentSrc)report(v.currentSrc);if(v.src)report(v.src);"
+                + "var srcs=v.querySelectorAll('source');for(var j=0;j<srcs.length;j++){if(srcs[j].src)report(srcs[j].src);}}"
+                + "var btns=document.querySelectorAll('.dplayer-play-icon,.art-state,.vjs-big-play-button,.plyr__control--overlaid,.xgplayer-start,[class*=\"play-btn\"],button[aria-label*=\"Play\"],button[aria-label*=\"播放\"]');"
+                + "for(var k=0;k<btns.length;k++){try{btns[k].click();}catch(e){}}"
+                + "}catch(e){}}"
+                + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',poke);"
+                + "setTimeout(poke,400);setTimeout(poke,1400);setTimeout(poke,3000);"
+                + "})();";
+        }
+
         private static bool IsNetworkScheme(Uri uri)
         {
             if (uri == null) return false;
@@ -310,6 +363,7 @@ namespace PenguinWall
         private void CancelCurrentOnUi()
         {
             _activeGen++;
+            _completingGen = 0;
             if (_timer != null)
             {
                 try { _timer.Stop(); } catch (Exception) { }
@@ -404,6 +458,7 @@ namespace PenguinWall
                 try { core.IsMuted = true; } catch (Exception) { }
 
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+                try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildAutoPlayProbeScript()); } catch (Exception) { }
 
                 core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
                 {
@@ -416,7 +471,7 @@ namespace PenguinWall
                     Uri navUri;
                     if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out navUri) || !IsNetworkScheme(navUri)) return;
                     string host = NormalizeHost(navUri.Host);
-                    if (!IsHostAllowed(host, allowedHosts))
+                    if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts))
                     {
                         e.Cancel = true;
                         if (string.IsNullOrEmpty(firstBlockedHost)) firstBlockedHost = host;
@@ -426,20 +481,29 @@ namespace PenguinWall
                             ReqId = reqId,
                             Ok = false,
                             BlockedHost = host,
-                            Error = "白名单拦截嗅探导航域名：" + host
+                            Error = "白名单拦截私网/回环嗅探导航域名：" + host
                         });
                     }
                 };
 
+                HashSet<string> nonMediaUrls = new HashSet<string>(StringComparer.Ordinal);
                 core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
                 {
                     if (gen != _activeGen) return;
                     string url = e.Request != null ? e.Request.Uri : "";
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
+                    if (IsNonMediaResourceContext(e.ResourceContext))
+                    {
+                        nonMediaUrls.Add(url);
+                    }
+                    else
+                    {
+                        nonMediaUrls.Remove(url);
+                    }
 
                     string host = NormalizeHost(resUri.Host);
-                    if (!IsHostAllowed(host, allowedHosts))
+                    if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts))
                     {
                         e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
                         if (string.IsNullOrEmpty(firstBlockedHost)) firstBlockedHost = host;
@@ -454,7 +518,7 @@ namespace PenguinWall
                                 ReqId = reqId,
                                 Ok = false,
                                 BlockedHost = host,
-                                Error = "白名单拦截媒体直链域名：" + host
+                                Error = "白名单拦截私网/回环媒体域名：" + host
                             });
                         }
                         return;
@@ -463,12 +527,12 @@ namespace PenguinWall
 
                 core.WebResourceResponseReceived += delegate(object sender, CoreWebView2WebResourceResponseReceivedEventArgs e)
                 {
-                    if (gen != _activeGen) return;
+                    if (gen != _activeGen || _completingGen == gen) return;
                     string url = e.Request != null ? e.Request.Uri : "";
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
                     string host = NormalizeHost(resUri.Host);
-                    if (!IsHostAllowed(host, allowedHosts)) return;
+                    if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts)) return;
 
                     string method = e.Request != null ? (e.Request.Method ?? "") : "";
                     if (!string.IsNullOrEmpty(method) && !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
@@ -479,29 +543,60 @@ namespace PenguinWall
                         return;
 
                     string ct = "";
+                    long contentLength = -1;
                     try
                     {
-                        if (e.Response != null && e.Response.Headers != null && e.Response.Headers.Contains("Content-Type"))
-                            ct = e.Response.Headers.GetHeader("Content-Type") ?? "";
+                        if (e.Response != null && e.Response.Headers != null)
+                        {
+                            if (e.Response.Headers.Contains("Content-Type"))
+                                ct = e.Response.Headers.GetHeader("Content-Type") ?? "";
+                            if (e.Response.Headers.Contains("Content-Length"))
+                            {
+                                long parsedLen;
+                                if (long.TryParse(e.Response.Headers.GetHeader("Content-Length"), NumberStyles.Integer, CultureInfo.InvariantCulture, out parsedLen))
+                                    contentLength = parsedLen;
+                            }
+                        }
                     }
                     catch (Exception) { }
 
                     if (IsSamePageWithoutFragment(url, startUri.ToString()) && !IsMediaContentType(ct))
                         return;
 
+                    Dictionary<string, string> captured = ExtractCapturedHeaders(e.Request != null ? e.Request.Headers : null, req.Headers);
                     if (MatchesMediaUrl(url, ct, matchPattern))
                     {
-                        Dictionary<string, string> captured = ExtractCapturedHeaders(e.Request.Headers, req.Headers);
-                        Log.Write("video: sniff hit response " + url + " (status=" + statusCode + ", ct=" + ct + ")");
-                        Complete(gen, new VideoSniffResult
-                        {
-                            ReqId = reqId,
-                            Ok = true,
-                            Url = url,
-                            ContentType = ct,
-                            Headers = captured
-                        });
+                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, url, ct, statusCode, captured, allowedHosts);
+                        return;
                     }
+
+                    if (!IsSamePageWithoutFragment(url, startUri.ToString()) && ShouldProbeM3u8Body(url, ct, contentLength, nonMediaUrls.Contains(url)))
+                    {
+                        ProbeM3u8ResponseAsync(gen, core, reqId, sourceId, url, statusCode, e.Response, captured, allowedHosts);
+                    }
+                };
+
+                core.WebMessageReceived += delegate(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+                {
+                    if (gen != _activeGen || _completingGen == gen) return;
+                    try
+                    {
+                        string rawMsg = e.TryGetWebMessageAsString();
+                        if (string.IsNullOrEmpty(rawMsg)) return;
+                        JavaScriptSerializer ser = new JavaScriptSerializer();
+                        Dictionary<string, object> obj = ser.DeserializeObject(rawMsg) as Dictionary<string, object>;
+                        if (obj == null || !obj.ContainsKey("__pwSniffUrl") || obj["__pwSniffUrl"] == null) return;
+                        string sniffUrl = Convert.ToString(obj["__pwSniffUrl"], CultureInfo.InvariantCulture).Trim();
+                        Uri mediaUri;
+                        if (!Uri.TryCreate(sniffUrl, UriKind.Absolute, out mediaUri) || !IsNetworkScheme(mediaUri)) return;
+                        string host = NormalizeHost(mediaUri.Host);
+                        if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts)) return;
+                        if (!MatchesMediaUrl(sniffUrl, "", matchPattern)) return;
+                        Dictionary<string, string> captured = ExtractCapturedHeaders(null, req.Headers);
+                        if (!captured.ContainsKey("Referer")) captured["Referer"] = startUri.ToString();
+                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, sniffUrl, "", 200, captured, allowedHosts);
+                    }
+                    catch (Exception) { }
                 };
 
                 DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
@@ -551,6 +646,109 @@ namespace PenguinWall
                     Error = "嗅探初始化失败：" + ex.Message
                 });
             }
+        }
+
+        private async void ProbeM3u8ResponseAsync(
+            int gen,
+            CoreWebView2 core,
+            string reqId,
+            string sourceId,
+            string url,
+            int statusCode,
+            CoreWebView2WebResourceResponseView response,
+            Dictionary<string, string> captured,
+            List<string> allowedHosts)
+        {
+            if (response == null || gen != _activeGen || _completingGen == gen) return;
+            try
+            {
+                using (Stream stream = await response.GetContentAsync())
+                {
+                    if (stream == null || gen != _activeGen || _completingGen == gen) return;
+                    byte[] buf = new byte[256];
+                    int offset = 0;
+                    while (offset < buf.Length)
+                    {
+                        int n = await stream.ReadAsync(buf, offset, buf.Length - offset);
+                        if (n <= 0) break;
+                        offset += n;
+                    }
+                    if (offset <= 0 || gen != _activeGen || _completingGen == gen) return;
+                    byte[] head = new byte[offset];
+                    Buffer.BlockCopy(buf, 0, head, 0, offset);
+                    if (LooksLikeM3u8Bytes(head))
+                    {
+                        CompleteWithCapturedStreamAsync(gen, core, reqId, sourceId, url, "application/vnd.apple.mpegurl", statusCode, captured, allowedHosts);
+                    }
+                }
+            }
+            catch (Exception) { }
+        }
+
+        private async void CompleteWithCapturedStreamAsync(
+            int gen,
+            CoreWebView2 core,
+            string reqId,
+            string sourceId,
+            string url,
+            string ct,
+            int statusCode,
+            Dictionary<string, string> captured,
+            List<string> allowedHosts)
+        {
+            if (gen != _activeGen || _completingGen == gen) return;
+            _completingGen = gen;
+
+            try
+            {
+                if (core != null && core.CookieManager != null && !captured.ContainsKey("Cookie"))
+                {
+                    IReadOnlyList<CoreWebView2Cookie> cookies = await core.CookieManager.GetCookiesAsync(url);
+                    if (cookies != null && cookies.Count > 0)
+                    {
+                        List<string> pairs = new List<string>();
+                        for (int i = 0; i < cookies.Count; i++)
+                        {
+                            CoreWebView2Cookie ck = cookies[i];
+                            if (ck != null && !string.IsNullOrEmpty(ck.Name))
+                                pairs.Add(ck.Name + "=" + (ck.Value ?? ""));
+                        }
+                        if (pairs.Count > 0)
+                            captured["Cookie"] = string.Join("; ", pairs.ToArray());
+                    }
+                }
+            }
+            catch (Exception) { }
+
+            if (gen != _activeGen) return;
+
+            Uri mediaUri;
+            string host = Uri.TryCreate(url, UriKind.Absolute, out mediaUri) ? NormalizeHost(mediaUri.Host) : "";
+            if (!IsHostAllowed(host, allowedHosts))
+            {
+                Log.Write("video: sniff hit unallowed host " + host + " (source " + sourceId + ")");
+                Complete(gen, new VideoSniffResult
+                {
+                    ReqId = reqId,
+                    Ok = false,
+                    Url = url,
+                    ContentType = ct,
+                    Headers = captured,
+                    BlockedHost = host,
+                    Error = "检测到播放域名 " + host + " 未在白名单中，请确认放行后重试"
+                });
+                return;
+            }
+
+            Log.Write("video: sniff hit response " + url + " (status=" + statusCode + ", ct=" + ct + ")");
+            Complete(gen, new VideoSniffResult
+            {
+                ReqId = reqId,
+                Ok = true,
+                Url = url,
+                ContentType = ct,
+                Headers = captured
+            });
         }
 
         private static Dictionary<string, string> ExtractCapturedHeaders(

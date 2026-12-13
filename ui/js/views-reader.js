@@ -112,24 +112,16 @@
   }
 
   function runSearch(query) {
+    if (PW.runProgressiveReaderSearch) { PW.runProgressiveReaderSearch(query); return; }
     var st = rd();
     var q = String(query || st.searchQuery || "").trim();
     if (!q) { toast("先输入想搜的书名或作者", "warn"); return; }
-    st.searchQuery = q;
-    st.subTab = "search";
-    st.searchLoading = true;
-    st.searchResults = [];
-    st.searchStatus = [];
+    st.searchQuery = q; st.subTab = "search"; st.searchLoading = true; st.searchResults = []; st.searchStatus = [];
     if (ui.view === "reader") renderReader();
-
     readerApi("/v1/reader/search?q=" + encodeURIComponent(q) + "&page=1").then(function (res) {
       st.searchLoading = false;
-      if (res && res.ok) {
-        st.searchResults = res.results || [];
-        st.searchStatus = res.sourceStatus || [];
-      } else {
-        toast((res && res.error) || "搜索失败", "warn");
-      }
+      if (res && res.ok) { st.searchResults = res.results || []; st.searchStatus = res.sourceStatus || []; }
+      else toast((res && res.error) || "搜索失败", "warn");
       if (ui.view === "reader") renderReader();
     });
   }
@@ -168,25 +160,15 @@
   }
 
   function openOnlineDetail(sourceId, detailUrl) {
+    if (PW.openReaderOnlineDetailFast) { PW.openReaderOnlineDetailFast(sourceId, detailUrl); return; }
     var st = rd();
     st.subTab = "detail";
     st.detail = { sourceId: sourceId, detailUrl: detailUrl, name: "加载中…", chapters: [], loading: true };
     if (ui.view === "reader") renderReader();
-
     readerApi("/v1/reader/detail?sourceId=" + encodeURIComponent(sourceId) + "&detailUrl=" + encodeURIComponent(detailUrl)).then(function (res) {
-      if (!res || !res.ok) {
-        st.detail = {
-          sourceId: sourceId,
-          detailUrl: detailUrl,
-          name: "详情加载失败",
-          intro: (res && res.error) || "",
-          blockedHost: (res && res.blockedHost) || "",
-          cfChallenge: !!(res && res.cfChallenge),
-          chapters: [],
-        };
-      } else {
-        st.detail = res;
-      }
+      st.detail = (!res || !res.ok)
+        ? { sourceId: sourceId, detailUrl: detailUrl, name: "详情加载失败", intro: (res && res.error) || "", blockedHost: (res && res.blockedHost) || "", cfChallenge: !!(res && res.cfChallenge), chapters: [] }
+        : res;
       if (ui.view === "reader") renderReader();
     });
   }
@@ -366,8 +348,11 @@
 
   function searchHtml() {
     var st = rd();
-    var bar = '<div class="rd-head-bar"><div class="rd-search-bar">' +
-      '<input type="search" class="rd-input" id="rdSearchInput" placeholder="输入书名全源并发搜索…" value="' + esc(st.searchQuery) + '">' +
+    var searchable = (st.sources || []).filter(function (s) { return s.enabled && s.search && s.search.url; });
+    var srcSel = '<select class="rd-select" id="rdSearchSource"><option value="">全部启用源</option>' +
+      searchable.map(function (s) { return '<option value="' + esc(s.id) + '"' + (st.searchSourceId === s.id ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select>";
+    var bar = '<div class="rd-head-bar"><div class="rd-search-bar">' + srcSel +
+      '<input type="search" class="rd-input" id="rdSearchInput" placeholder="输入书名并发搜索…" value="' + esc(st.searchQuery) + '">' +
       '<button class="btn primary" data-rd-act="runSearch">聚合搜索</button></div></div>';
     var pills = st.searchStatus.length
       ? '<div class="rd-status-strip">' + st.searchStatus.map(function (s) {
@@ -376,9 +361,10 @@
         return '<span class="rd-status-pill ' + cls + '">' + esc(s.sourceName + " · " + (s.blockedHost ? ("拦截 " + s.blockedHost) : (s.ok ? (s.count + " 本 · " + s.ms + "ms") : s.error))) + "</span>";
       }).join("") + "</div>"
       : "";
-    var body = st.searchLoading
-      ? '<div class="empty-state"><p>正在并发搜索所有已启用书源…</p></div>'
-      : (st.searchResults.length ? onlineCardsHtml(st.searchResults) : '<div class="empty-state"><p>' + (st.searchQuery ? "没有搜到匹配书籍" : "输入书名开始跨源聚合搜索") + "</p></div>");
+    var prog = st.searchLoading && st.searchResults.length ? '<div class="rd-card-sub" style="margin:6px 0;">正在搜索剩余书源（' + (st.searchDone || 0) + "/" + (st.searchTotal || 0) + "）…</div>" : "";
+    var body = (st.searchLoading && !st.searchResults.length)
+      ? '<div class="empty-state"><p>正在并发搜索书源（' + (st.searchDone || 0) + "/" + (st.searchTotal || 1) + "）…</p></div>"
+      : (st.searchResults.length ? prog + onlineCardsHtml(st.searchResults) : '<div class="empty-state"><p>' + (st.searchQuery ? "没有搜到匹配书籍" : "输入书名开始跨源聚合搜索") + "</p></div>");
     return bar + pills + body;
   }
 
@@ -391,8 +377,9 @@
       return '<div class="rd-blocked-banner">' + (d.blockedHost ? "<b>白名单拦截：</b>" + esc(d.blockedHost) + " · " : "") + esc(d.intro || "加载失败") + (d.cfChallenge ? ' <button class="btn tiny primary" style="margin-left:8px;" data-rd-act="shieldDetail">点击过盾并重试</button>' : "") + "</div>";
     }
     var chs = d.chapters || [];
+    var tocHint = d.tocTruncated ? "（已加载部分）" : (d.tocLoading ? "（后台补齐全部目录中…）" : "");
     return '<div class="rd-src-card">' +
-      '<div class="rd-src-head"><div><h2 style="margin:0 0 6px;">' + esc(d.name) + '</h2><div class="rd-src-meta">' + esc((d.author || "未知作者") + " · " + (d.sourceName || d.sourceId) + " · 共 " + chs.length + " 章" + (d.tocTruncated ? "（已加载部分）" : "")) + "</div></div>" +
+      '<div class="rd-src-head"><div><h2 style="margin:0 0 6px;">' + esc(d.name) + '</h2><div class="rd-src-meta">' + esc((d.author || "未知作者") + " · " + (d.sourceName || d.sourceId) + " · 共 " + chs.length + " 章" + tocHint) + "</div></div>" +
       '<div class="rd-ctrl-group"><button class="btn primary" data-rd-act="addAndRead">加入书架并阅读</button></div></div>' +
       (d.intro ? '<p style="margin:6px 0;font-size:13px;line-height:1.6;">' + esc(d.intro) + "</p>" : "") +
       '<div style="max-height:320px;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:6px;margin-top:8px;">' +
@@ -752,6 +739,7 @@
     if (PW.handleReaderStudioChange && PW.handleReaderStudioChange(target)) return true;
     var st = rd();
     if (target.id === "rdExploreSource") { fetchExplore(target.value, "", 1); return true; }
+    if (target.id === "rdSearchSource") { st.searchSourceId = target.value || ""; return true; }
     if (target.id === "rdFontSel") { st.fontFamily = target.value; PW.saveReaderPrefs(); renderReader(); return true; }
     if (target.id === "rdReplaceToggle") { st.applyReplace = target.checked; PW.saveReaderPrefs(); PW.loadReaderChapter(st.chapterIndex, 0); return true; }
     if (target.dataset && target.dataset.rdSrcToggle) {

@@ -57,7 +57,7 @@ namespace PenguinWall
         private const int MaxHttpHeaderBytes = 64 * 1024;
         private const int MaxHttpBodyBytes = 8 * 1024 * 1024;
         private const int MaxResponseBytes = 16 * 1024 * 1024;
-        private const int OffscreenIdleSeconds = 60;
+        private const int OffscreenIdleSeconds = 180;
         private const int InteractiveTimeoutSeconds = 120;
         private const int CancelCooldownSeconds = 60;
 
@@ -134,6 +134,7 @@ namespace PenguinWall
             public string FinalUrl = "";
             public Dictionary<string, string> ResponseHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             public Task<byte[]> BodyTask;
+            public TaskCompletionSource<bool> CaptureTcs;
             public TaskCompletionSource<bool> NavDoneTcs;
             public string PendingFetchId = "";
             public TaskCompletionSource<string> FetchMsgTcs;
@@ -889,6 +890,8 @@ namespace PenguinWall
                 op.FinalUrl = url;
                 op.ResponseHeaders = ExtractWebViewResponseHeaders(e.Response);
                 op.BodyTask = ReadWebViewResponseBytesAsync(e.Response);
+                if (op.CaptureTcs != null && !op.CaptureTcs.Task.IsCompleted)
+                    op.CaptureTcs.TrySetResult(true);
             };
 
             core.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)
@@ -1101,6 +1104,7 @@ namespace PenguinWall
             op.AllowedHosts = req.AllowedHosts;
             op.IsBinaryTarget = req.Headers != null && req.Headers.ContainsKey("accept")
                 && req.Headers["accept"].IndexOf("image/", StringComparison.OrdinalIgnoreCase) >= 0;
+            op.CaptureTcs = new TaskCompletionSource<bool>();
             op.NavDoneTcs = new TaskCompletionSource<bool>();
             op.DocUrls.Add(req.Url);
             _activeOp = op;
@@ -1109,7 +1113,7 @@ namespace PenguinWall
             {
                 NavigateWithOptionalReferer(core, _offscreenEnv, req.Url, req.Headers);
 
-                Task navDone = await Task.WhenAny(op.NavDoneTcs.Task, Task.Delay(req.TimeoutMs));
+                Task waitDone = await Task.WhenAny(op.CaptureTcs.Task, op.NavDoneTcs.Task, Task.Delay(req.TimeoutMs));
                 if (!string.IsNullOrEmpty(op.BlockedHost))
                 {
                     return new WebViewFetchResponse
@@ -1121,7 +1125,7 @@ namespace PenguinWall
                     };
                 }
 
-                if (!op.Captured && navDone != op.NavDoneTcs.Task)
+                if (!op.Captured && waitDone != op.CaptureTcs.Task && waitDone != op.NavDoneTcs.Task)
                 {
                     try { core.Stop(); } catch (Exception) { }
                     return new WebViewFetchResponse
@@ -1155,6 +1159,7 @@ namespace PenguinWall
                     if (bodyWait == op.BodyTask)
                         bodyBytes = await op.BodyTask;
                 }
+                try { core.Stop(); } catch (Exception) { }
 
                 string finalUrl = string.IsNullOrEmpty(op.FinalUrl) ? req.Url : op.FinalUrl;
                 Uri finalUri;

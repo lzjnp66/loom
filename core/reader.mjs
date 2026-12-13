@@ -41,10 +41,10 @@ import {
 } from './reader-local.mjs';
 
 export { BOOK_SOURCE_SCHEMA };
-const SEARCH_CONCURRENCY = 4;
+const SEARCH_CONCURRENCY = 6;
 const MAX_TOC_PAGES = 200;
 const MAX_TOC_PAGES_CAP = 500;
-const TOC_CONCURRENCY = 4;
+const TOC_CONCURRENCY = 6;
 const TOC_CACHE_TTL_MS = 5 * 60 * 1000;
 const TOC_CACHE_MAX_ENTRIES = 32;
 const MAX_CONTENT_PAGES = 5;
@@ -116,6 +116,7 @@ export function createReader({
       chapters: entry.chapters.map((c) => ({ ...c })),
       pagesFetched: entry.pagesFetched,
       truncated: false,
+      hasMore: false,
     };
   }
 
@@ -461,16 +462,23 @@ export function createReader({
     return ctx;
   }
 
-  async function requestSource(source, targetUrl, { interactive = true, throwOnChallenge = true } = {}) {
+  async function requestSource(source, targetUrl, { interactive = true, throwOnChallenge = true, timeoutMs = undefined } = {}) {
     const absUrl = resolveUrl(targetUrl, source.baseUrl);
     const started = Date.now();
+    let effectiveTimeout = source.timeoutMs;
+    if (timeoutMs !== undefined && timeoutMs !== null && Number(timeoutMs) > 0) {
+      const normReqTimeout = normalizeHttpTimeoutMs(timeoutMs);
+      effectiveTimeout = effectiveTimeout !== undefined
+        ? Math.min(effectiveTimeout, normReqTimeout)
+        : normReqTimeout;
+    }
     const reqOpts = {
       url: absUrl,
       headers: source.headers,
       allowedHosts: source.allowedHosts,
       sourceId: source.id,
       sourceName: source.name,
-      timeoutMs: source.timeoutMs,
+      timeoutMs: effectiveTimeout,
       log,
       lookup,
       transport,
@@ -623,7 +631,7 @@ export function createReader({
     };
   }
 
-  async function search({ query = '', sourceIds = null, page = 1, bookType = '', interactive = undefined } = {}) {
+  async function search({ query = '', sourceIds = null, page = 1, bookType = '', interactive = undefined, timeoutMs = undefined } = {}) {
     assertEnabled();
     const key = String(query || '').trim();
     if (!key) throw new Error('请输入搜索关键词');
@@ -654,7 +662,7 @@ export function createReader({
             key,
             page: pg,
           });
-          const resp = await requestSource(source, searchUrl, { interactive: allowInteractive });
+          const resp = await requestSource(source, searchUrl, { interactive: allowInteractive, timeoutMs });
           const items = await extractBookCards(source, source.search, resp.data, { key, page: pg });
           perSource[idx] = {
             items,
@@ -707,7 +715,7 @@ export function createReader({
 
   // ---------------------------------------------------------------- 详情与目录
 
-  async function detail({ sourceId, detailUrl }) {
+  async function detail({ sourceId, detailUrl, initialTocPages = 0 } = {}) {
     assertEnabled();
     const { source } = getSource(sourceId);
     const absDetail = resolveUrl(String(detailUrl || '').trim(), source.baseUrl);
@@ -724,10 +732,16 @@ export function createReader({
     let tocUrl = rule.tocUrl ? toStr(await runRule(rule.tocUrl, ctx)) : absDetail;
     tocUrl = tocUrl ? resolveUrl(tocUrl, absDetail) : absDetail;
 
-    const tocRes = tocUrl === absDetail
-      ? await extractTocPagesWithMeta(source, tocUrl, resp.data, { interactive: true })
-      : await fetchTocResult(source, tocUrl, { interactive: true });
-    setCachedToc(source.id, tocUrl, tocRes);
+    const limitPages = Number(initialTocPages) > 0
+      ? clampInt(initialTocPages, 1, MAX_TOC_PAGES_CAP, 1)
+      : 0;
+    let tocRes = getCachedToc(source.id, tocUrl);
+    if (!tocRes) {
+      tocRes = tocUrl === absDetail
+        ? await extractTocPagesWithMeta(source, tocUrl, resp.data, { interactive: true, maxPagesOverride: limitPages })
+        : await fetchTocResult(source, tocUrl, { interactive: true, maxPagesOverride: limitPages });
+      if (!tocRes.hasMore) setCachedToc(source.id, tocUrl, tocRes);
+    }
     const chapters = tocRes.chapters;
 
     return {
@@ -745,6 +759,7 @@ export function createReader({
       latestChapter: chapters.length ? chapters[chapters.length - 1].title : '',
       tocPagesFetched: tocRes.pagesFetched,
       tocTruncated: tocRes.truncated,
+      tocPartial: !!(limitPages > 0 && tocRes.hasMore),
       chapters,
     };
   }
@@ -768,14 +783,18 @@ export function createReader({
     return out;
   }
 
-  async function extractTocPagesWithMeta(source, firstUrl, firstData, { interactive = true } = {}) {
+  async function extractTocPagesWithMeta(source, firstUrl, firstData, { interactive = true, maxPagesOverride = 0 } = {}) {
     const chapters = [];
     const seenUrls = new Set();
     const seenChapterUrls = new Set();
     const queuedSet = new Set();
     const queue = [];
     const rule = source.toc || {};
-    const maxPages = clampInt(rule.maxPages, 1, MAX_TOC_PAGES_CAP, MAX_TOC_PAGES);
+    const baseMaxPages = clampInt(rule.maxPages, 1, MAX_TOC_PAGES_CAP, MAX_TOC_PAGES);
+    const hasOverride = Number(maxPagesOverride) > 0;
+    const maxPages = hasOverride
+      ? Math.min(baseMaxPages, clampInt(maxPagesOverride, 1, MAX_TOC_PAGES_CAP, baseMaxPages))
+      : baseMaxPages;
     let pagesFetched = 0;
     let truncated = false;
 
@@ -889,8 +908,8 @@ export function createReader({
       }
     }
 
-    if (queue.length > 0 && pagesFetched >= maxPages) truncated = true;
-    return { chapters, pagesFetched, truncated };
+    if (queue.length > 0 && pagesFetched >= maxPages && !hasOverride) truncated = true;
+    return { chapters, pagesFetched, truncated, hasMore: queue.length > 0 };
   }
 
   async function extractTocPages(source, firstUrl, firstData, { interactive = true } = {}) {
@@ -898,11 +917,11 @@ export function createReader({
     return res.chapters;
   }
 
-  async function fetchTocResult(source, tocUrl, { interactive = true } = {}) {
+  async function fetchTocResult(source, tocUrl, { interactive = true, maxPagesOverride = 0 } = {}) {
     const absToc = normalizeTocPageUrl(tocUrl, source.baseUrl) || resolveUrl(tocUrl, source.baseUrl);
-    if (!absToc) return { chapters: [], pagesFetched: 0, truncated: false };
+    if (!absToc) return { chapters: [], pagesFetched: 0, truncated: false, hasMore: false };
     const resp = await requestSource(source, absToc, { interactive });
-    return extractTocPagesWithMeta(source, absToc, resp.data, { interactive });
+    return extractTocPagesWithMeta(source, absToc, resp.data, { interactive, maxPagesOverride });
   }
 
   async function fetchTocChapters(source, tocUrl, { interactive = true } = {}) {

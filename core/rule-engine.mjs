@@ -23,6 +23,8 @@ export const DEFAULT_HTTP_TIMEOUT_MS = 15000;
 export const MIN_HTTP_TIMEOUT_MS = 1000;
 export const MAX_HTTP_TIMEOUT_MS = 60000;
 const DEFAULT_MAX_REDIRECTS = 4;
+const KEEP_ALIVE_HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15000 });
+const KEEP_ALIVE_HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15000 });
 
 export function normalizeHttpTimeoutMs(raw, ...rest) {
   const fallback = rest.length > 0 ? rest[0] : DEFAULT_HTTP_TIMEOUT_MS;
@@ -418,7 +420,8 @@ export function requestWithProxy(targetUrl, {
   if (!proxy) {
     return new Promise((resolve, reject) => {
       const client = urlObj.protocol === 'https:' ? https : http;
-      const opts = { method: upperMethod, headers };
+      const agent = urlObj.protocol === 'https:' ? KEEP_ALIVE_HTTPS_AGENT : KEEP_ALIVE_HTTP_AGENT;
+      const opts = { method: upperMethod, headers, agent };
       if (lookup) opts.lookup = lookup;
 
       const req = client.request(urlObj, opts, (res) => {

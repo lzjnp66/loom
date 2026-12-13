@@ -134,15 +134,17 @@ flowchart LR
 
 ---
 
-## §5 白名单执行点（共享底座通用能力 · 纯严格静态白名单）
+## §5 白名单执行点（共享底座通用能力 · 静态白名单 + 方案 A 嗅探确认加白）
 
-每条源必须在 JSON 中通过 `allowedHosts` 显式声明允许访问的域名（自动包含 `baseUrl` 主域，支持 `*.domain` 通配符；**通配符不匹配私网/回环 IP**，仅当字面量写进白名单才放行）。**不做一键放行弹窗**，越界即拦截并由调试器/播放器明确展示被拦域名。
+每条源必须在 JSON 中通过 `allowedHosts` 显式声明允许访问的域名（自动包含 `baseUrl` 主域，支持 `*.domain` 通配符；**通配符不匹配私网/回环 IP**，仅当字面量写进白名单才放行）。其中：
+- 规则引擎（`rule-host`）、播放代理（`/v1/video/hls`）与弹幕接口严格执行静态白名单拦截；
+- `VideoSniffer.cs` 嗅探页面加载阶段**永远硬拦截私网/回环 IP 与非 `http/https` 协议**，仅放行公网播放器脚本/解析页子资源以正常跑出视频流；若嗅探命中的流域名或代理遇到的切片 CDN 域名尚未写入 `allowedHosts`，由播放器横幅展示「**加入本源白名单并重试**」，经用户显式点击确认后持久化写回该源 JSON（仍禁止私网/回环 IP 加入）。
 
 | 序号 | 执行点 | 校验时机 | 拦截表现 |
 |---|---|---|---|
 | 1 | `rule-host` 子进程 HTTP 回调 | 每次 `pw.http.*` 与源规则发起的请求及 302 跳转 | 拒绝请求，日志输出 `video: blocked host <h> (source <id>)` |
-| 2 | `/v1/video/hls` 与流代理入口 | 代理入口校验 + 每一跳 302 重定向 + m3u8 内解析出的分片/Key URL | 返回 403/502 并在面板提示被拦 CDN 域名 |
-| 3 | `VideoSniffer.cs` 隐藏 WebView2 | `NavigationStarting` 与 `WebResourceRequested`（含页面子资源/iframe） | `args.Cancel = true` 拦截并回传 `{error, blockedHost}` |
+| 2 | `/v1/video/hls` 与流代理入口 | 代理入口校验 + 每一跳 302 重定向 + m3u8 内解析出的分片/Key URL | 返回 403/502 并在面板提示被拦 CDN 域名（支持确认后加白重试） |
+| 3 | `VideoSniffer.cs` 隐藏 WebView2 | `NavigationStarting` 与 `WebResourceRequested` 硬拦截私网/回环；命中媒体流后校验 `allowedHosts` | 私网/回环直接拦截；新公网播放域名回传 `{blockedHost, url, headers}` 供用户一键加白 |
 | 4 | 弹幕请求 | 源自带 `danmaku` 规则走源的 `allowedHosts`；第三方弹幕 API 仅在用户设置填写并开启后允许访问该设定域名 | 未开启或域名不符时零出网 |
 
 ---

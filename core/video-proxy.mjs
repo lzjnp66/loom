@@ -9,7 +9,11 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
-import { assertUrlAllowed, normalizeAllowedHosts, resolveUrl } from './rule-engine.mjs';
+import tls from 'node:tls';
+import { assertUrlAllowed, normalizeAllowedHosts, resolveHttpProxy, resolveUrl } from './rule-engine.mjs';
+
+const VIDEO_HTTP_AGENT = new http.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15000 });
+const VIDEO_HTTPS_AGENT = new https.Agent({ keepAlive: true, maxSockets: 16, keepAliveMsecs: 15000 });
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
   + '(KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36';
@@ -288,7 +292,7 @@ export function rewriteM3u8(text, baseUrl, {
 
 // ---------------------------------------------------------------- 会话代理服务
 
-export function createVideoProxy({ log = null, lookup = null, transport = null, adFilterEnabled = true } = {}) {
+export function createVideoProxy({ log = null, lookup = null, transport = null, adFilterEnabled = true, proxyUrl = undefined, requestClients = null } = {}) {
   const sessions = new Map();
 
   function pruneSessions() {
@@ -384,6 +388,8 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
         sourceId: session.sourceId,
         log,
         lookup,
+        proxyUrl,
+        requestClients,
       });
     } catch (err) {
       return sendBlockedOrError(res, err);
@@ -557,38 +563,192 @@ function lowerCaseHeaders(raw) {
   return out;
 }
 
-function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, sourceId, log, lookup, redirects = MAX_REDIRECTS }) {
-  return new Promise((resolve, reject) => {
-    const client = urlObj.protocol === 'https:' ? https : http;
-    const opts = { method, headers };
-    if (lookup) opts.lookup = lookup;
+function proxyAuthHeader(proxyUrl) {
+  if (!proxyUrl || (!proxyUrl.username && !proxyUrl.password)) return '';
+  const user = decodeURIComponent(proxyUrl.username || '');
+  const pass = decodeURIComponent(proxyUrl.password || '');
+  return 'Basic ' + Buffer.from(user + ':' + pass, 'utf8').toString('base64');
+}
 
-    const req = client.request(urlObj, opts, (stream) => {
-      if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
-        stream.resume();
-        if (redirects <= 0) { reject(new Error('重定向次数过多')); return; }
-        let nextUrl;
-        try {
-          nextUrl = assertUrlAllowed(new URL(stream.headers.location, urlObj), allowedHosts, sourceId, log);
-        } catch (err) {
-          reject(err);
+function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, sourceId, log, lookup, redirects = MAX_REDIRECTS, proxyUrl = undefined, requestClients = null }) {
+  const httpRequest = (requestClients && requestClients.httpRequest) || http.request;
+  const httpsRequest = (requestClients && requestClients.httpsRequest) || https.request;
+  const tlsConnect = (requestClients && requestClients.tlsConnect) || tls.connect;
+
+  const effectiveEnv = proxyUrl !== undefined
+    ? { PENGUIN_HTTP_PROXY: proxyUrl ? String(proxyUrl) : 'off', NO_PROXY: process.env.NO_PROXY || process.env.no_proxy || '' }
+    : process.env;
+  const proxy = resolveHttpProxy(urlObj, effectiveEnv);
+
+  const followRedirect = (locationHeader) => {
+    if (redirects <= 0) return Promise.reject(new Error('重定向次数过多'));
+    let nextUrl;
+    try {
+      nextUrl = assertUrlAllowed(new URL(locationHeader, urlObj), allowedHosts, sourceId, log);
+    } catch (err) {
+      return Promise.reject(err);
+    }
+    return openStreamWithRedirects(nextUrl, {
+      method, headers, allowedHosts, sourceId, log, lookup, redirects: redirects - 1, proxyUrl, requestClients,
+    });
+  };
+
+  if (!proxy) {
+    return new Promise((resolve, reject) => {
+      const reqFn = urlObj.protocol === 'https:' ? httpsRequest : httpRequest;
+      const opts = {
+        method,
+        headers,
+        agent: urlObj.protocol === 'https:' ? VIDEO_HTTPS_AGENT : VIDEO_HTTP_AGENT,
+      };
+      if (lookup) opts.lookup = lookup;
+
+      const req = reqFn(urlObj, opts, (stream) => {
+        if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
+          stream.resume();
+          followRedirect(stream.headers.location).then(resolve, reject);
           return;
         }
-        openStreamWithRedirects(nextUrl, {
-          method, headers, allowedHosts, sourceId, log, lookup, redirects: redirects - 1,
-        }).then(resolve, reject);
+        resolve({
+          url: urlObj.toString(),
+          status: stream.statusCode || 200,
+          headers: lowerCaseHeaders(stream.headers),
+          stream,
+        });
+      });
+      req.setTimeout(15000, () => req.destroy(new Error('代理连接超时')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  const auth = proxyAuthHeader(proxy);
+  const proxyPort = Number(proxy.port) || 80;
+
+  if (urlObj.protocol === 'http:') {
+    return new Promise((resolve, reject) => {
+      const fwdHeaders = Object.assign({}, headers, { host: urlObj.host });
+      if (auth) fwdHeaders['proxy-authorization'] = auth;
+      const req = httpRequest({
+        hostname: proxy.hostname,
+        port: proxyPort,
+        method,
+        path: urlObj.toString(),
+        headers: fwdHeaders,
+        agent: false,
+      }, (stream) => {
+        if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
+          stream.resume();
+          followRedirect(stream.headers.location).then(resolve, reject);
+          return;
+        }
+        resolve({
+          url: urlObj.toString(),
+          status: stream.statusCode || 200,
+          headers: lowerCaseHeaders(stream.headers),
+          stream,
+        });
+      });
+      req.setTimeout(15000, () => req.destroy(new Error('代理连接超时')));
+      req.on('error', reject);
+      req.end();
+    });
+  }
+
+  return new Promise((resolve, reject) => {
+    const authority = `${urlObj.hostname}:${urlObj.port || 443}`;
+    const connectHeaders = { host: authority };
+    if (auth) connectHeaders['proxy-authorization'] = auth;
+
+    let settled = false;
+    let proxyReq = null;
+    let innerReq = null;
+    let rawSocket = null;
+    let tlsSocket = null;
+
+    const cleanupSockets = () => {
+      try { if (tlsSocket) tlsSocket.destroy(); } catch { /* ignore */ }
+      try { if (rawSocket) rawSocket.destroy(); } catch { /* ignore */ }
+      try { if (proxyReq) proxyReq.destroy(); } catch { /* ignore */ }
+    };
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(connectTimer);
+      try { if (innerReq) innerReq.destroy(); } catch { /* ignore */ }
+      cleanupSockets();
+      reject(err instanceof Error ? err : new Error(String(err || '代理连接失败')));
+    };
+
+    const connectTimer = setTimeout(() => fail(new Error('代理连接超时')), 15000);
+
+    try {
+      proxyReq = httpRequest({
+        hostname: proxy.hostname,
+        port: proxyPort,
+        method: 'CONNECT',
+        path: authority,
+        headers: connectHeaders,
+        agent: false,
+      });
+    } catch (err) {
+      fail(err);
+      return;
+    }
+
+    proxyReq.on('connect', (proxyRes, socket, head) => {
+      rawSocket = socket;
+      socket.on('error', (err) => { if (!settled) fail(err); });
+      if (proxyRes.statusCode !== 200) {
+        fail(new Error('代理 CONNECT 失败：HTTP ' + proxyRes.statusCode));
         return;
       }
-      resolve({
-        url: urlObj.toString(),
-        status: stream.statusCode || 200,
-        headers: lowerCaseHeaders(stream.headers),
-        stream,
-      });
+      if (head && head.length) socket.unshift(head);
+
+      try {
+        tlsSocket = tlsConnect({ socket, servername: urlObj.hostname });
+      } catch (err) {
+        fail(err);
+        return;
+      }
+      tlsSocket.on('error', (err) => { if (!settled) fail(err); });
+
+      try {
+        innerReq = httpsRequest(urlObj, {
+          method,
+          headers,
+          agent: false,
+          createConnection: () => tlsSocket,
+        }, (stream) => {
+          if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
+            const loc = stream.headers.location;
+            settled = true;
+            clearTimeout(connectTimer);
+            stream.resume();
+            cleanupSockets();
+            followRedirect(loc).then(resolve, reject);
+            return;
+          }
+          settled = true;
+          clearTimeout(connectTimer);
+          stream.once('close', cleanupSockets);
+          resolve({
+            url: urlObj.toString(),
+            status: stream.statusCode || 200,
+            headers: lowerCaseHeaders(stream.headers),
+            stream,
+          });
+        });
+        innerReq.on('error', (err) => { if (!settled) fail(err); });
+        innerReq.end();
+      } catch (err) {
+        fail(err);
+      }
     });
-    req.setTimeout(15000, () => req.destroy(new Error('代理连接超时')));
-    req.on('error', reject);
-    req.end();
+
+    proxyReq.on('error', (err) => { if (!settled) fail(err); });
+    proxyReq.end();
   });
 }
 

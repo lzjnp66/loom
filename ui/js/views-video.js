@@ -83,23 +83,45 @@
     var st = vs();
     var q = String(query || st.searchQuery || "").trim();
     if (!q) { toast("先输入想搜的影视名称", "warn"); return; }
-    st.searchQuery = q;
-    st.subTab = "search";
-    st.searchLoading = true;
-    st.searchResults = [];
-    st.searchStatus = [];
+    st.searchQuery = q; st.subTab = "search"; st.searchResults = []; st.searchStatus = [];
+    var enabled = (st.sources || []).filter(function (s) { return s.enabled && s.search && s.search.url; });
+    if (st.searchSourceId) enabled = enabled.filter(function (s) { return s.id === st.searchSourceId; });
+    var seq = (st.searchSeq || 0) + 1;
+    st.searchSeq = seq; st.searchLoading = true; st.searchDone = 0; st.searchTotal = Math.max(1, enabled.length);
     if (ui.view === "video") renderVideo();
 
-    PW.videoApi("/v1/video/search?q=" + encodeURIComponent(q) + "&page=1").then(function (res) {
-      st.searchLoading = false;
-      if (res && res.ok) {
-        st.searchResults = res.results || [];
-        st.searchStatus = res.sourceStatus || [];
-      } else {
-        toast((res && res.error) || "搜索失败", "warn");
-      }
-      if (ui.view === "video") renderVideo();
-    });
+    if (enabled.length <= 1) {
+      var singleUrl = "/v1/video/search?q=" + encodeURIComponent(q) + "&page=1&timeoutMs=8000"
+        + (enabled.length === 1 ? ("&sourceIds=" + encodeURIComponent(enabled[0].id)) : "");
+      PW.videoApi(singleUrl).then(function (res) {
+        if (st.searchSeq !== seq) return;
+        st.searchLoading = false; st.searchDone = 1;
+        if (res && res.ok) { st.searchResults = res.results || []; st.searchStatus = res.sourceStatus || []; }
+        else toast((res && res.error) || "搜索失败", "warn");
+        if (ui.view === "video") renderVideo();
+      });
+      return;
+    }
+
+    var cursor = 0;
+    function runWorker() {
+      if (st.searchSeq !== seq || cursor >= enabled.length) return Promise.resolve();
+      var src = enabled[cursor++];
+      return PW.videoApi("/v1/video/search?q=" + encodeURIComponent(q) + "&page=1&timeoutMs=8000&sourceIds=" + encodeURIComponent(src.id)).then(function (res) {
+        if (st.searchSeq !== seq) return;
+        if (res && res.ok) {
+          if (Array.isArray(res.results)) st.searchResults = st.searchResults.concat(res.results);
+          if (Array.isArray(res.sourceStatus)) st.searchStatus = st.searchStatus.concat(res.sourceStatus);
+        } else {
+          st.searchStatus.push({ sourceId: src.id, sourceName: src.name, ok: false, error: (res && res.error) || "请求失败", cfChallenge: !!(res && res.cfChallenge), blockedHost: (res && res.blockedHost) || "" });
+        }
+        st.searchDone = (st.searchDone || 0) + 1;
+        if (st.searchDone >= st.searchTotal) st.searchLoading = false;
+        if (ui.view === "video") renderVideo();
+        return runWorker();
+      });
+    }
+    for (var i = 0; i < Math.min(4, enabled.length); i++) runWorker();
   }
 
   function openVideoDetail(sourceId, detailId, resumeOpts) {
@@ -257,11 +279,12 @@
 
   function searchHtml() {
     var st = vs();
-    var bar = '<div class="vid-head-bar">' +
-      '<div class="vid-search-bar">' +
-        '<input type="search" class="vid-input" id="vidSearchInput" placeholder="输入片名聚合搜索全部启用源…" value="' + esc(st.searchQuery) + '">' +
-        '<button class="btn primary" data-video-action="searchRun">聚合搜索</button>' +
-      "</div></div>";
+    var searchable = (st.sources || []).filter(function (s) { return s.enabled && s.search && s.search.url; });
+    var srcSel = '<select class="vid-select" id="vidSearchSource"><option value="">全部启用源</option>' +
+      searchable.map(function (s) { return '<option value="' + esc(s.id) + '"' + (st.searchSourceId === s.id ? " selected" : "") + ">" + esc(s.name) + "</option>"; }).join("") + "</select>";
+    var bar = '<div class="vid-head-bar"><div class="vid-search-bar">' + srcSel +
+      '<input type="search" class="vid-input" id="vidSearchInput" placeholder="输入片名聚合搜索…" value="' + esc(st.searchQuery) + '">' +
+      '<button class="btn primary" data-video-action="searchRun">聚合搜索</button></div></div>';
 
     var pills = st.searchStatus.length
       ? '<div class="vid-status-strip">' + st.searchStatus.map(function (s) {
@@ -272,10 +295,11 @@
       }).join("") + "</div>"
       : "";
 
-    var body = st.searchLoading
-      ? '<div class="empty-state"><p>正在并发搜索所有已启用影视源…</p></div>'
+    var prog = st.searchLoading && st.searchResults.length ? '<div class="vid-card-sub" style="margin:6px 0;">正在搜索剩余影视源（' + (st.searchDone || 0) + "/" + (st.searchTotal || 0) + "）…</div>" : "";
+    var body = (st.searchLoading && !st.searchResults.length)
+      ? '<div class="empty-state"><p>正在并发搜索影视源（' + (st.searchDone || 0) + "/" + (st.searchTotal || 1) + "）…</p></div>"
       : (st.searchResults.length
-        ? cardsGridHtml(st.searchResults, "search")
+        ? prog + cardsGridHtml(st.searchResults, "search")
         : '<div class="empty-state"><p>' + (st.searchQuery ? "没有搜到匹配片源" : "输入片名开始跨源聚合搜索") + "</p></div>");
 
     return bar + pills + body;
@@ -735,6 +759,10 @@
     var st = vs();
     if (target.id === "vidExploreSource") {
       fetchExplore(target.value, "", 1);
+      return true;
+    }
+    if (target.id === "vidSearchSource") {
+      st.searchSourceId = target.value || "";
       return true;
     }
     if (target.dataset && target.dataset.videoSrcToggle) {

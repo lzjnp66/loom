@@ -1032,6 +1032,19 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/video/sources/allow-host': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!checkVideoReady(res, videoEnabled, video)) return;
+          const body = await readJson(req, 64 * 1024);
+          if (!body || !body.sourceId || !body.host) { send(res, 400, { ok: false, error: '缺少 sourceId 或 host' }); return; }
+          try {
+            send(res, 200, video.allowSourceHost(body.sourceId, body.host));
+          } catch (err) {
+            sendVideoError(res, err);
+          }
+          return;
+        }
+
         case '/v1/video/explore': {
           if (!checkVideoReady(res, videoEnabled, video)) return;
           try {
@@ -1052,10 +1065,12 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           try {
             const rawIds = url.searchParams.get('sourceIds') || '';
             const sourceIds = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            const rawTimeout = Number(url.searchParams.get('timeoutMs'));
             const result = await video.search({
               query: url.searchParams.get('q') || '',
               sourceIds,
               page: Number(url.searchParams.get('page')) || 1,
+              timeoutMs: Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : undefined,
             });
             send(res, 200, result);
           } catch (err) {
@@ -1440,11 +1455,13 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           try {
             const rawIds = url.searchParams.get('sourceIds') || '';
             const sourceIds = rawIds ? rawIds.split(',').map((s) => s.trim()).filter(Boolean) : null;
+            const rawTimeout = Number(url.searchParams.get('timeoutMs'));
             const result = await reader.search({
               query: url.searchParams.get('q') || '',
               sourceIds,
               page: Number(url.searchParams.get('page')) || 1,
               bookType: url.searchParams.get('bookType') || '',
+              timeoutMs: Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : undefined,
             });
             send(res, 200, result);
           } catch (err) {
@@ -1459,6 +1476,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             const result = await reader.detail({
               sourceId: url.searchParams.get('sourceId') || '',
               detailUrl: url.searchParams.get('detailUrl') || '',
+              initialTocPages: Number(url.searchParams.get('initialTocPages')) || 0,
             });
             send(res, 200, result);
           } catch (err) {
