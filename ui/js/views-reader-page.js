@@ -13,9 +13,19 @@
     mono: "'Cascadia Mono', Consolas, monospace",
   };
   var progressTimer = null;
+  var pendingProgressPayload = null;
+  var chapterLoadSeq = 0;
+  var restoringScroll = false;
 
   function rd() {
     return ui.reader;
+  }
+
+  function clampRatio(v) {
+    var n = Number(v);
+    if (!isFinite(n) || n <= 0) return 0;
+    if (n >= 1) return 1;
+    return n;
   }
 
   function loadReaderPrefs() {
@@ -79,37 +89,117 @@
     });
   }
 
-  function scheduleSaveProgress(scrollRatio) {
+  function syncLocalBookProgress(payload) {
+    if (!payload || !payload.bookId) return;
     var st = rd();
-    if (!st.book || !st.book.id) return;
+    var prog = {
+      bookId: payload.bookId,
+      chapterIndex: payload.chapterIndex,
+      chapterTitle: payload.chapterTitle || "",
+      chapterUrl: payload.chapterUrl || "",
+      charOffset: payload.charOffset || 0,
+      scrollRatio: payload.scrollRatio || 0,
+      updatedAt: Date.now(),
+    };
+    if (st.book && st.book.id === payload.bookId) st.book.progress = prog;
+    if (Array.isArray(st.shelf)) {
+      for (var i = 0; i < st.shelf.length; i++) {
+        if (st.shelf[i] && st.shelf[i].id === payload.bookId) {
+          st.shelf[i].progress = prog;
+          st.shelf[i].updatedAt = prog.updatedAt;
+          break;
+        }
+      }
+    }
+  }
+
+  function buildProgressPayload(explicitRatio) {
+    var st = rd();
+    if (!st.book || !st.book.id) return null;
     var ch = st.chapters[st.chapterIndex] || {};
+    var ratio = typeof explicitRatio === "number" ? clampRatio(explicitRatio) : currentScrollRatio();
+    return {
+      bookId: st.book.id,
+      chapterIndex: Math.max(0, Number(st.chapterIndex) || 0),
+      chapterTitle: ch.title || (st.chapterData && st.chapterData.title) || "",
+      chapterUrl: ch.url || "",
+      charOffset: Math.round(ratio * ((st.chapterData && st.chapterData.content && st.chapterData.content.length) || 0)),
+      scrollRatio: ratio,
+    };
+  }
+
+  function postProgress(payload, keepalive) {
+    if (!payload || !payload.bookId) return;
+    if (keepalive && S.core && S.core.ready && S.core.baseUrl && S.core.token && typeof fetch === "function") {
+      try {
+        var base = String(S.core.baseUrl).replace(/\/$/, "");
+        fetch(base + "/v1/reader/progress", {
+          method: "POST",
+          headers: { "x-penguin-token": S.core.token, "content-type": "application/json; charset=utf-8" },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(function () { });
+        return;
+      } catch (e) { /* fallback to readerApi */ }
+    }
+    PW.readerApi("/v1/reader/progress", { method: "POST", body: payload });
+  }
+
+  function flushReaderProgress(opts) {
+    clearTimeout(progressTimer);
+    progressTimer = null;
+    var st = rd();
+    var payload = null;
+    if (opts && typeof opts.ratio === "number") {
+      payload = buildProgressPayload(opts.ratio);
+    } else if (st.book && st.subTab === "read" && st.chapterData && $("rdViewport")) {
+      payload = buildProgressPayload();
+    } else if (pendingProgressPayload) {
+      payload = pendingProgressPayload;
+    } else if (st.book && st.subTab === "read" && st.chapterData) {
+      payload = buildProgressPayload(clampRatio(st.scrollRatio));
+    }
+    pendingProgressPayload = null;
+    if (!payload) return;
+    st.scrollRatio = payload.scrollRatio;
+    syncLocalBookProgress(payload);
+    pushReaderLiveSnapshot(payload.scrollRatio);
+    postProgress(payload, !!(opts && opts.keepalive));
+  }
+
+  function scheduleSaveProgress(scrollRatio) {
+    var payload = buildProgressPayload(scrollRatio);
+    if (!payload) return;
+    var st = rd();
+    st.scrollRatio = payload.scrollRatio;
+    syncLocalBookProgress(payload);
+    pendingProgressPayload = payload;
     clearTimeout(progressTimer);
     progressTimer = setTimeout(function () {
-      var ratio = typeof scrollRatio === "number" ? scrollRatio : currentScrollRatio();
-      pushReaderLiveSnapshot(ratio);
-      PW.readerApi("/v1/reader/progress", {
-        method: "POST",
-        body: {
-          bookId: st.book.id,
-          chapterIndex: st.chapterIndex,
-          chapterTitle: ch.title || (st.chapterData && st.chapterData.title) || "",
-          chapterUrl: ch.url || "",
-          charOffset: Math.round(ratio * ((st.chapterData && st.chapterData.content && st.chapterData.content.length) || 0)),
-          scrollRatio: ratio,
-        },
-      });
+      var p = pendingProgressPayload;
+      pendingProgressPayload = null;
+      progressTimer = null;
+      if (!p) return;
+      pushReaderLiveSnapshot(p.scrollRatio);
+      postProgress(p, false);
     }, 350);
   }
 
   function currentScrollRatio() {
     var st = rd();
-    if (st.pageMode === "paged") {
-      return st.pageCount > 1 ? (st.pageIdx / (st.pageCount - 1)) : 0;
+    if (st.book && st.book.bookType === "comic" && st.comicMode !== "strip") {
+      var pagesLen = (st.chapterData && Array.isArray(st.chapterData.comicPages))
+        ? st.chapterData.comicPages.length
+        : ((st.chapterData && Array.isArray(st.chapterData.images)) ? st.chapterData.images.length : 0);
+      return pagesLen > 1 ? clampRatio((Number(st.comicPageIdx) || 0) / (pagesLen - 1)) : 0;
+    }
+    if ((!st.book || (st.book.bookType !== "comic" && st.book.format !== "pdf")) && st.pageMode === "paged") {
+      return st.pageCount > 1 ? clampRatio((Number(st.pageIdx) || 0) / (st.pageCount - 1)) : 0;
     }
     var vp = $("rdViewport");
-    if (!vp) return 0;
+    if (!vp) return clampRatio(st.scrollRatio);
     var maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
-    return maxScroll > 0 ? Math.max(0, Math.min(1, vp.scrollTop / maxScroll)) : 0;
+    return maxScroll > 0 ? clampRatio(vp.scrollTop / maxScroll) : clampRatio(st.scrollRatio);
   }
 
   function triggerPreCache() {
@@ -131,12 +221,19 @@
   function loadReaderChapter(index, restoreRatio) {
     var st = rd();
     if (!st.book) return;
+    clearTimeout(progressTimer);
+    progressTimer = null;
+    pendingProgressPayload = null;
+    var seq = ++chapterLoadSeq;
     var maxIdx = Math.max(0, st.chapters.length - 1);
-    var idx = Math.max(0, Math.min(maxIdx, Number(index) || 0));
+    var idx = st.chapters.length > 0 ? Math.max(0, Math.min(maxIdx, Number(index) || 0)) : Math.max(0, Number(index) || 0);
     var ch = st.chapters[idx] || {};
+    var targetRatio = clampRatio(restoreRatio);
     st.chapterIndex = idx;
     st.pageIdx = 0;
     st.comicPageIdx = 0;
+    st.scrollRatio = targetRatio;
+    st.comicUserScrolled = false;
     st.loading = true;
     st.error = "";
     st.blockedHost = "";
@@ -156,6 +253,7 @@
         useCache: true,
       },
     }).then(function (res) {
+      if (seq !== chapterLoadSeq) return;
       st.loading = false;
       if (!res || !res.ok) {
         st.error = (res && res.error) || "章节加载失败";
@@ -165,21 +263,39 @@
         st.cfChallenge = false;
         st.chapterData = res;
         if (st.chapters[idx] && res.cached) st.chapters[idx].cached = true;
-        pushReaderLiveSnapshot(restoreRatio || 0);
-        scheduleSaveProgress(restoreRatio || 0);
+        if (st.book && st.book.bookType === "comic" && st.comicMode !== "strip") {
+          var pagesLen = Array.isArray(res.comicPages) ? res.comicPages.length : (Array.isArray(res.images) ? res.images.length : 0);
+          st.comicPageIdx = pagesLen > 1 ? Math.min(pagesLen - 1, Math.round(targetRatio * (pagesLen - 1))) : 0;
+        }
+        flushReaderProgress({ ratio: targetRatio });
         triggerPreCache();
       }
       if (ui.view === "reader") {
         PW.renderReader();
-        syncReaderLayoutAfterMount(restoreRatio);
+        syncReaderLayoutAfterMount(targetRatio);
       }
     });
   }
 
   function syncReaderLayoutAfterMount(restoreRatio) {
     var st = rd();
+    var targetRatio = typeof restoreRatio === "number" ? clampRatio(restoreRatio) : clampRatio(st.scrollRatio);
     if (st.book && st.book.bookType === "comic") {
-      if (PW.syncComicStageAfterMount) PW.syncComicStageAfterMount();
+      var cvp = $("rdViewport");
+      if (cvp && st.comicMode === "strip") {
+        if (targetRatio > 0) {
+          var maxCScroll = Math.max(0, cvp.scrollHeight - cvp.clientHeight);
+          restoringScroll = true;
+          cvp.scrollTop = Math.round(maxCScroll * targetRatio);
+          restoringScroll = false;
+        }
+        cvp.onscroll = function () {
+          if (restoringScroll) return;
+          st.comicUserScrolled = true;
+          scheduleSaveProgress();
+        };
+      }
+      if (PW.syncComicStageAfterMount) PW.syncComicStageAfterMount(targetRatio);
       return;
     }
     if (st.book && st.book.format === "pdf") return;
@@ -199,11 +315,12 @@
       var totalW = art.scrollWidth || w;
       var step = w + gap;
       st.pageCount = Math.max(1, Math.round((totalW + gap) / step));
-      if (restoreRatio && restoreRatio > 0) {
-        st.pageIdx = Math.min(st.pageCount - 1, Math.round(restoreRatio * (st.pageCount - 1)));
+      if (typeof restoreRatio === "number") {
+        st.pageIdx = st.pageCount > 1 ? Math.min(st.pageCount - 1, Math.round(targetRatio * (st.pageCount - 1))) : 0;
       } else {
         st.pageIdx = Math.max(0, Math.min(st.pageCount - 1, st.pageIdx));
       }
+      st.scrollRatio = st.pageCount > 1 ? clampRatio(st.pageIdx / (st.pageCount - 1)) : 0;
       art.style.transform = "translateX(-" + (st.pageIdx * step) + "px)";
       var ind = $("rdPageInd");
       if (ind) ind.textContent = "第 " + (st.pageIdx + 1) + " / " + st.pageCount + " 页";
@@ -213,13 +330,16 @@
       art.style.columnGap = "";
       art.style.transform = "";
       art.style.padding = "0 " + st.paddingH + "px";
-      if (restoreRatio && restoreRatio > 0) {
+      if (targetRatio > 0) {
         var maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
-        vp.scrollTop = Math.round(maxScroll * restoreRatio);
+        restoringScroll = true;
+        vp.scrollTop = Math.round(maxScroll * targetRatio);
+        restoringScroll = false;
       }
     }
 
     vp.onscroll = function () {
+      if (restoringScroll) return;
       if (st.pageMode === "scroll") scheduleSaveProgress();
     };
   }
@@ -601,6 +721,17 @@
     });
   }
 
+  if (typeof window !== "undefined" && window.addEventListener) {
+    window.addEventListener("pagehide", function () { flushReaderProgress({ keepalive: true }); });
+    window.addEventListener("beforeunload", function () { flushReaderProgress({ keepalive: true }); });
+  }
+  if (typeof document !== "undefined" && document.addEventListener) {
+    document.addEventListener("visibilitychange", function () {
+      if (document.hidden) flushReaderProgress({ keepalive: true });
+    });
+  }
+
+  PW.flushReaderProgress = flushReaderProgress;
   PW.handleReaderShieldClick = handleReaderShieldClick;
   PW.loadReaderChapter = loadReaderChapter;
   PW.loadReaderPrefs = loadReaderPrefs;
@@ -610,6 +741,8 @@
   PW.renderReaderPage = renderReaderPage;
   PW.runProgressiveReaderSearch = runProgressiveReaderSearch;
   PW.saveReaderPrefs = saveReaderPrefs;
+  PW.scheduleSaveProgress = scheduleSaveProgress;
   PW.stepReaderPage = stepReaderPage;
+  PW.syncLocalBookProgress = syncLocalBookProgress;
   PW.syncReaderLayoutAfterMount = syncReaderLayoutAfterMount;
 })();

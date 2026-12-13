@@ -70,7 +70,6 @@
     if (host && !ui.miniGeomLogged) setTimeout(reportMiniGeometry, 250);
   }
 
-
   function applyStatePatch(patch) {
     if (!patch) return;
     var content = $("content");
@@ -185,7 +184,7 @@
   };
 
   document.addEventListener("click", function (event) {
-    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ma-action],[data-ma-pl],[data-video-player],[data-video-tab],[data-video-cat],[data-video-page],[data-video-open],[data-video-line-idx],[data-video-ep-idx],[data-video-switch-pick],[data-video-group],[data-video-edit],[data-video-ping],[data-video-src-del],[data-video-sub-refresh],[data-video-sub-del],[data-video-fav-del],[data-video-action],[data-video-overlay],[data-video-set],[data-studio-action],[data-studio-allow-host],[data-studio-aimode],[data-rd-tab],[data-rd-act],[data-rd-open],[data-rd-ch],[data-rd-grp],[data-rd-para],[data-reader-set],[data-rdstudio-action],[data-rdstudio-allow-host],[data-rdstudio-aimode],[data-nav-move],[data-nav-reset]");
+    var target = event.target.closest("[data-view],[data-card],[data-filter],[data-cmd],[data-music],[data-music-source],[data-music-discover],[data-music-tab],[data-music-play],[data-pl-add],[data-pl-remove],[data-pl-up],[data-pl-down],[data-pl-apply],[data-lx],[data-lx-remove],[data-open],[data-dl-index],[data-fav-index],[data-fav-now],[data-sp-open],[data-sp-del],[data-sp-edit],[data-sp-rename-ok],[data-sp-rename-cancel],[data-pl-close],[data-chart],[data-line],[data-lyric-follow],[data-regenerate],[data-lyb],[data-desk-mode],[data-desk-tab],[data-shelf-action],[data-shelf-preview],[data-shelf-pin],[data-shelf-add-files],[data-shelf-delete],[data-shelf-rename],[data-shelf-rename-ok],[data-shelf-rename-cancel],[data-island-action],[data-island-open],[data-island-reveal],[data-island-remove],[data-island-quick-up],[data-island-quick-down],[data-island-quick-remove],[data-widget-action],[data-widget-toggle],[data-widget-pin],[data-widget-reload],[data-widget-reset],[data-ai-preset],[data-ai-open-lyric],[data-ai-tab],[data-ai-jump],[data-ma-action],[data-ma-pl],[data-video-player],[data-video-tab],[data-video-cat],[data-video-page],[data-video-open],[data-video-line-idx],[data-video-ep-idx],[data-video-switch-pick],[data-video-group],[data-video-edit],[data-video-ping],[data-video-src-del],[data-video-sub-refresh],[data-video-sub-del],[data-video-fav-del],[data-video-action],[data-video-overlay],[data-video-set],[data-studio-action],[data-studio-allow-host],[data-studio-aimode],[data-rd-tab],[data-rd-act],[data-rd-open],[data-rd-ch],[data-rd-grp],[data-rd-para],[data-reader-set],[data-rdstudio-action],[data-rdstudio-allow-host],[data-rdstudio-aimode],[data-nav-move],[data-nav-reset]");
     if (!target) return;
 
     if ((PW.handleMusicAccountClick && PW.handleMusicAccountClick(target)) ||
@@ -194,6 +193,23 @@
         (PW.handleSettingsNavClick && PW.handleSettingsNavClick(target)) ||
         PW.handleShelfClick(target)) return;
 
+    if (target.dataset.aiTab) {
+      ui.aiSubTab = target.dataset.aiTab;
+      if (ui.view !== "ai") { ui.view = "ai"; renderAll(); } else if (PW.renderAiWorkbench) PW.renderAiWorkbench();
+      if (ui.aiSubTab === "reader-source" && PW.ensureReaderInit) PW.ensureReaderInit();
+      if (ui.aiSubTab === "video-source" && PW.ensureVideoInit) PW.ensureVideoInit();
+      return;
+    }
+    if (target.dataset.aiJump) {
+      var j = target.dataset.aiJump;
+      if (j === "reader-source" || j === "video-source") {
+        ui.aiSubTab = j; ui.view = "ai"; renderAll();
+        if (j === "reader-source" && PW.ensureReaderInit) PW.ensureReaderInit();
+        if (j === "video-source" && PW.ensureVideoInit) PW.ensureVideoInit();
+      } else if (j === "reader-sources") { ui.reader.subTab = "sources"; ui.view = "reader"; renderAll(); if (PW.ensureReaderInit) PW.ensureReaderInit(); }
+      else if (j === "video-sources") { ui.video.subTab = "sources"; ui.view = "video"; renderAll(); if (PW.ensureVideoInit) PW.ensureVideoInit(); }
+      return;
+    }
     if (target.dataset.aiPreset) {
       var preset = target.dataset.aiPreset;
       PW.llmAi();
@@ -282,12 +298,17 @@
     }
 
     if (target.dataset.view) {
+      if (ui.view === "reader" && ui.reader.subTab === "read" && ui.reader.book && target.dataset.view !== "reader" && PW.flushReaderProgress) {
+        PW.flushReaderProgress();
+      }
       ui.view = target.dataset.view;
+      if (ui.view === "reader" && ui.reader.subTab === "studio") ui.reader.subTab = "sources";
+      if (ui.view === "video" && ui.video.subTab === "studio") ui.video.subTab = "sources";
       renderAll();
       if (ui.view === "music" && !ui.musicPlatforms.length) PW.askPlatforms();
       if (ui.view === "music") { PW.askLists(); if (PW.ensureWyLazyInit) PW.ensureWyLazyInit(); }
-      if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit();
-      if (ui.view === "reader" && PW.ensureReaderInit) PW.ensureReaderInit();
+      if ((ui.view === "video" || (ui.view === "ai" && ui.aiSubTab === "video-source")) && PW.ensureVideoInit) PW.ensureVideoInit();
+      if ((ui.view === "reader" || (ui.view === "ai" && ui.aiSubTab === "reader-source")) && PW.ensureReaderInit) PW.ensureReaderInit();
       if (ui.view === "settings") send({ cmd: "lx", action: "list" });
       return;
     }
@@ -484,23 +505,11 @@
       log("ui: lx " + target.dataset.lx);
       return;
     }
-
-    if (target.dataset.lxRemove) {
-      send({ cmd: "lx", action: "remove", file: target.dataset.lxRemove });
-      log("ui: lx remove " + target.dataset.lxRemove);
-      return;
-    }
-
-    if (target.dataset.open) {
-      send({ cmd: "openFolder", path: target.dataset.open });
-      return;
-    }
-
+    if (target.dataset.lxRemove) { send({ cmd: "lx", action: "remove", file: target.dataset.lxRemove }); log("ui: lx remove " + target.dataset.lxRemove); return; }
+    if (target.dataset.open) { send({ cmd: "openFolder", path: target.dataset.open }); return; }
     if (target.dataset.music) {
       var action = target.dataset.music;
-      if (action === "toggle" || action === "next" || action === "prev") {
-        send({ cmd: "music", action: action });
-      }
+      if (action === "toggle" || action === "next" || action === "prev") send({ cmd: "music", action: action });
       return;
     }
 
@@ -547,18 +556,8 @@
       return;
     }
 
-    if (target.dataset.spDel) {
-      send({ cmd: "music", action: "playlistRemove", id: target.dataset.spDel });
-      log("ui: playlist remove " + target.dataset.spDel);
-      return;
-    }
-
-    if (target.dataset.plClose) {
-      ui.openPlaylist = null;
-      ui.playlistNote = "";
-      PW.renderMusic();
-      return;
-    }
+    if (target.dataset.spDel) { send({ cmd: "music", action: "playlistRemove", id: target.dataset.spDel }); log("ui: playlist remove " + target.dataset.spDel); return; }
+    if (target.dataset.plClose) { ui.openPlaylist = null; ui.playlistNote = ""; PW.renderMusic(); return; }
 
     if (target.dataset.musicPlay) {
       var playList = PW.listOf(target.dataset.musicList);
@@ -572,18 +571,9 @@
       return;
     }
 
-    if (target.dataset.plAdd) {
-      PW.pushPlaylist({ ids: S.playlist.ids.concat([target.dataset.plAdd]) });
-      return;
-    }
-    if (target.dataset.plRemove) {
-      PW.pushPlaylist({ ids: S.playlist.ids.filter(function (id) { return id !== target.dataset.plRemove; }) });
-      return;
-    }
-    if (target.dataset.plApply) {
-      send({ cmd: "apply", id: target.dataset.plApply });
-      return;
-    }
+    if (target.dataset.plAdd) { PW.pushPlaylist({ ids: S.playlist.ids.concat([target.dataset.plAdd]) }); return; }
+    if (target.dataset.plRemove) { PW.pushPlaylist({ ids: S.playlist.ids.filter(function (id) { return id !== target.dataset.plRemove; }) }); return; }
+    if (target.dataset.plApply) { send({ cmd: "apply", id: target.dataset.plApply }); return; }
     if (target.dataset.plUp || target.dataset.plDown) {
       var ids = S.playlist.ids.slice();
       var index = parseInt(target.dataset.plUp || target.dataset.plDown, 10);
@@ -792,7 +782,11 @@
       else if (PW.handleMusicAccountMessage && PW.handleMusicAccountMessage(message)) { /* handled */ }
       else if (PW.handleVideoMessage && PW.handleVideoMessage(message)) { /* handled */ }
       else if (PW.handleReaderMessage && PW.handleReaderMessage(message)) { /* handled */ }
-      else if (message.type === "coreInfo") { if (message.core) S.core = message.core; if (ui.view === "video" && PW.ensureVideoInit) PW.ensureVideoInit(); if (ui.view === "reader" && PW.ensureReaderInit) PW.ensureReaderInit(); }
+      else if (message.type === "coreInfo") {
+        if (message.core) S.core = message.core;
+        if ((ui.view === "video" || (ui.view === "ai" && ui.aiSubTab === "video-source")) && PW.ensureVideoInit) PW.ensureVideoInit();
+        if ((ui.view === "reader" || (ui.view === "ai" && ui.aiSubTab === "reader-source")) && PW.ensureReaderInit) PW.ensureReaderInit();
+      }
       else if (message.type === "panelTrayHide") { if (PW.videoOnTrayHide) PW.videoOnTrayHide(!!message.videoTrayPause, message.detachedMode); }
       else if (message.type === "probe") applyProbe(message);
       else if (message.type === "lxState") PW.applyLxState(message);

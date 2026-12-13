@@ -105,6 +105,18 @@
     return ui.reader;
   }
 
+  function renderStudioHost() {
+    if (ui.view === "ai" && ui.aiSubTab === "reader-source" && PW.renderAiWorkbench) {
+      PW.renderAiWorkbench();
+    } else if (ui.view === "reader" && PW.renderReader) {
+      PW.renderReader();
+    }
+  }
+
+  function isStudioVisible() {
+    return (ui.view === "ai" && ui.aiSubTab === "reader-source") || (ui.view === "reader" && rd().subTab === "studio");
+  }
+
   function studio() {
     var st = rd();
     if (!st.studio) {
@@ -227,7 +239,7 @@
     }
     mutator(obj);
     updateDraftFromObj(obj, false);
-    if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+    if (isStudioVisible()) renderStudioHost();
   }
 
   function readerStudioOpenSource(src, opts) {
@@ -249,7 +261,14 @@
     }
     parseDraft();
     rd().subTab = "studio";
-    if (ui.view === "reader") PW.renderReader();
+    ui.aiSubTab = "reader-source";
+    if (PW.renderAiWorkbench && !(opts && opts.stayInReader)) {
+      ui.view = "ai";
+      if (PW.renderAll) PW.renderAll();
+      else PW.renderAiWorkbench();
+    } else if (ui.view === "reader" && PW.renderReader) {
+      PW.renderReader();
+    }
   }
 
   function readerStudioNewTemplate(bookType) {
@@ -274,7 +293,7 @@
     if (!exists) obj.allowedHosts.push(clean);
     updateDraftFromObj(obj, false);
     toast("已将 " + clean + " 加入草稿 allowedHosts（保存或重新调试即可生效）");
-    if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+    if (isStudioVisible()) renderStudioHost();
     return true;
   }
 
@@ -287,12 +306,12 @@
     } catch (err) {
       ds.parseError = "JSON 语法错误：" + (err && err.message ? err.message : String(err));
       toast(ds.parseError, "warn");
-      if (ui.view === "reader") PW.renderReader();
+      renderStudioHost();
       return;
     }
     ds.debugBusy = true;
     ds.debugResult = null;
-    if (ui.view === "reader") PW.renderReader();
+    renderStudioHost();
 
     PW.readerApi("/v1/reader/debug", {
       method: "POST",
@@ -327,7 +346,7 @@
           summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0, rewrite: 0 }
         };
       }
-      if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+      if (isStudioVisible()) renderStudioHost();
     }).catch(function (err) {
       var msg = (err && err.message) ? err.message : String(err || "调试请求异常");
       ds.debugBusy = false;
@@ -339,7 +358,7 @@
         logs: [{ step: ds.step || "all", stage: "request", level: "error", message: msg }],
         summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0, rewrite: 0 }
       };
-      if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+      if (isStudioVisible()) renderStudioHost();
     });
   }
 
@@ -359,7 +378,7 @@
         ds.sourceId = obj.id;
         ds.dirty = false;
         toast("已保存书源「" + obj.name + "」");
-        if (ui.view === "reader") PW.renderReader();
+        renderStudioHost();
       } else {
         var msg = (res && res.errors && res.errors[0] && res.errors[0].error) || (res && res.error) || "保存失败";
         toast(msg, "warn");
@@ -394,7 +413,7 @@
     ds.aiStatus = mode === "rewrite"
       ? "正在把 @XPath / Rhino java.* / @put 规则一键改写为 penguin.book.source/1…"
       : (mode === "fix" ? "正在结合调试日志与白名单修复书源规则…" : "正在生成 penguin.book.source/1 源规则…");
-    if (ui.view === "reader") PW.renderReader();
+    renderStudioHost();
 
     var dbg = ds.debugResult;
     var bookType = (curSource && typeof curSource === "object" && curSource.type === "comic") ? "comic" : "text";
@@ -521,7 +540,7 @@
           '<button class="btn tiny ' + (mode === "rewrite" ? "primary" : "ghost") + '" data-rdstudio-aimode="rewrite">Legado 规则改写</button>' +
           '<button class="btn tiny ' + (mode === "fix" ? "primary" : "ghost") + '" data-rdstudio-aimode="fix">按调试日志修复</button>' +
           '<button class="btn tiny ' + (mode === "generate" ? "primary" : "ghost") + '" data-rdstudio-aimode="generate">生成新源</button>' +
-          '<button class="btn tiny ghost" data-view="ai">配置模型</button>' +
+          '<button class="btn tiny ghost" data-ai-tab="lyric">配置模型</button>' +
         "</div>" +
       "</div>" +
       '<div class="vid-studio-ai-grid">' +
@@ -647,7 +666,7 @@
     if (target.dataset && target.dataset.rdstudioAimode) {
       var m = target.dataset.rdstudioAimode;
       ds.aiMode = (m === "fix" || m === "generate") ? m : "rewrite";
-      if (ui.view === "reader") PW.renderReader();
+      renderStudioHost();
       return true;
     }
     var act = target.dataset && target.dataset.rdstudioAction;
@@ -659,7 +678,7 @@
       var obj = parseDraft();
       if (!obj) { toast(ds.parseError || "JSON 语法有误，无法格式化", "warn"); return true; }
       updateDraftFromObj(obj, true);
-      if (ui.view === "reader") PW.renderReader();
+      renderStudioHost();
       return true;
     }
     if (act === "save") { saveStudioDraft(); return true; }
@@ -767,7 +786,7 @@
         (rwLeft === 0 ? " · 复杂规则已清零" : (" · 尚余 " + rwLeft + " 项需检查")) + "），可直接点「开始调试」验货";
       toast("AI 书源规则已填入工作台，建议运行分步调试验证");
     }
-    if (ui.view === "reader" && rd().subTab === "studio") PW.renderReader();
+    if (isStudioVisible()) renderStudioHost();
     return true;
   }
 

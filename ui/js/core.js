@@ -58,6 +58,7 @@
 
   var ui = PW.ui = {
     view: "library",
+    aiSubTab: "lyric",
     filter: "all",
     query: "",
     selectedId: null,
@@ -135,7 +136,7 @@
     wy: { lazyAsked: false, dialogPlatform: "wy", qrLoginType: "qq", qrKey: "", qrSvg: "", qrImg: "", qrStatus: "", qrStatusCode: 0, qrNick: "", qrTimer: null, playlists: [], playlistsAsked: false, playlistsBusy: false, dailyTracks: [], dailyBusy: false, activeKind: "", activePlaylistId: "", activePlaylistMeta: null, tracks: [], note: "" },
     tx: { lazyAsked: false, qrKey: "", qrSvg: "", qrImg: "", qrStatus: "", qrStatusCode: 0, qrNick: "", qrTimer: null, playlists: [], playlistsAsked: false, playlistsBusy: false, dailyTracks: [], dailyBusy: false, activeKind: "", activePlaylistId: "", activePlaylistMeta: null, tracks: [], note: "" },
     video: { initialized: false, subTab: "discover", sources: [], subscriptions: [], sourceGroup: "all", exploreSourceId: "", exploreCategories: [], exploreCategoryId: "", explorePage: 1, exploreItems: [], exploreLoading: false, exploreError: "", exploreBlockedHost: "", searchQuery: "", searchResults: [], searchStatus: [], searchLoading: false, detail: null, lineIndex: 0, epIndex: 0, history: [], favorites: [], playing: false, paused: true, currentTime: 0, duration: 0, rate: 1, aspect: "contain", autoNext: true, volume: 80, muted: false, sessionId: "", proxyUrl: "", isHls: false, playerError: "", blockedHost: "", pendingSeekSec: 0, lastProgressSaveAt: 0, importText: "", subUrl: "", subName: "", switchResults: [], switchBusy: false, dialogMode: "", detachedMode: "none", castScreen: "", screens: [] },
-    reader: { initialized: false, subTab: "shelf", shelfGroup: "all", shelf: [], sources: [], subscriptions: [], replaceRules: [], exploreSourceId: "", exploreCategories: [], exploreCategoryId: "", explorePage: 1, exploreItems: [], exploreLoading: false, exploreError: "", exploreBlockedHost: "", searchQuery: "", searchResults: [], searchStatus: [], searchLoading: false, detail: null, book: null, chapters: [], chapterIndex: 0, chapterData: null, loading: false, error: "", blockedHost: "", tocOpen: false, tocQuery: "", typoOpen: false, immersive: false, pageIdx: 0, pageCount: 1, pageMode: "scroll", theme: "paper", fontFamily: "system", fontSize: 18, lineHeight: 1.75, paraGap: 14, paddingH: 48, cols: 1, indent: true, applyReplace: true, importText: "", importPreview: null, subUrl: "", subName: "", switchHits: [], switchBusy: false, switchResult: null, replaceDraft: { name: "", pattern: "", replacement: "", isRegex: true, scope: "global" }, dialogMode: "" },
+    reader: { initialized: false, subTab: "shelf", shelfGroup: "all", shelf: [], sources: [], subscriptions: [], replaceRules: [], exploreSourceId: "", exploreCategories: [], exploreCategoryId: "", explorePage: 1, exploreItems: [], exploreLoading: false, exploreError: "", exploreBlockedHost: "", searchQuery: "", searchResults: [], searchStatus: [], searchLoading: false, detail: null, book: null, chapters: [], chapterIndex: 0, chapterData: null, loading: false, error: "", blockedHost: "", tocOpen: false, tocQuery: "", typoOpen: false, immersive: false, pageIdx: 0, pageCount: 1, pageMode: "scroll", scrollRatio: 0, comicUserScrolled: false, theme: "paper", fontFamily: "system", fontSize: 18, lineHeight: 1.75, paraGap: 14, paddingH: 48, cols: 1, indent: true, applyReplace: true, importText: "", importPreview: null, subUrl: "", subName: "", switchHits: [], switchBusy: false, switchResult: null, replaceDraft: { name: "", pattern: "", replacement: "", isRegex: true, scope: "global" }, dialogMode: "" },
     tbDragStart: null,
     dragDepth: 0
   };
@@ -297,7 +298,6 @@
     var library = PW.lyricLibrary();
     return PW.lyricEntry(library.currentId) || PW.aiEntryNow();
   }
-
 
   function analyzeSamplePixels(data) {
     var px = data ? Math.floor(data.length / 4) : 0;
@@ -814,7 +814,6 @@
   function moreHtml(text) {
     return '<details class="more"><summary title="更多说明">?</summary><p>' + text + "</p></details>";
   }
-
   /** 分区头：一行标题 + 一句说明 + 想深究才点开的「?」。 */
   function sectionHead(title, sub, more) {
     return '<div class="section-head"><h3>' + title + "</h3>" +

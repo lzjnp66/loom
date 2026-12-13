@@ -51,6 +51,18 @@
     return ui.video;
   }
 
+  function renderStudioHost() {
+    if (ui.view === "ai" && ui.aiSubTab === "video-source" && PW.renderAiWorkbench) {
+      PW.renderAiWorkbench();
+    } else if (ui.view === "video" && PW.renderVideo) {
+      PW.renderVideo();
+    }
+  }
+
+  function isStudioVisible() {
+    return (ui.view === "ai" && ui.aiSubTab === "video-source") || (ui.view === "video" && vs().subTab === "studio");
+  }
+
   function studio() {
     var st = vs();
     if (!st.studio) {
@@ -122,10 +134,10 @@
     }
     mutator(obj);
     updateDraftFromObj(obj, false);
-    if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+    if (isStudioVisible()) renderStudioHost();
   }
 
-  function videoStudioOpenSource(src) {
+  function videoStudioOpenSource(src, opts) {
     var ds = studio();
     var target = src || EXAMPLE_TEMPLATE;
     ds.draftText = JSON.stringify(target, null, 2);
@@ -136,7 +148,14 @@
     ds.dirty = false;
     parseDraft();
     vs().subTab = "studio";
-    if (ui.view === "video") PW.renderVideo();
+    ui.aiSubTab = "video-source";
+    if (PW.renderAiWorkbench && !(opts && opts.stayInVideo)) {
+      ui.view = "ai";
+      if (PW.renderAll) PW.renderAll();
+      else PW.renderAiWorkbench();
+    } else if (ui.view === "video" && PW.renderVideo) {
+      PW.renderVideo();
+    }
   }
 
   function videoStudioNewTemplate() {
@@ -160,7 +179,7 @@
     if (!exists) obj.allowedHosts.push(clean);
     updateDraftFromObj(obj, false);
     toast("已将 " + clean + " 加入草稿 allowedHosts（保存或重新调试即可生效）");
-    if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+    if (isStudioVisible()) renderStudioHost();
     return true;
   }
 
@@ -173,12 +192,12 @@
     } catch (err) {
       ds.parseError = "JSON 语法错误：" + (err && err.message ? err.message : String(err));
       toast(ds.parseError, "warn");
-      if (ui.view === "video") PW.renderVideo();
+      renderStudioHost();
       return;
     }
     ds.debugBusy = true;
     ds.debugResult = null;
-    if (ui.view === "video") PW.renderVideo();
+    renderStudioHost();
 
     PW.videoApi("/v1/video/debug", {
       method: "POST",
@@ -208,7 +227,7 @@
           summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0 }
         };
       }
-      if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+      if (isStudioVisible()) renderStudioHost();
     }).catch(function (err) {
       var msg = (err && err.message) ? err.message : String(err || "调试请求异常");
       ds.debugBusy = false;
@@ -219,7 +238,7 @@
         logs: [{ step: ds.step || "all", stage: "request", level: "error", message: msg }],
         summary: { total: 1, ok: 0, warn: 0, error: 1, blocked: 0 }
       };
-      if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+      if (isStudioVisible()) renderStudioHost();
     });
   }
 
@@ -239,7 +258,7 @@
         ds.sourceId = obj.id;
         ds.dirty = false;
         toast("已保存影视源「" + obj.name + "」");
-        if (ui.view === "video") PW.renderVideo();
+        renderStudioHost();
       } else {
         var msg = (res && res.errors && res.errors[0] && res.errors[0].error) || (res && res.error) || "保存失败";
         toast(msg, "warn");
@@ -265,7 +284,7 @@
     ds.aiBusy = true;
     ds.aiError = "";
     ds.aiStatus = isFix ? "正在结合调试日志与白名单修复源规则…" : "正在生成 penguin.video.source/1 源规则…";
-    if (ui.view === "video") PW.renderVideo();
+    renderStudioHost();
 
     var dbg = ds.debugResult;
     send({
@@ -365,7 +384,7 @@
         '<div class="vid-ctrl-group">' +
           '<button class="btn tiny ' + (!isFix ? "primary" : "ghost") + '" data-studio-aimode="generate">生成新源</button>' +
           '<button class="btn tiny ' + (isFix ? "primary" : "ghost") + '" data-studio-aimode="fix">按调试日志修复</button>' +
-          '<button class="btn tiny ghost" data-view="ai">配置模型</button>' +
+          '<button class="btn tiny ghost" data-ai-tab="lyric">配置模型</button>' +
         "</div>" +
       "</div>" +
       '<div class="vid-studio-ai-grid">' +
@@ -480,7 +499,7 @@
     }
     if (target.dataset && target.dataset.studioAimode) {
       ds.aiMode = target.dataset.studioAimode === "fix" ? "fix" : "generate";
-      if (ui.view === "video") PW.renderVideo();
+      renderStudioHost();
       return true;
     }
     var act = target.dataset && target.dataset.studioAction;
@@ -491,7 +510,7 @@
       var obj = parseDraft();
       if (!obj) { toast(ds.parseError || "JSON 语法有误，无法格式化", "warn"); return true; }
       updateDraftFromObj(obj, true);
-      if (ui.view === "video") PW.renderVideo();
+      renderStudioHost();
       return true;
     }
     if (act === "save") { saveStudioDraft(); return true; }
@@ -581,7 +600,7 @@
       ds.aiStatus = "已填入工作台（" + (message.usedModel || "model") + " · " + (message.promptVersion || "v1") + "），可直接点「开始调试」验货";
       toast("AI 源规则已生成，建议先运行分步调试验证");
     }
-    if (ui.view === "video" && vs().subTab === "studio") PW.renderVideo();
+    if (isStudioVisible()) renderStudioHost();
     return true;
   }
 

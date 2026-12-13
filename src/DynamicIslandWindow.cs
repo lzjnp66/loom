@@ -139,6 +139,14 @@ namespace PenguinWall
         private readonly Button _btnVideoDanmaku;
         private readonly Button _btnVideoExitCast;
         private readonly Button _btnVideoOpenTab;
+        private readonly TextBlock _videoSeekElapsedText;
+        private readonly TextBlock _videoSeekDurationText;
+        private readonly Grid _videoSeekHost;
+        private readonly Border _videoSeekRail;
+        private readonly Border _videoSeekFill;
+        private readonly ScaleTransform _videoSeekScale;
+        private readonly Border _videoSeekThumb;
+        private readonly TranslateTransform _videoSeekThumbTranslate;
         private readonly Border _readerBar;
         private readonly TextBlock _readerBarText;
         private readonly Button _btnReaderPrevLine;
@@ -198,6 +206,12 @@ namespace PenguinWall
         private bool _menuOpen;
         private bool _dragOverActive;
         private bool _quickDragOverActive;
+        private bool _videoSeeking;
+        private double _videoSeekPreviewSec;
+        private double _videoSeekRatio;
+        private DateTime _videoSeekCommitHoldUntilUtc = DateTime.MinValue;
+        private DateTime _lastLiveSeekUtc = DateTime.MinValue;
+        private double _lastLiveSeekSec = -1.0;
         private bool _tilePressed;
         private bool _dragAllPressed;
         private string _dragTilePath = "";
@@ -220,6 +234,7 @@ namespace PenguinWall
         public event Action VideoNextEpisodeRequested;
         public event Action VideoToggleDanmakuRequested;
         public event Action VideoExitCastRequested;
+        public event Action<double> VideoSeekRequested;
         public event Action ReaderPrevLineRequested;
         public event Action ReaderNextLineRequested;
         public event Action ReaderTtsToggleRequested;
@@ -738,10 +753,11 @@ namespace PenguinWall
             {
                 CornerRadius = new CornerRadius(11),
                 BorderThickness = new Thickness(1.2),
-                Padding = new Thickness(10, 5, 8, 5),
+                Padding = new Thickness(10, 6, 8, 6),
                 Margin = new Thickness(0, 0, 0, 8),
                 Visibility = Visibility.Collapsed
             };
+            StackPanel videoBarStack = new StackPanel { Orientation = Orientation.Vertical };
             Grid videoBarGrid = new Grid();
             videoBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             videoBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -783,7 +799,84 @@ namespace PenguinWall
             videoBarBtns.Children.Add(_btnVideoOpenTab);
             Grid.SetColumn(videoBarBtns, 1);
             videoBarGrid.Children.Add(videoBarBtns);
-            _videoCastBar.Child = videoBarGrid;
+            videoBarStack.Children.Add(videoBarGrid);
+
+            Grid videoSeekRow = new Grid { Margin = new Thickness(0, 5, 0, 0) };
+            videoSeekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            videoSeekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            videoSeekRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _videoSeekElapsedText = new TextBlock
+            {
+                Text = "00:00",
+                FontSize = 10.8,
+                Foreground = new SolidColorBrush(Color.FromRgb(210, 224, 238)),
+                VerticalAlignment = VerticalAlignment.Center,
+                MinWidth = 38
+            };
+            Grid.SetColumn(_videoSeekElapsedText, 0);
+            videoSeekRow.Children.Add(_videoSeekElapsedText);
+
+            _videoSeekHost = new Grid
+            {
+                Height = 18,
+                Margin = new Thickness(8, 0, 8, 0),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "点击或拖动调节播放进度"
+            };
+            _videoSeekRail = new Border
+            {
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(Color.FromArgb(62, 255, 255, 255)),
+                ClipToBounds = true,
+                IsHitTestVisible = false
+            };
+            _videoSeekScale = new ScaleTransform(0.0, 1.0);
+            _videoSeekFill = new Border
+            {
+                Height = 4,
+                CornerRadius = new CornerRadius(2),
+                RenderTransformOrigin = new Point(0.0, 0.5),
+                RenderTransform = _videoSeekScale,
+                IsHitTestVisible = false
+            };
+            _videoSeekRail.Child = _videoSeekFill;
+            _videoSeekThumbTranslate = new TranslateTransform(0.0, 0.0);
+            _videoSeekThumb = new Border
+            {
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(6),
+                Background = Brushes.White,
+                BorderThickness = new Thickness(1.6),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+                RenderTransform = _videoSeekThumbTranslate,
+                IsHitTestVisible = false
+            };
+            _videoSeekHost.Children.Add(_videoSeekRail);
+            _videoSeekHost.Children.Add(_videoSeekThumb);
+            Grid.SetColumn(_videoSeekHost, 1);
+            videoSeekRow.Children.Add(_videoSeekHost);
+
+            _videoSeekDurationText = new TextBlock
+            {
+                Text = "00:00",
+                FontSize = 10.8,
+                Foreground = new SolidColorBrush(Color.FromRgb(186, 200, 214)),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Right,
+                MinWidth = 38
+            };
+            Grid.SetColumn(_videoSeekDurationText, 2);
+            videoSeekRow.Children.Add(_videoSeekDurationText);
+
+            videoBarStack.Children.Add(videoSeekRow);
+            _videoCastBar.Child = videoBarStack;
             row2Bars.Children.Add(_videoCastBar);
 
             _readerBar = new Border
@@ -1497,6 +1590,8 @@ namespace PenguinWall
             _video = video ?? new IslandVideoSnapshot();
             if (!_video.Active)
             {
+                CancelVideoSeekCapture();
+                _videoSeekCommitHoldUntilUtc = DateTime.MinValue;
                 _videoCastBar.Visibility = Visibility.Collapsed;
                 UpdateMusic(_music);
                 return;
@@ -1513,6 +1608,9 @@ namespace PenguinWall
             _btnVideoDanmaku.Content = _video.DanmakuOn ? "弹幕：开" : "弹幕：关";
             _btnVideoExitCast.Content = _video.Mode == VideoDetachedMode.Cast ? "退出投放恢复壁纸" : "关闭置顶小窗";
             StyleChipButton(_btnVideoDanmaku, _video.DanmakuOn);
+            bool canSeek = _video.DurationMs > 1000.0;
+            _videoSeekHost.Cursor = canSeek ? Cursors.Hand : Cursors.Arrow;
+            _videoSeekThumb.Visibility = canSeek ? Visibility.Visible : Visibility.Collapsed;
             UpdateProgressBar(_video.PositionMs, _video.DurationMs);
             RefreshCompactLabels();
             UpdateCoverArt();
@@ -1624,6 +1722,7 @@ namespace PenguinWall
         {
             _hoverExpandTimer.Stop();
             _collapseDelayTimer.Stop();
+            CancelVideoSeekCapture();
             ClearTilePressState();
             _pinned = false;
             UpdatePinVisual();
@@ -1660,6 +1759,7 @@ namespace PenguinWall
             }
             _hoverExpandTimer.Stop();
             _collapseDelayTimer.Stop();
+            CancelVideoSeekCapture();
             ClearTilePressState();
             _visualMode = IslandVisualMode.Hidden;
             _sliverHost.IsHitTestVisible = false;
@@ -1888,6 +1988,100 @@ namespace PenguinWall
             _quickPanelZone.DragOver += OnQuickDragOver;
             _quickPanelZone.DragLeave += OnQuickDragLeave;
             _quickPanelZone.Drop += OnQuickDrop;
+
+            HookVideoSeekHandlers();
+        }
+
+        private void HookVideoSeekHandlers()
+        {
+            _videoSeekHost.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (_video == null || !_video.Active || _video.DurationMs <= 1000.0) return;
+                e.Handled = true;
+                _videoSeeking = true;
+                _collapseDelayTimer.Stop();
+                _videoSeekHost.CaptureMouse();
+                Point pt = e.GetPosition(_videoSeekHost);
+                double width = _videoSeekHost.ActualWidth;
+                double durationSec = _video.DurationMs / 1000.0;
+                double ratio = DynamicIslandPolicy.ComputeSeekRatio(pt.X, width);
+                double sec = DynamicIslandPolicy.ComputeSeekSeconds(pt.X, width, durationSec);
+                ApplyVideoSeekVisual(ratio, sec, durationSec);
+            };
+            _videoSeekHost.MouseMove += delegate(object s, MouseEventArgs e)
+            {
+                if (!_videoSeeking || _video == null || !_video.Active || _video.DurationMs <= 1000.0) return;
+                e.Handled = true;
+                Point pt = e.GetPosition(_videoSeekHost);
+                double width = _videoSeekHost.ActualWidth;
+                double durationSec = _video.DurationMs / 1000.0;
+                double ratio = DynamicIslandPolicy.ComputeSeekRatio(pt.X, width);
+                double sec = DynamicIslandPolicy.ComputeSeekSeconds(pt.X, width, durationSec);
+                ApplyVideoSeekVisual(ratio, sec, durationSec);
+                DateTime now = DateTime.UtcNow;
+                if ((now - _lastLiveSeekUtc).TotalMilliseconds >= 220.0 && Math.Abs(sec - _lastLiveSeekSec) >= 1.0)
+                {
+                    _lastLiveSeekUtc = now;
+                    _lastLiveSeekSec = sec;
+                    if (VideoSeekRequested != null) VideoSeekRequested(sec);
+                }
+            };
+            _videoSeekHost.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (!_videoSeeking) return;
+                e.Handled = true;
+                double durationSec = (_video != null && _video.DurationMs > 0.0) ? (_video.DurationMs / 1000.0) : 0.0;
+                Point pt = e.GetPosition(_videoSeekHost);
+                double ratio = DynamicIslandPolicy.ComputeSeekRatio(pt.X, _videoSeekHost.ActualWidth);
+                double sec = durationSec > 0.0 ? DynamicIslandPolicy.ComputeSeekSeconds(pt.X, _videoSeekHost.ActualWidth, durationSec) : _videoSeekPreviewSec;
+                _videoSeeking = false;
+                try { if (_videoSeekHost.IsMouseCaptured) _videoSeekHost.ReleaseMouseCapture(); }
+                catch (Exception) { }
+                _videoSeekCommitHoldUntilUtc = DateTime.UtcNow.AddMilliseconds(600);
+                if (_video != null) _video.PositionMs = sec * 1000.0;
+                ApplyVideoSeekVisual(ratio, sec, durationSec);
+                _lastLiveSeekUtc = DateTime.UtcNow;
+                _lastLiveSeekSec = sec;
+                if (durationSec > 0.0 && VideoSeekRequested != null) VideoSeekRequested(sec);
+                ScheduleCollapseCheck();
+            };
+            _videoSeekHost.LostMouseCapture += delegate
+            {
+                if (_videoSeeking)
+                {
+                    _videoSeeking = false;
+                    ScheduleCollapseCheck();
+                }
+            };
+            _videoSeekHost.SizeChanged += delegate
+            {
+                double w = _videoSeekHost.ActualWidth;
+                if (w > 12.0)
+                    _videoSeekThumbTranslate.X = Math.Max(0.0, (w - 12.0) * _videoSeekRatio);
+            };
+        }
+
+        private void CancelVideoSeekCapture()
+        {
+            if (!_videoSeeking) return;
+            _videoSeeking = false;
+            try { if (_videoSeekHost.IsMouseCaptured) _videoSeekHost.ReleaseMouseCapture(); }
+            catch (Exception) { }
+        }
+
+        private void ApplyVideoSeekVisual(double ratio, double positionSec, double durationSec)
+        {
+            if (ratio < 0.0) ratio = 0.0;
+            if (ratio > 1.0) ratio = 1.0;
+            _videoSeekRatio = ratio;
+            _videoSeekPreviewSec = positionSec;
+            _expandedProgressScale.ScaleX = ratio;
+            _videoSeekScale.ScaleX = ratio;
+            double w = _videoSeekHost.ActualWidth;
+            if (w < 12.0) w = 420.0;
+            _videoSeekThumbTranslate.X = Math.Max(0.0, (w - 12.0) * ratio);
+            _videoSeekElapsedText.Text = DynamicIslandPolicy.FormatMediaTime(positionSec);
+            _videoSeekDurationText.Text = DynamicIslandPolicy.FormatMediaTime(durationSec);
         }
 
         private void OnQuickDragEnter(object sender, DragEventArgs e)
@@ -2043,7 +2237,7 @@ namespace PenguinWall
         private void ScheduleCollapseCheck()
         {
             if (_visualMode != IslandVisualMode.Expanded) return;
-            if (_pinned || _draggingOut || _menuOpen || _dragOverActive) return;
+            if (_pinned || _draggingOut || _menuOpen || _dragOverActive || _videoSeeking) return;
             _collapseDelayTimer.Stop();
             _collapseDelayTimer.Start();
         }
@@ -2051,7 +2245,7 @@ namespace PenguinWall
         private void TryAutoCollapse()
         {
             if (_visualMode != IslandVisualMode.Expanded) return;
-            if (_pinned || _draggingOut || _menuOpen || _dragOverActive) return;
+            if (_pinned || _draggingOut || _menuOpen || _dragOverActive || _videoSeeking) return;
             if (_expandedShell.IsMouseOver || _compactShell.IsMouseOver || _sliverShell.IsMouseOver) return;
             CollapseNow();
         }
@@ -2149,6 +2343,8 @@ namespace PenguinWall
             StyleChipButton(_btnNotifyDismiss, false);
             _videoCastBar.Background = new SolidColorBrush(Color.FromArgb(62, _accent.R, _accent.G, _accent.B));
             _videoCastBar.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.85);
+            _videoSeekFill.Background = new SolidColorBrush(Color.FromArgb(240, _accent.R, _accent.G, _accent.B));
+            _videoSeekThumb.BorderBrush = new SolidColorBrush(Color.FromArgb(245, _accent.R, _accent.G, _accent.B));
             StyleChipButton(_btnVideoDanmaku, _video != null && _video.DanmakuOn);
             StyleChipButton(_btnVideoExitCast, true);
             StyleChipButton(_btnVideoOpenTab, false);
@@ -2242,6 +2438,12 @@ namespace PenguinWall
             double ratio = (durationMs > 1.0 && positionMs >= 0.0) ? (positionMs / durationMs) : 0.0;
             if (ratio < 0.0) ratio = 0.0;
             if (ratio > 1.0) ratio = 1.0;
+            if (_video != null && _video.Active)
+            {
+                if (_videoSeeking || DateTime.UtcNow < _videoSeekCommitHoldUntilUtc) return;
+                ApplyVideoSeekVisual(ratio, Math.Max(0.0, positionMs) / 1000.0, Math.Max(0.0, durationMs) / 1000.0);
+                return;
+            }
             _expandedProgressScale.ScaleX = ratio;
         }
 

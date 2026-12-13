@@ -1312,7 +1312,9 @@ export function createReader({
       addedAt: now,
       updatedAt: now,
     });
-    return { ok: true, id, book: store.getBookShelf(id), shelf: listShelf() };
+    const saved = store.getBookShelf(id);
+    const prog = typeof store.getBookProgress === 'function' ? (store.getBookProgress(id) || null) : null;
+    return { ok: true, id, book: saved ? { ...saved, progress: prog } : null, shelf: listShelf() };
   }
 
   function importLocalBook(filePath, groupName = '本地书') {
@@ -1342,7 +1344,9 @@ export function createReader({
       addedAt: now,
       updatedAt: now,
     });
-    return { ok: true, id, book: store.getBookShelf(id), chapters: info.chapters, shelf: listShelf() };
+    const saved = store.getBookShelf(id);
+    const prog = typeof store.getBookProgress === 'function' ? (store.getBookProgress(id) || null) : null;
+    return { ok: true, id, book: saved ? { ...saved, progress: prog } : null, chapters: info.chapters, shelf: listShelf() };
   }
 
   function updateShelfGroup(bookId, groupName) {

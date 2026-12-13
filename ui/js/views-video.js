@@ -34,8 +34,9 @@
         }
         if (autoExplore && st.exploreSourceId && !st.exploreItems.length) {
           fetchExplore(st.exploreSourceId, "", 1);
-        } else if (ui.view === "video") {
-          renderVideo();
+        } else if (ui.view === "video" || (ui.view === "ai" && ui.aiSubTab === "video-source" && PW.renderAiWorkbench)) {
+          if (ui.view === "ai" && PW.renderAiWorkbench) PW.renderAiWorkbench();
+          else renderVideo();
         }
       }
     });
@@ -186,7 +187,6 @@
     tabs.push(["favorites", "追剧收藏"]);
     tabs.push(["history", "观看历史"]);
     tabs.push(["sources", "影视源 (" + st.sources.length + ")"]);
-    tabs.push(["studio", "写源工作台"]);
 
     return '<div class="sub-tabs" role="tablist" aria-label="影视分区">' +
       tabs.map(function (t) {
@@ -400,6 +400,7 @@
         '<button class="btn tiny ghost" data-video-action="loadSample">示例模板</button>' +
         '<button class="btn tiny ghost" data-video-action="exportBackup">导出备份</button>' +
         '<button class="btn tiny ghost" data-video-action="openFolder">打开源目录</button>' +
+        '<button class="btn tiny ghost" data-ai-jump="video-source">AI 写源工作台 ›</button>' +
       "</div>" +
       '<div class="vid-chips">' + groups.map(function (g) {
         return '<button class="vid-chip' + (st.sourceGroup === g ? " active" : "") + '" data-video-group="' + esc(g) + '">' + (g === "all" ? "全部" : esc(g)) + "</button>";

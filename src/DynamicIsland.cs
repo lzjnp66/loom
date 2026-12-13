@@ -62,6 +62,7 @@ namespace PenguinWall
         public event Action RequestVideoNextEpisode;
         public event Action RequestVideoToggleDanmaku;
         public event Action RequestVideoExitCast;
+        public event Action<double> RequestVideoSeek;
         public event Action RequestReaderPrevLine;
         public event Action RequestReaderNextLine;
         public event Action RequestReaderTtsToggle;
@@ -813,6 +814,7 @@ namespace PenguinWall
                 _window.VideoNextEpisodeRequested += delegate { if (RequestVideoNextEpisode != null) RequestVideoNextEpisode(); };
                 _window.VideoToggleDanmakuRequested += delegate { if (RequestVideoToggleDanmaku != null) RequestVideoToggleDanmaku(); };
                 _window.VideoExitCastRequested += delegate { if (RequestVideoExitCast != null) RequestVideoExitCast(); };
+                _window.VideoSeekRequested += delegate(double sec) { if (RequestVideoSeek != null) RequestVideoSeek(sec); };
                 _window.ReaderPrevLineRequested += delegate { if (RequestReaderPrevLine != null) RequestReaderPrevLine(); };
                 _window.ReaderNextLineRequested += delegate { if (RequestReaderNextLine != null) RequestReaderNextLine(); };
                 _window.ReaderTtsToggleRequested += delegate { if (RequestReaderTtsToggle != null) RequestReaderTtsToggle(); };
@@ -1195,6 +1197,19 @@ namespace PenguinWall
                   && !Native.IsDuplicateOpenWithinWindow(lnkPath, 1000, lnkPath, 1000 + Native.OpenDebounceMs)
                   && !Native.IsDuplicateOpenWithinWindow(lnkPath, 1000, @"C:\Other\app.lnk", 1100),
                 "Native.IsDuplicateOpenWithinWindow throttles rapid duplicate launches within debounce window");
+
+            // 7. BUG-018 Dynamic Island video seek math & time formatting
+            check(Math.Abs(DynamicIslandPolicy.ComputeSeekRatio(-10.0, 200.0) - 0.0) < 0.001
+                  && Math.Abs(DynamicIslandPolicy.ComputeSeekRatio(100.0, 200.0) - 0.5) < 0.001
+                  && Math.Abs(DynamicIslandPolicy.ComputeSeekRatio(300.0, 200.0) - 1.0) < 0.001,
+                "DynamicIslandPolicy.ComputeSeekRatio clamps to [0, 1]");
+            check(Math.Abs(DynamicIslandPolicy.ComputeSeekSeconds(150.0, 300.0, 1200.0) - 600.0) < 0.001
+                  && Math.Abs(DynamicIslandPolicy.ComputeSeekSeconds(50.0, 0.0, 1200.0) - 0.0) < 0.001,
+                "DynamicIslandPolicy.ComputeSeekSeconds computes target seconds safely");
+            check(DynamicIslandPolicy.FormatMediaTime(-5.0) == "00:00"
+                  && DynamicIslandPolicy.FormatMediaTime(125.0) == "02:05"
+                  && DynamicIslandPolicy.FormatMediaTime(3661.0) == "1:01:01",
+                "DynamicIslandPolicy.FormatMediaTime formats mm:ss and h:mm:ss cleanly");
 
             Console.WriteLine("SUMMARY " + (checks - failures) + "/" + checks + " passed");
             return failures == 0 ? 0 : 1;

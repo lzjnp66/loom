@@ -71,7 +71,8 @@
           var first = st.sources.find(function (s) { return s.enabled; }) || st.sources[0];
           st.exploreSourceId = first ? first.id : "";
         }
-        if (ui.view === "reader") renderReader();
+        if (ui.view === "ai" && ui.aiSubTab === "reader-source" && PW.renderAiWorkbench) PW.renderAiWorkbench();
+        else if (ui.view === "reader") renderReader();
       }
     });
     readerApi("/v1/reader/replace-rules").then(function (res) {
@@ -128,6 +129,7 @@
 
   function openShelfBook(bookId) {
     var st = rd();
+    if (st.subTab === "read" && st.book && PW.flushReaderProgress) PW.flushReaderProgress();
     var book = st.shelf.find(function (b) { return b.id === bookId; });
     if (!book) return;
     if (PW.stopReaderHttpTts) PW.stopReaderHttpTts(true);
@@ -142,10 +144,11 @@
     st.comicPageIdx = 0;
     if (ui.view === "reader") renderReader();
 
-    var idx = book.progress ? (Number(book.progress.chapterIndex) || 0) : 0;
-    var ratio = book.progress ? (Number(book.progress.scrollRatio) || 0) : 0;
-
-    readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id)).then(function (res) {
+    Promise.all([
+      readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id)),
+      readerApi("/v1/reader/progress?bookId=" + encodeURIComponent(book.id)).catch(function () { return null; }),
+    ]).then(function (pair) {
+      var res = pair[0], progRes = pair[1];
       if (!res || !res.ok) {
         st.loading = false;
         st.error = (res && res.error) || "目录加载失败";
@@ -154,6 +157,10 @@
         if (ui.view === "reader") renderReader();
         return;
       }
+      var prog = (progRes && progRes.ok && progRes.progress) ? progRes.progress : book.progress;
+      if (prog) book.progress = prog;
+      var idx = prog ? (Number(prog.chapterIndex) || 0) : 0;
+      var ratio = prog ? (Number(prog.scrollRatio) || 0) : 0;
       st.chapters = res.chapters || [];
       PW.loadReaderChapter(idx, ratio);
     });
@@ -200,7 +207,11 @@
       st.book = res.book;
       st.chapters = d.chapters || [];
       st.subTab = "read";
-      PW.loadReaderChapter(startIndex || 0, 0);
+      var hasExplicit = typeof startIndex === "number" && !isNaN(startIndex);
+      var resumeProg = (!hasExplicit && res.book.progress) ? res.book.progress : null;
+      var targetIdx = hasExplicit ? startIndex : (resumeProg ? (Number(resumeProg.chapterIndex) || 0) : 0);
+      var targetRatio = resumeProg ? (Number(resumeProg.scrollRatio) || 0) : 0;
+      PW.loadReaderChapter(targetIdx, targetRatio);
     });
   }
 
@@ -240,7 +251,6 @@
     if (st.detail) tabs.push(["detail", "书籍详情"]);
     if (st.book) tabs.push(["read", "正在读"]);
     tabs.push(["sources", "书源 (" + st.sources.length + ")"]);
-    tabs.push(["studio", "写源工作台"]);
     tabs.push(["replace", "正文净化 (" + st.replaceRules.length + ")"]);
     return '<div class="sub-tabs" role="tablist" aria-label="阅读分区">' +
       tabs.map(function (t) {
@@ -398,6 +408,7 @@
       '<button class="btn tiny ghost" data-rd-act="loadSample">示例模板</button>' +
       '<button class="btn tiny ghost" data-rd-act="exportBackup">导出备份</button>' +
       '<button class="btn tiny ghost" data-rd-act="openFolder">打开源目录</button>' +
+      '<button class="btn tiny ghost" data-ai-jump="reader-source">AI 写源工作台 ›</button>' +
     "</div></div>";
     var cards = st.sources.length
       ? '<div class="rd-src-list">' + st.sources.map(function (s) {
@@ -547,6 +558,7 @@
     if (PW.handleReaderShieldClick && PW.handleReaderShieldClick(target, { fetchExplore: fetchExplore, openOnlineDetail: openOnlineDetail, runSearch: runSearch, openShelfBook: openShelfBook })) return true;
     var st = rd();
     if (target.dataset.rdTab) {
+      if (st.subTab === "read" && target.dataset.rdTab !== "read" && st.book && PW.flushReaderProgress) PW.flushReaderProgress();
       st.subTab = target.dataset.rdTab;
       renderReader();
       return true;
@@ -580,9 +592,9 @@
     if (act === "explorePage") { fetchExplore(st.exploreSourceId, st.exploreCategoryId, Math.max(1, st.explorePage + (parseInt(target.dataset.rdVal, 10) || 0))); return true; }
     if (act === "quickSearch") { runSearch(($("rdQuickSearch") && $("rdQuickSearch").value) || ""); return true; }
     if (act === "runSearch") { runSearch(($("rdSearchInput") && $("rdSearchInput").value) || ""); return true; }
-    if (act === "addAndRead") { addAndReadDetail(0); return true; }
+    if (act === "addAndRead") { addAndReadDetail(null); return true; }
     if (act === "addAndReadCh") { addAndReadDetail(parseInt(target.dataset.rdVal, 10) || 0); return true; }
-    if (act === "backShelf") { st.immersive = false; st.subTab = "shelf"; renderReader(); return true; }
+    if (act === "backShelf") { if (st.book && PW.flushReaderProgress) PW.flushReaderProgress(); st.immersive = false; st.subTab = "shelf"; renderReader(); return true; }
     if (act === "toggleToc") { st.tocOpen = !st.tocOpen; st.typoOpen = false; renderReader(); return true; }
     if (act === "toggleTypo") { st.typoOpen = !st.typoOpen; st.tocOpen = false; renderReader(); return true; }
     if (act === "toggleImmersive") { st.immersive = !st.immersive; renderReader(); return true; }
@@ -641,11 +653,7 @@
       });
       return true;
     }
-    if (act === "pickSwitchCh") {
-      closeReaderDialog();
-      PW.loadReaderChapter(parseInt(target.dataset.rdVal, 10) || 0, 0);
-      return true;
-    }
+    if (act === "pickSwitchCh") { closeReaderDialog(); PW.loadReaderChapter(parseInt(target.dataset.rdVal, 10) || 0, 0); return true; }
     if (act === "openImport") { st.importPreview = null; openReaderDialog("import"); return true; }
     if (act === "importFile") { send({ cmd: "reader", action: "importSourceFile" }); return true; }
     if (act === "openSub") { openReaderDialog("subscribe"); return true; }
@@ -692,45 +700,20 @@
       if (PW.readerStudioOpenSource) PW.readerStudioOpenSource(hitSrc || null, { aiMode: act === "rewriteSrc" ? "rewrite" : "" });
       return true;
     }
-    if (act === "delSrc") {
-      readerApi("/v1/reader/sources/delete", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) {
-        if (r && r.ok) { st.sources = r.sources || []; renderReader(); }
-      });
-      return true;
-    }
-    if (act === "subRefresh") {
-      readerApi("/v1/reader/sources/sub-refresh", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) {
-        if (r && r.ok) { st.sources = r.sources || []; st.subscriptions = r.subscriptions || []; toast("订阅已更新"); renderReader(); }
-      });
-      return true;
-    }
-    if (act === "subDel") {
-      readerApi("/v1/reader/sources/sub-remove", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) {
-        if (r && r.ok) { st.subscriptions = r.subscriptions || []; renderReader(); }
-      });
-      return true;
-    }
+    if (act === "delSrc") { readerApi("/v1/reader/sources/delete", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) { if (r && r.ok) { st.sources = r.sources || []; renderReader(); } }); return true; }
+    if (act === "subRefresh") { readerApi("/v1/reader/sources/sub-refresh", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) { if (r && r.ok) { st.sources = r.sources || []; st.subscriptions = r.subscriptions || []; toast("订阅已更新"); renderReader(); } }); return true; }
+    if (act === "subDel") { readerApi("/v1/reader/sources/sub-remove", { method: "POST", body: { id: target.dataset.rdId } }).then(function (r) { if (r && r.ok) { st.subscriptions = r.subscriptions || []; renderReader(); } }); return true; }
     if (act === "openReplaceAdd") { openReaderDialog("replaceAdd"); return true; }
     if (act === "importReplaceFile") { send({ cmd: "reader", action: "importReplaceFile" }); return true; }
     if (act === "submitReplace") {
-      var d = {
-        name: ($("rdRepName") && $("rdRepName").value) || "",
-        pattern: ($("rdRepPat") && $("rdRepPat").value) || "",
-        replacement: ($("rdRepTo") && $("rdRepTo").value) || "",
-        isRegex: !!($("rdRepRegex") && $("rdRepRegex").checked),
-      };
+      var d = { name: ($("rdRepName") && $("rdRepName").value) || "", pattern: ($("rdRepPat") && $("rdRepPat").value) || "", replacement: ($("rdRepTo") && $("rdRepTo").value) || "", isRegex: !!($("rdRepRegex") && $("rdRepRegex").checked) };
       readerApi("/v1/reader/replace-rules", { method: "POST", body: d }).then(function (r) {
         if (r && r.ok) { st.replaceRules = r.rules || []; closeReaderDialog(); renderReader(); }
         else toast((r && r.error) || "保存失败", "warn");
       });
       return true;
     }
-    if (act === "delReplace") {
-      readerApi("/v1/reader/replace-rules", { method: "POST", body: { action: "remove", id: target.dataset.rdId } }).then(function (r) {
-        if (r && r.ok) { st.replaceRules = r.rules || []; renderReader(); }
-      });
-      return true;
-    }
+    if (act === "delReplace") { readerApi("/v1/reader/replace-rules", { method: "POST", body: { action: "remove", id: target.dataset.rdId } }).then(function (r) { if (r && r.ok) { st.replaceRules = r.rules || []; renderReader(); } }); return true; }
     return false;
   }
 

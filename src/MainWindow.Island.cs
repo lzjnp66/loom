@@ -42,6 +42,7 @@ namespace PenguinWall
             _engine.DynamicIsland.RequestVideoNextEpisode += delegate { NextVideoEpisode("island"); };
             _engine.DynamicIsland.RequestVideoToggleDanmaku += delegate { ToggleVideoDanmaku("island"); };
             _engine.DynamicIsland.RequestVideoExitCast += delegate { ExitVideoDetachedMode("island"); };
+            _engine.DynamicIsland.RequestVideoSeek += delegate(double sec) { SeekVideoPlayback(sec, "island"); };
             _engine.DynamicIsland.RequestReaderPrevLine += delegate { StepReaderMicroLine(-1); };
             _engine.DynamicIsland.RequestReaderNextLine += delegate { StepReaderMicroLine(1); };
             _engine.DynamicIsland.RequestReaderTtsToggle += delegate { HandleIslandReaderTtsToggle(); };

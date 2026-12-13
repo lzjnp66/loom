@@ -238,7 +238,7 @@ namespace PenguinWall
             sb.Append("    if(act==='play'){ suspended=false; tryPlay(); }\n");
             sb.Append("    else if(act==='pause'){ vid.pause(); }\n");
             sb.Append("    else if(act==='toggle'){ if(vid.paused){ suspended=false; tryPlay(); } else vid.pause(); }\n");
-            sb.Append("    else if(act==='seek'){ var st=Number(m.time)||0; if(isFinite(vid.duration)) vid.currentTime=Math.max(0,Math.min(vid.duration,st)); dmSeek(st); renderSub(st); syncHud(); emitState(true); }\n");
+            sb.Append("    else if(act==='seek'){ var st=Math.max(0,Number(m.time)||0); if(isFinite(vid.duration)){ vid.currentTime=Math.min(vid.duration,st); pendingSeek=0; }else{ pendingSeek=st; } dmSeek(st); renderSub(st); syncHud(); emitState(true); }\n");
             sb.Append("    else if(act==='setVolume'){ var v=Math.max(0,Math.min(100,Number(m.value)||0)); vid.volume=v/100; vid.muted=(v===0); syncHud(); emitState(true); }\n");
             sb.Append("    else if(act==='setMuted'){ vid.muted=!!m.value; syncHud(); emitState(true); }\n");
             sb.Append("    else if(act==='setRate'){ vid.playbackRate=Math.max(0.25,Math.min(4,Number(m.value)||1)); }\n");

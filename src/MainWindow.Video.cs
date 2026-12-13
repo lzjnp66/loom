@@ -988,6 +988,45 @@ namespace PenguinWall
                 CloseMiniVideo(origin, false);
         }
 
+        public void SeekVideoPlayback(double seconds, string origin)
+        {
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds)) return;
+            double clamped = Math.Max(0.0, seconds);
+            if (_videoSpec != null && _videoSpec.Duration > 0.0 && clamped > _videoSpec.Duration)
+                clamped = _videoSpec.Duration;
+            if (_videoSpec != null)
+                _videoSpec.CurrentTime = clamped;
+
+            Dictionary<string, object> extra = new Dictionary<string, object>();
+            extra["time"] = clamped;
+            if (_videoDetachedMode != VideoDetachedMode.None)
+            {
+                SendCommandToDetached("seek", extra);
+                double dur = _videoSpec != null ? _videoSpec.Duration : 0.0;
+                bool playing = _videoSpec != null && !_videoSpec.Paused;
+                if (_engine != null && _engine.DynamicIsland != null && _engine.DynamicIsland.Enabled)
+                {
+                    _engine.DynamicIsland.OnVideoProgress(clamped * 1000.0, dur * 1000.0, playing);
+                }
+                Dictionary<string, object> prog = new Dictionary<string, object>();
+                prog["currentTime"] = clamped;
+                prog["duration"] = dur;
+                prog["paused"] = !playing;
+                if (_videoSpec != null)
+                {
+                    prog["dmOn"] = _videoSpec.DmOn;
+                    prog["subOn"] = _videoSpec.SubOn;
+                    prog["volume"] = _videoSpec.Volume;
+                    prog["muted"] = _videoSpec.Muted;
+                }
+                SendVideoRemote("detachedProgress", prog);
+                Log.Write("video: " + origin + " seek detached -> " + clamped.ToString("0.0", CultureInfo.InvariantCulture) + "s");
+                return;
+            }
+            SendVideoRemote("seek", extra);
+            Log.Write("video: " + origin + " seek panel -> " + clamped.ToString("0.0", CultureInfo.InvariantCulture) + "s");
+        }
+
         private void DispatchHotkey(int id)
         {
             switch (id)

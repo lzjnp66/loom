@@ -129,6 +129,36 @@ namespace PenguinWall
                 default: return "hidden";
             }
         }
+
+        public static double ComputeSeekRatio(double x, double width)
+        {
+            if (double.IsNaN(x) || double.IsInfinity(x) || double.IsNaN(width) || double.IsInfinity(width) || width <= 0.0)
+                return 0.0;
+            double ratio = x / width;
+            if (ratio < 0.0) return 0.0;
+            if (ratio > 1.0) return 1.0;
+            return ratio;
+        }
+
+        public static double ComputeSeekSeconds(double x, double width, double durationSec)
+        {
+            if (double.IsNaN(durationSec) || double.IsInfinity(durationSec) || durationSec <= 0.0)
+                return 0.0;
+            return ComputeSeekRatio(x, width) * durationSec;
+        }
+
+        public static string FormatMediaTime(double seconds)
+        {
+            if (double.IsNaN(seconds) || double.IsInfinity(seconds) || seconds < 0.0)
+                seconds = 0.0;
+            int total = (int)Math.Floor(seconds);
+            int h = total / 3600;
+            int m = (total % 3600) / 60;
+            int s = total % 60;
+            if (h > 0)
+                return h.ToString(CultureInfo.InvariantCulture) + ":" + m.ToString("00", CultureInfo.InvariantCulture) + ":" + s.ToString("00", CultureInfo.InvariantCulture);
+            return m.ToString("00", CultureInfo.InvariantCulture) + ":" + s.ToString("00", CultureInfo.InvariantCulture);
+        }
     }
 
     /// <summary>

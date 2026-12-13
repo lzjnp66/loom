@@ -134,6 +134,7 @@
     var next = st.comicPageIdx + (delta > 0 ? step : -step);
     if (next >= 0 && next < pages.length) {
       st.comicPageIdx = next;
+      if (PW.scheduleSaveProgress) PW.scheduleSaveProgress();
       PW.renderReader();
       return;
     }
@@ -148,10 +149,21 @@
     }
   }
 
-  function syncComicStageAfterMount() {
+  function syncComicStageAfterMount(restoreRatio) {
+    var st = ensureReaderMediaState();
     var imgs = document.querySelectorAll ? document.querySelectorAll(".rd-comic-img") : [];
+    var ratio = typeof restoreRatio === "number" ? restoreRatio : (Number(st.scrollRatio) || 0);
     for (var i = 0; i < imgs.length; i++) {
       (function (img) {
+        if (st.comicMode === "strip" && ratio > 0) {
+          img.onload = function () {
+            if (st.comicMode !== "strip" || st.comicUserScrolled) return;
+            var vp = $("rdViewport");
+            if (!vp) return;
+            var maxScroll = Math.max(0, vp.scrollHeight - vp.clientHeight);
+            if (maxScroll > 0) vp.scrollTop = Math.round(maxScroll * ratio);
+          };
+        }
         img.onerror = function () {
           img.hidden = true;
           var wrap = img.parentElement;
@@ -588,7 +600,19 @@
     }
     if (!act) return false;
 
-    if (act === "setComicMode") { st.comicMode = target.dataset.rdVal || "strip"; st.comicPageIdx = 0; PW.renderReader(); return true; }
+    if (act === "setComicMode") {
+      var nextMode = target.dataset.rdVal || "strip";
+      var curRatio = Number(st.scrollRatio) || 0;
+      var pagesLen = getComicPages(st.chapterData).length;
+      st.comicMode = nextMode;
+      st.comicUserScrolled = false;
+      st.comicPageIdx = (nextMode !== "strip" && pagesLen > 1)
+        ? Math.max(0, Math.min(pagesLen - 1, Math.round(curRatio * (pagesLen - 1))))
+        : 0;
+      PW.renderReader();
+      if (PW.scheduleSaveProgress) PW.scheduleSaveProgress(curRatio);
+      return true;
+    }
     if (act === "setComicScale") { st.comicScale = target.dataset.rdVal || "fit-width"; PW.renderReader(); return true; }
     if (act === "comicPrev") { stepComicPage(-1); return true; }
     if (act === "comicNext") { stepComicPage(1); return true; }

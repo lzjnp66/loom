@@ -662,13 +662,73 @@
     ["粒子星尘漂浮", "背景轻盈星尘粒子随节奏流动，逐字高亮如微光点亮"]
   ];
 
+  function aiSubTabsHtml(active) {
+    var tabs = [
+      ["lyric", "歌词动画生成"],
+      ["reader-source", "书源 / 漫画源 AI 写源"],
+      ["video-source", "影视源 AI 写源"]
+    ];
+    return '<div class="sub-tabs" role="tablist" aria-label="AI 工作台分区">' +
+      tabs.map(function (t) {
+        return '<button class="sub-tab' + (active === t[0] ? " active" : "") + '" data-ai-tab="' + t[0] + '">' + esc(t[1]) + "</button>";
+      }).join("") +
+    "</div>";
+  }
+
   function renderAiWorkbench() {
-    var ai = llmAi();
-    var lyric = (S.settings && S.settings.lyric) || {};
+    var tab = ui.aiSubTab || "lyric";
     var focused = document.activeElement;
     var focusField = focused && focused.dataset ? focused.dataset.llm : null;
+    var focusId = focused && focused.id ? focused.id : "";
     var caret = 0;
-    if (focusField) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
+    if (focusField || focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
+
+    var tabsBar = aiSubTabsHtml(tab);
+    if (tab === "reader-source") {
+      if (PW.ensureReaderInit) PW.ensureReaderInit();
+      var rdOff = S.settings && S.settings.readerEnabled === false;
+      var rdBody = rdOff
+        ? '<div class="empty-state"><h3>阅读栏目已关闭</h3><p>当前配置了 <code>reader_enabled=0</code>，请先开启阅读功能后再调试/写书源。</p><button class="btn primary" data-view="settings">去系统设置开启</button></div>'
+        : ('<div class="rd-shell">' +
+            '<div class="rd-head-bar"><span class="rd-card-sub">统一在 AI 工作台进行书源 / 漫画源 AI 写源、Legado 改写与分步调试</span>' +
+              '<div class="rd-ctrl-group"><button class="btn tiny ghost" data-ai-tab="lyric">模型配置</button>' +
+              '<button class="btn tiny ghost" data-ai-jump="reader-sources">去书源管理 ›</button></div></div>' +
+            (PW.readerStudioHtml ? PW.readerStudioHtml() : "") +
+          "</div>");
+      $("content").innerHTML = tabsBar + rdBody;
+      if (focusId) {
+        var rdAgain = $(focusId);
+        if (rdAgain && document.activeElement !== rdAgain) {
+          rdAgain.focus();
+          try { rdAgain.setSelectionRange(caret, caret); } catch (error) { }
+        }
+      }
+      return;
+    }
+    if (tab === "video-source") {
+      if (PW.ensureVideoInit) PW.ensureVideoInit();
+      var vidOff = S.settings && S.settings.videoEnabled === false;
+      var vidBody = vidOff
+        ? '<div class="empty-state"><h3>影视功能已关闭</h3><p>当前配置了 <code>video_enabled=0</code>，请先开启影视功能后再调试/写影视源。</p><button class="btn primary" data-view="settings">去系统设置开启</button></div>'
+        : ('<div class="vid-shell">' +
+            '<div class="vid-head-bar"><span class="vid-card-sub">统一在 AI 工作台进行影视源 AI 生成、按日志修源与分步调试</span>' +
+              '<div class="vid-ctrl-group"><button class="btn tiny ghost" data-ai-tab="lyric">模型配置</button>' +
+              '<button class="btn tiny ghost" data-ai-jump="video-sources">去影视源管理 ›</button></div></div>' +
+            (PW.videoStudioHtml ? PW.videoStudioHtml() : "") +
+          "</div>");
+      $("content").innerHTML = tabsBar + vidBody;
+      if (focusId) {
+        var vidAgain = $(focusId);
+        if (vidAgain && document.activeElement !== vidAgain) {
+          vidAgain.focus();
+          try { vidAgain.setSelectionRange(caret, caret); } catch (error) { }
+        }
+      }
+      return;
+    }
+
+    var ai = llmAi();
+    var lyric = (S.settings && S.settings.lyric) || {};
 
     var track = S.music && S.music.track;
     var entry = accentEntry();
@@ -680,7 +740,7 @@
       return '<i class="ms-swatch" style="background:' + esc(c) + '"></i>';
     }).join("");
 
-    var html = '<div class="ai-hero">' +
+    var html = tabsBar + '<div class="ai-hero">' +
       '<div class="ai-hero-main">' +
         '<div class="ai-hero-badges">' +
           '<span class="tagf ' + (ready ? "on" : "") + '">' + (ready ? "模型配置就绪" : "待填接口密钥") + "</span>" +
