@@ -570,6 +570,11 @@ test('SNIFF-2: C# 5 语法红线、WebView2 桥接/嗅探静态契约与前端 <
     'IsHumanVerifyTitle',
     '__pwSniffBridge',
     'video: sniff timeout',
+    'player_aaaa',
+    'BuildTimeoutDomDiagScript',
+    'pendingReqs',
+    'win.Width = 1280;',
+    'loading',
   ]) {
     assert.ok(snifferCs.includes(sym), 'VideoSniffer.cs missing ' + sym);
   }

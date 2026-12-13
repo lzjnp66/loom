@@ -385,9 +385,17 @@ namespace PenguinWall
                 + "function report(u,fv){if(!u||typeof u!=='string')return;var s=u.trim();"
                 + "if(!/^https?:\\/\\//i.test(s)||sent[s])return;sent[s]=1;"
                 + "if(!postHost(s,fv)){try{if(window!==window.top&&window.top)window.top.postMessage({__pwSniffBridge:1,__pwSniffUrl:s,fromVideo:!!fv},'*');}catch(e){}}}"
+                + "function reportObs(u){try{if(typeof u==='string'&&u){var abs=new URL(u,location.href).href;if(abs)report(abs,false);}}catch(e){}}"
+                + "try{if(window.fetch&&!window.fetch.__pwHooked){var origFetch=window.fetch;var wrappedFetch=function(inp){try{var u=typeof inp==='string'?inp:(inp&&inp.url?inp.url:'');reportObs(u);}catch(e){}return origFetch.apply(this,arguments);};wrappedFetch.__pwHooked=true;window.fetch=wrappedFetch;}}catch(e){}"
+                + "try{if(window.XMLHttpRequest&&!XMLHttpRequest.prototype.open.__pwHooked){var origOpen=XMLHttpRequest.prototype.open;var wrappedOpen=function(m,u){try{reportObs(u);}catch(e){}return origOpen.apply(this,arguments);};wrappedOpen.__pwHooked=true;XMLHttpRequest.prototype.open=wrappedOpen;}}catch(e){}"
+                + "function decodePa(pa){if(!pa||typeof pa!=='object'||!pa.url)return '';var raw=String(pa.url||'').trim();var enc=Number(pa.encrypt)||0;try{if(enc===1)raw=unescape(raw);else if(enc===2)raw=unescape(atob(raw));}catch(e){}return raw;}"
                 + "function scanVid(v){try{if(v.currentSrc)report(v.currentSrc,true);if(v.src)report(v.src,true);"
                 + "var srcs=v.querySelectorAll('source');for(var j=0;j<srcs.length;j++){if(srcs[j].src)report(srcs[j].src,true);}}catch(e){}}"
                 + "function poke(){try{"
+                + "var iframes=document.querySelectorAll('iframe');"
+                + "for(var f=0;f<iframes.length;f++){try{if(iframes[f].getAttribute('loading')==='lazy')iframes[f].removeAttribute('loading');}catch(e){}}"
+                + "try{var u1=decodePa(window.player_aaaa);if(/^https?:\\/\\//i.test(u1))report(u1,false);"
+                + "var u2=decodePa(window.player_data);if(/^https?:\\/\\//i.test(u2))report(u2,false);}catch(e){}"
                 + "var vids=document.querySelectorAll('video');"
                 + "for(var i=0;i<vids.length;i++){var v=vids[i];"
                 + "if(!v.__pwBound){v.__pwBound=true;var fn=(function(el){return function(){scanVid(el);};})(v);v.addEventListener('loadedmetadata',fn);v.addEventListener('play',fn);v.addEventListener('loadstart',fn);}"
@@ -398,6 +406,20 @@ namespace PenguinWall
                 + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',poke);"
                 + "setTimeout(poke,400);setTimeout(poke,1400);setTimeout(poke,3000);setTimeout(poke,5000);"
                 + "})();";
+        }
+
+        private static string BuildTimeoutDomDiagScript()
+        {
+            return "(function(){try{"
+                + "function hp(u){try{var x=new URL(u,location.href);return x.host+x.pathname;}catch(e){return '';}}"
+                + "var ifs=[];var nodes=document.querySelectorAll('iframe');"
+                + "for(var i=0;i<nodes.length&&ifs.length<5;i++){var s=nodes[i].getAttribute('src')||'';ifs.push(s?hp(s):'(empty-src)');}"
+                + "var pa=null;if(window.player_aaaa&&typeof window.player_aaaa==='object'){"
+                + "var raw=String(window.player_aaaa.url||'');var enc=Number(window.player_aaaa.encrypt)||0;var dec=raw;"
+                + "try{if(enc===1)dec=unescape(raw);else if(enc===2)dec=unescape(atob(raw));}catch(e){}"
+                + "pa={from:String(window.player_aaaa.from||''),encrypt:enc,urlHostPath:/^https?:\\/\\//i.test(dec)?hp(dec):'len:'+dec.length};}"
+                + "return JSON.stringify({iframes:ifs,videos:document.querySelectorAll('video').length,pa:pa});"
+                + "}catch(e){return '{}';}})()";
         }
 
         private static bool IsNetworkScheme(Uri uri)
@@ -517,8 +539,8 @@ namespace PenguinWall
                 if (_disposed || gen != _activeGen) return;
 
                 Window win = new Window();
-                win.Width = 640;
-                win.Height = 360;
+                win.Width = 1280;
+                win.Height = 720;
                 win.WindowStyle = WindowStyle.None;
                 win.ResizeMode = ResizeMode.NoResize;
                 win.ShowInTaskbar = false;
@@ -622,6 +644,8 @@ namespace PenguinWall
                 };
 
                 HashSet<string> nonMediaUrls = new HashSet<string>(StringComparer.Ordinal);
+                HashSet<string> documentUrls = new HashSet<string>(StringComparer.Ordinal);
+                Dictionary<string, string> pendingReqs = new Dictionary<string, string>(StringComparer.Ordinal);
                 core.WebResourceRequested += delegate(object sender, CoreWebView2WebResourceRequestedEventArgs e)
                 {
                     if (gen != _activeGen) return;
@@ -629,6 +653,8 @@ namespace PenguinWall
                     string url = e.Request != null ? e.Request.Uri : "";
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
+                    if (e.ResourceContext == CoreWebView2WebResourceContext.Document)
+                        documentUrls.Add(url);
                     if (IsNonMediaResourceContext(e.ResourceContext))
                     {
                         nonMediaUrls.Add(url);
@@ -639,6 +665,8 @@ namespace PenguinWall
                     }
 
                     string host = NormalizeHost(resUri.Host);
+                    if (pendingReqs.Count < 200)
+                        pendingReqs[url] = e.ResourceContext.ToString() + "|" + host + resUri.AbsolutePath;
                     if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts))
                     {
                         e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
@@ -666,18 +694,14 @@ namespace PenguinWall
                     if (gen != _activeGen || _completingGen == gen) return;
                     respCount++;
                     string url = e.Request != null ? e.Request.Uri : "";
+                    pendingReqs.Remove(url);
                     Uri resUri;
                     if (!Uri.TryCreate(url, UriKind.Absolute, out resUri) || !IsNetworkScheme(resUri)) return;
                     string host = NormalizeHost(resUri.Host);
                     if (IsPrivateOrLoopbackHost(host) && !IsHostAllowed(host, allowedHosts)) return;
 
                     string method = e.Request != null ? (e.Request.Method ?? "") : "";
-                    if (!string.IsNullOrEmpty(method) && !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
-                        return;
-
                     int statusCode = e.Response != null ? e.Response.StatusCode : 0;
-                    if (!((statusCode >= 200 && statusCode < 300) || statusCode == 304))
-                        return;
 
                     string ct = "";
                     string contentDisposition = "";
@@ -704,10 +728,16 @@ namespace PenguinWall
                     catch (Exception) { }
 
                     bool isNonMedia = nonMediaUrls.Contains(url);
-                    if (!isNonMedia && diagSamples.Count < 15)
+                    bool isSubDoc = documentUrls.Contains(url) && !IsSamePageWithoutFragment(url, startUri.ToString());
+                    if (diagSamples.Count < 20 && (!isNonMedia || isSubDoc || !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) || statusCode >= 300 || statusCode == 0))
                     {
-                        diagSamples.Add(statusCode + "|" + NormalizeMediaType(ct) + "|" + host + resUri.AbsolutePath);
+                        diagSamples.Add(method + ":" + statusCode + "|" + NormalizeMediaType(ct) + "|" + host + resUri.AbsolutePath);
                     }
+
+                    if (!string.IsNullOrEmpty(method) && !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
+                        return;
+                    if (!((statusCode >= 200 && statusCode < 300) || statusCode == 304))
+                        return;
 
                     if (IsSamePageWithoutFragment(url, startUri.ToString()) && !IsMediaContentType(ct))
                         return;
@@ -764,11 +794,28 @@ namespace PenguinWall
 
                 DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
                 timer.Interval = TimeSpan.FromMilliseconds(timeoutMs);
-                timer.Tick += delegate
+                timer.Tick += async delegate
                 {
                     timer.Stop();
                     if (gen != _activeGen) return;
-                    Log.Write("video: sniff timeout (" + timeoutMs + "ms, source=" + sourceId + ", title=" + lastTitle + ", nav=" + lastNavInfo + ", reqs=" + reqCount + ", resps=" + respCount + ", samples=" + string.Join("; ", diagSamples.ToArray()) + ")");
+                    string domDiag = "{}";
+                    try
+                    {
+                        Task<string> scriptTask = core.ExecuteScriptAsync(BuildTimeoutDomDiagScript());
+                        Task done = await Task.WhenAny(scriptTask, Task.Delay(1000));
+                        if (done == scriptTask && !scriptTask.IsFaulted && !scriptTask.IsCanceled)
+                            domDiag = scriptTask.Result ?? "{}";
+                    }
+                    catch (Exception) { }
+                    if (gen != _activeGen) return;
+
+                    List<string> pendingList = new List<string>();
+                    foreach (string pv in pendingReqs.Values)
+                    {
+                        if (pendingList.Count >= 5) break;
+                        pendingList.Add(pv);
+                    }
+                    Log.Write("video: sniff timeout (" + timeoutMs + "ms, source=" + sourceId + ", title=" + lastTitle + ", nav=" + lastNavInfo + ", reqs=" + reqCount + ", resps=" + respCount + ", pending=" + string.Join("; ", pendingList.ToArray()) + ", samples=" + string.Join("; ", diagSamples.ToArray()) + ", dom=" + domDiag + ")");
                     string err = string.IsNullOrEmpty(firstBlockedHost)
                         ? "网页嗅探超时（" + (timeoutMs / 1000) + " 秒内未捕获到媒体流）"
                         : "网页嗅探超时，且已拦截越界域名：" + firstBlockedHost;
