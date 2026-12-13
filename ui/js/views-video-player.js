@@ -131,6 +131,7 @@
     st.playing = false;
     st.paused = true;
     st.sniffing = false;
+    st.sniffInteractive = false;
     st.sniffReqId = "";
     st.sessionId = "";
     st.proxyUrl = "";
@@ -170,7 +171,9 @@
     st.playerError = "";
     st.blockedHost = "";
     st.pendingSniffHit = null;
+    st.lastSniffHit = null;
     st.sniffChallenge = false;
+    st.sniffInteractive = false;
 
     var groups = st.detail.episodes || [];
     var list = groups[lineIdx] || groups[0] || [];
@@ -204,14 +207,17 @@
           if (PW.renderVideo) PW.renderVideo();
           return;
         }
+        var sniffSpec = { sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: res.timeoutMs || 15000, allowedHosts: res.allowedHosts || [], headers: res.headers || {} };
+        st.sniffLastReq = sniffSpec;
         var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
         st.sniffing = true;
+        st.sniffInteractive = false;
         st.sniffReqId = reqId;
         st.sniffPageUrl = res.pageUrl || "";
         st.sniffChallenge = false;
         st.playerError = "";
         st.blockedHost = "";
-        send({ cmd: "videoSniff", reqId: reqId, sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: res.timeoutMs || 15000, allowedHosts: res.allowedHosts || [], headers: res.headers || {} });
+        send({ cmd: "videoSniff", reqId: reqId, sourceId: sniffSpec.sourceId, pageUrl: sniffSpec.pageUrl, match: sniffSpec.match, timeoutMs: sniffSpec.timeoutMs, allowedHosts: sniffSpec.allowedHosts, headers: sniffSpec.headers, interactive: false });
         if (PW.renderVideo) PW.renderVideo();
         return;
       }
@@ -231,6 +237,7 @@
     st.blockedHost = "";
     st.pendingSniffHit = null;
     st.sniffChallenge = false;
+    st.sniffInteractive = false;
     if (PW.videoLoadDanmaku) PW.videoLoadDanmaku();
     if (st.detachedMode && st.detachedMode !== "none") {
       st.paused = false;
@@ -240,9 +247,26 @@
     if (PW.renderVideo) PW.renderVideo();
   }
 
+  function startInteractiveSniff(reqSpec) {
+    var st = vs();
+    if (!reqSpec || !reqSpec.pageUrl) return;
+    if (st.sniffing) send({ cmd: "video", action: "cancelSniff" });
+    var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+    st.sniffing = true;
+    st.sniffInteractive = true;
+    st.sniffReqId = reqId;
+    st.sniffPageUrl = reqSpec.pageUrl;
+    st.sniffChallenge = false;
+    st.playerError = "";
+    st.blockedHost = "";
+    send({ cmd: "videoSniff", reqId: reqId, sourceId: reqSpec.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: reqSpec.pageUrl, match: reqSpec.match || "", timeoutMs: 120000, allowedHosts: reqSpec.allowedHosts || [], headers: reqSpec.headers || {}, interactive: true });
+    if (PW.renderVideo) PW.renderVideo();
+  }
+
   function startSniffSession(hit) {
     var st = vs();
     if (!hit || !hit.url) return;
+    st.lastSniffHit = { url: hit.url, contentType: hit.contentType || "", headers: hit.headers || {} };
     videoApi("/v1/video/session", {
       method: "POST",
       body: { sourceId: st.detail ? st.detail.sourceId : "", url: hit.url, contentType: hit.contentType || "", headers: hit.headers || {} },
@@ -262,6 +286,7 @@
     var st = vs();
     if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
     st.sniffing = false;
+    st.sniffInteractive = false;
     st.sniffReqId = "";
     if (!msg.ok || !msg.url) {
       st.blockedHost = msg.blockedHost || "";
@@ -442,17 +467,19 @@
     var rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
     var aspects = [["contain", "适应"], ["cover", "填充"], ["16:9", "16:9"], ["4:3", "4:3"]];
 
+    var lines = (st.detail && Array.isArray(st.detail.lines)) ? st.detail.lines : [];
     var canAllow = st.blockedHost && st.detail && st.detail.sourceId;
     var canSniffShield = !st.blockedHost && st.playerError && (st.sniffChallenge || st.sniffPageUrl) && st.detail && st.detail.sourceId;
+    var nextLineBtn = lines.length > 1 ? '<button class="btn tiny ghost" style="margin-left:6px;" data-video-player="nextLine">切下一线路</button>' : "";
     var blockedBanner = st.blockedHost
       ? '<div class="vid-blocked-banner"><span><b>白名单拦截：</b>域名 <code>' + esc(st.blockedHost) +
         "</code> 未写入当前影视源 allowedHosts</span>" +
         (canAllow ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="allowBlockedHost">加入本源白名单并重试</button>' : "") + "</div>"
       : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span>" +
-        (canSniffShield ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">人工过盾并重试</button>' : "") + "</div>" : "");
+        (canSniffShield ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">可见窗口过盾/嗅探</button>' : "") + nextLineBtn + "</div>" : "");
 
     var sniffBanner = st.sniffing
-      ? '<div class="vid-sniff-banner"><span>正在通过隐藏浏览器窗口嗅探真实视频流…</span>' +
+      ? '<div class="vid-sniff-banner"><span>' + (st.sniffInteractive ? "已在弹出窗口打开播放页，请在窗口中完成验证或点击播放，捕获视频流后将自动开播…" : "正在通过隐藏浏览器窗口嗅探真实视频流…") + '</span>' +
         '<button class="btn tiny ghost" data-video-player="cancelSniff">取消</button></div>'
       : "";
 
@@ -479,7 +506,6 @@
         "</select>"
       : "";
 
-    var lines = (st.detail && Array.isArray(st.detail.lines)) ? st.detail.lines : [];
     var lineSelect = lines.length > 1
       ? '<select class="vid-select" id="vidLine" title="切换线路">' + lines.map(function (ln, idx) {
           return '<option value="' + idx + '"' + (idx === (Number(st.lineIndex) || 0) ? " selected" : "") + ">" + esc(ln) + "</option>";
@@ -574,6 +600,7 @@
     }
     if (act === "cancelSniff") {
       st.sniffing = false;
+      st.sniffInteractive = false;
       st.sniffReqId = "";
       send({ cmd: "video", action: "cancelSniff" });
       if (PW.renderVideo) PW.renderVideo();
@@ -581,20 +608,23 @@
     }
     if (act === "sniffShield") {
       if (!st.detail || !st.detail.sourceId) return true;
-      toast("正在打开网页过盾窗口…");
-      videoApi("/v1/video/shield", { method: "POST", body: { sourceId: st.detail.sourceId, url: st.sniffPageUrl || "" } }).then(function (res) {
-        if (!res || !res.ok) { toast((res && res.error) || "人机验证未完成", "warn"); return; }
-        st.playerError = "";
-        st.sniffChallenge = false;
-        toast("过盾完成，正在重试播放");
-        videoPlayEpisode(st.epIndex, { lineIndex: st.lineIndex, seekToSec: Number(st.currentTime) || 0 });
-      });
+      var spec = (st.sniffLastReq && st.sniffLastReq.pageUrl) ? st.sniffLastReq : (st.sniffPageUrl ? { sourceId: st.detail.sourceId, pageUrl: st.sniffPageUrl, match: "", allowedHosts: [], headers: {} } : null);
+      if (spec) startInteractiveSniff(spec);
+      else videoPlayEpisode(st.epIndex, { lineIndex: st.lineIndex });
+      return true;
+    }
+    if (act === "nextLine") {
+      var linesList = (st.detail && Array.isArray(st.detail.lines)) ? st.detail.lines : [];
+      if (linesList.length < 2) return true;
+      var nextLn = ((Number(st.lineIndex) || 0) + 1) % linesList.length;
+      var epsNext = (st.detail && st.detail.episodes && st.detail.episodes[nextLn]) || [];
+      videoPlayEpisode(Math.min(Number(st.epIndex) || 0, Math.max(0, epsNext.length - 1)), { lineIndex: nextLn });
       return true;
     }
     if (act === "allowBlockedHost") {
       if (!st.blockedHost || !st.detail || !st.detail.sourceId) return true;
       var hostToAllow = st.blockedHost;
-      var cachedHit = st.pendingSniffHit;
+      var cachedHit = st.pendingSniffHit || st.lastSniffHit;
       videoApi("/v1/video/sources/allow-host", {
         method: "POST",
         body: { sourceId: st.detail.sourceId, host: hostToAllow },

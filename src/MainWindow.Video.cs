@@ -1174,8 +1174,9 @@ namespace PenguinWall
             req.SourceId = Str(message, "sourceId") ?? "";
             req.PageUrl = Str(message, "pageUrl") ?? "";
             req.Match = Str(message, "match") ?? "";
+            req.Interactive = Bool(message, "interactive");
             req.TimeoutMs = Int(message, "timeoutMs");
-            if (req.TimeoutMs <= 0) req.TimeoutMs = 15000;
+            if (req.TimeoutMs <= 0) req.TimeoutMs = req.Interactive ? 120000 : 15000;
 
             object rawAllowed;
             if (message.TryGetValue("allowedHosts", out rawAllowed) && rawAllowed is IEnumerable && !(rawAllowed is string))
