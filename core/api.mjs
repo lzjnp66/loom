@@ -1494,6 +1494,8 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
               tocUrl: url.searchParams.get('tocUrl') || '',
               detailUrl: url.searchParams.get('detailUrl') || '',
               refresh: url.searchParams.get('refresh') === '1',
+              cachedOnly: url.searchParams.get('cachedOnly') === '1',
+              interactive: url.searchParams.get('interactive') !== '0',
             });
             send(res, 200, result);
           } catch (err) {

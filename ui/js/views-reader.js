@@ -4,6 +4,7 @@
 
   var PW = window.PW = window.PW || {};
   var S = PW.S, ui = PW.ui, send = PW.send, $ = PW.$, esc = PW.esc, toast = PW.toast;
+  var shelfOpenSeq = 0;
 
   function rd() {
     return ui.reader;
@@ -132,6 +133,7 @@
     if (st.subTab === "read" && st.book && PW.flushReaderProgress) PW.flushReaderProgress();
     var book = st.shelf.find(function (b) { return b.id === bookId; });
     if (!book) return;
+    var openSeq = ++shelfOpenSeq;
     if (PW.stopReaderHttpTts) PW.stopReaderHttpTts(true);
     send({ cmd: "reader", action: "ttsStop" });
     st.book = book;
@@ -144,25 +146,52 @@
     st.comicPageIdx = 0;
     if (ui.view === "reader") renderReader();
 
+    var failToc = function (res) {
+      st.loading = false; st.error = (res && res.error) || "目录加载失败";
+      st.blockedHost = (res && res.blockedHost) || ""; st.cfChallenge = !!(res && res.cfChallenge);
+      if (ui.view === "reader") renderReader();
+    };
+    var openWithChapters = function (chapters, prog) {
+      st.chapters = chapters || [];
+      PW.loadReaderChapter(prog ? (Number(prog.chapterIndex) || 0) : 0, prog ? (Number(prog.scrollRatio) || 0) : 0);
+    };
+
+    var hasQuickHint = book.kind === "online" && book.bookType !== "comic" && (book.cachedCount > 0 || (book.progress && book.progress.chapterUrl));
     Promise.all([
-      readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id)),
+      readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id) + (hasQuickHint ? "&cachedOnly=1" : "")),
       readerApi("/v1/reader/progress?bookId=" + encodeURIComponent(book.id)).catch(function () { return null; }),
     ]).then(function (pair) {
+      if (openSeq !== shelfOpenSeq) return;
       var res = pair[0], progRes = pair[1];
-      if (!res || !res.ok) {
-        st.loading = false;
-        st.error = (res && res.error) || "目录加载失败";
-        st.blockedHost = (res && res.blockedHost) || "";
-        st.cfChallenge = !!(res && res.cfChallenge);
-        if (ui.view === "reader") renderReader();
-        return;
-      }
       var prog = (progRes && progRes.ok && progRes.progress) ? progRes.progress : book.progress;
       if (prog) book.progress = prog;
-      var idx = prog ? (Number(prog.chapterIndex) || 0) : 0;
-      var ratio = prog ? (Number(prog.scrollRatio) || 0) : 0;
-      st.chapters = res.chapters || [];
-      PW.loadReaderChapter(idx, ratio);
+      if (hasQuickHint) {
+        var cachedCh = (res && res.ok && Array.isArray(res.chapters)) ? res.chapters : [];
+        var idx = prog ? (Number(prog.chapterIndex) || 0) : 0;
+        var targetCh = cachedCh[idx];
+        if ((targetCh && (targetCh.cached || targetCh.url)) || (prog && prog.chapterUrl)) {
+          st.tocFromCacheOnly = !!(res && res.fromCacheOnly);
+          openWithChapters(cachedCh, prog);
+          if (res && res.fromCacheOnly) {
+            readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id) + "&interactive=0").then(function (full) {
+              if (openSeq !== shelfOpenSeq || !st.book || st.book.id !== book.id) return;
+              if (full && full.ok && Array.isArray(full.chapters) && full.chapters.length) {
+                st.chapters = full.chapters; st.tocFromCacheOnly = false;
+                if (ui.view === "reader" && st.subTab === "read" && st.tocOpen) renderReader();
+              }
+            }).catch(function () { });
+          }
+          return;
+        }
+        readerApi("/v1/reader/toc?bookId=" + encodeURIComponent(book.id)).then(function (fullRes) {
+          if (openSeq !== shelfOpenSeq) return;
+          if (!fullRes || !fullRes.ok) { failToc(fullRes); return; }
+          openWithChapters(fullRes.chapters, prog);
+        });
+        return;
+      }
+      if (!res || !res.ok) { failToc(res); return; }
+      openWithChapters(res.chapters, prog);
     });
   }
 

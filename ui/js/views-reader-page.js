@@ -206,6 +206,15 @@
     var st = rd();
     var count = (S.settings && S.settings.readerCacheChapters != null) ? Number(S.settings.readerCacheChapters) : 3;
     if (!st.book || st.book.kind !== "online" || st.book.bookType === "comic" || count <= 0) return;
+    if (Array.isArray(st.chapters) && st.chapters.length > 0) {
+      var start = st.chapterIndex + 1;
+      var end = Math.min(st.chapters.length, start + count);
+      var allCached = true;
+      for (var i = start; i < end; i++) {
+        if (!st.chapters[i] || !st.chapters[i].cached) { allCached = false; break; }
+      }
+      if (allCached) return;
+    }
     PW.readerApi("/v1/reader/cache", {
       method: "POST",
       body: { bookId: st.book.id, startIndex: st.chapterIndex + 1, count: count },
@@ -241,13 +250,14 @@
     st.tocOpen = false;
     if (ui.view === "reader") PW.renderReader();
 
+    var chUrl = ch.url || ((st.book.progress && Number(st.book.progress.chapterIndex) === idx && st.book.progress.chapterUrl) || "");
     PW.readerApi("/v1/reader/chapter", {
       method: "POST",
       body: {
         bookId: st.book.id,
         sourceId: st.book.sourceId || "",
         chapterIndex: idx,
-        chapterUrl: ch.url || "",
+        chapterUrl: chUrl,
         chapterTitle: ch.title || "",
         applyReplace: st.applyReplace !== false,
         useCache: true,

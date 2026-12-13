@@ -7,7 +7,7 @@
 
   var hlsInstance = null;
   var boundVideoEl = null;
-  var boundProxyUrl = "";
+  var boundProxyUrl = "", interactiveSniffSources = {};
 
   function vs() {
     return ui.video;
@@ -209,16 +209,7 @@
         }
         var sniffSpec = { sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: res.timeoutMs || 15000, allowedHosts: res.allowedHosts || [], headers: res.headers || {} };
         st.sniffLastReq = sniffSpec;
-        var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-        st.sniffing = true;
-        st.sniffInteractive = false;
-        st.sniffReqId = reqId;
-        st.sniffPageUrl = res.pageUrl || "";
-        st.sniffChallenge = false;
-        st.playerError = "";
-        st.blockedHost = "";
-        send({ cmd: "videoSniff", reqId: reqId, sourceId: sniffSpec.sourceId, pageUrl: sniffSpec.pageUrl, match: sniffSpec.match, timeoutMs: sniffSpec.timeoutMs, allowedHosts: sniffSpec.allowedHosts, headers: sniffSpec.headers, interactive: false });
-        if (PW.renderVideo) PW.renderVideo();
+        launchSniff(sniffSpec, !!(res.recommendInteractive || interactiveSniffSources[sniffSpec.sourceId]));
         return;
       }
       applyProxySession(res);
@@ -247,21 +238,18 @@
     if (PW.renderVideo) PW.renderVideo();
   }
 
-  function startInteractiveSniff(reqSpec) {
+  function launchSniff(reqSpec, isInteractive) {
     var st = vs();
     if (!reqSpec || !reqSpec.pageUrl) return;
     if (st.sniffing) send({ cmd: "video", action: "cancelSniff" });
     var reqId = "sniff_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-    st.sniffing = true;
-    st.sniffInteractive = true;
-    st.sniffReqId = reqId;
-    st.sniffPageUrl = reqSpec.pageUrl;
-    st.sniffChallenge = false;
-    st.playerError = "";
-    st.blockedHost = "";
-    send({ cmd: "videoSniff", reqId: reqId, sourceId: reqSpec.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: reqSpec.pageUrl, match: reqSpec.match || "", timeoutMs: 120000, allowedHosts: reqSpec.allowedHosts || [], headers: reqSpec.headers || {}, interactive: true });
+    st.sniffing = true; st.sniffInteractive = !!isInteractive; st.sniffReqId = reqId;
+    st.sniffPageUrl = reqSpec.pageUrl; st.sniffChallenge = false; st.playerError = ""; st.blockedHost = "";
+    send({ cmd: "videoSniff", reqId: reqId, sourceId: reqSpec.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: reqSpec.pageUrl, match: reqSpec.match || "", timeoutMs: isInteractive ? 120000 : (reqSpec.timeoutMs || 15000), allowedHosts: reqSpec.allowedHosts || [], headers: reqSpec.headers || {}, interactive: !!isInteractive });
     if (PW.renderVideo) PW.renderVideo();
   }
+
+  function startInteractiveSniff(reqSpec) { launchSniff(reqSpec, true); }
 
   function startSniffSession(hit) {
     var st = vs();
@@ -282,28 +270,32 @@
     });
   }
 
+  function markInteractiveSource(st) {
+    var sid = (st.sniffLastReq && st.sniffLastReq.sourceId) || (st.detail && st.detail.sourceId) || "";
+    if (sid) interactiveSniffSources[sid] = true;
+  }
+
   function handleVideoSniffResult(msg) {
     var st = vs();
     if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
-    st.sniffing = false;
-    st.sniffInteractive = false;
-    st.sniffReqId = "";
+    var wasInteractive = !!st.sniffInteractive;
+    st.sniffing = false; st.sniffInteractive = false; st.sniffReqId = "";
     if (!msg.ok || !msg.url) {
-      st.blockedHost = msg.blockedHost || "";
-      st.sniffChallenge = !!msg.challengeRequired;
+      st.blockedHost = msg.blockedHost || ""; st.sniffChallenge = !!msg.challengeRequired;
       st.playerError = msg.error || "网页嗅探未捕获到媒体流";
       st.pendingSniffHit = (msg.blockedHost && msg.url) ? { url: msg.url, contentType: msg.contentType || "", headers: msg.headers || {} } : null;
       if (PW.renderVideo) PW.renderVideo();
       return;
     }
+    if (wasInteractive) markInteractiveSource(st);
     startSniffSession(msg);
   }
 
   function handleVideoSniffPromoted(msg) {
     var st = vs();
     if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
-    st.sniffInteractive = true;
-    st.sniffChallenge = true;
+    markInteractiveSource(st);
+    st.sniffInteractive = true; st.sniffChallenge = true;
     if (PW.renderVideo) PW.renderVideo();
   }
 
@@ -488,6 +480,7 @@
 
     var sniffBanner = st.sniffing
       ? '<div class="vid-sniff-banner"><span>' + (st.sniffInteractive ? "已在弹出窗口打开播放页，请在窗口中完成验证或点击播放，捕获视频流后将自动开播…" : "正在通过隐藏浏览器窗口嗅探真实视频流…") + '</span>' +
+        (!st.sniffInteractive ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">可见窗口过盾/嗅探</button>' : "") +
         '<button class="btn tiny ghost" data-video-player="cancelSniff">取消</button></div>'
       : "";
 

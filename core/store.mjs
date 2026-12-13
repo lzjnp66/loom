@@ -728,6 +728,19 @@ export function openStore(file) {
         .all(String(bookId || '')).map((r) => r.chapterIndex);
     },
 
+    listBookChapterCacheMeta(bookId) {
+      if (!hasReaderTables()) return [];
+      return db.prepare('select chapter_index as chapterIndex, chapter_url as url, title '
+                      + 'from book_chapter_cache where book_id = ? order by chapter_index asc')
+        .all(String(bookId || ''))
+        .map((r) => ({
+          index: Number(r.chapterIndex) || 0,
+          title: r.title || ('第' + ((Number(r.chapterIndex) || 0) + 1) + '章'),
+          url: r.url || '',
+          cached: true,
+        }));
+    },
+
     putBookChapterCache(entry) {
       ensureReaderTables();
       db.prepare('insert into book_chapter_cache(book_id, chapter_index, chapter_url, title, content, updated_at) '

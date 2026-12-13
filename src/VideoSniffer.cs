@@ -77,6 +77,9 @@ namespace PenguinWall
             @"\.(?:html?|php|aspx?|jsp|js|mjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|json|xml|txt)(?:$|[?#])",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+        private const int AutoPromoteAfterNavMs = 4500;
+        private const int AutoPromoteHardMs = 8000;
+
         private readonly Dispatcher _dispatcher;
         private bool _disposed;
         private int _activeGen;
@@ -84,6 +87,7 @@ namespace PenguinWall
         private Window _window;
         private WebView2 _web;
         private DispatcherTimer _timer;
+        private DispatcherTimer _promoteTimer;
         private TaskCompletionSource<VideoSniffResult> _tcs;
 
         public event Action<string, string> InteractivePromoted;
@@ -490,10 +494,20 @@ namespace PenguinWall
             CancelCurrentOnUi();
         }
 
+        private void StopPromoteTimer()
+        {
+            if (_promoteTimer != null)
+            {
+                try { _promoteTimer.Stop(); } catch (Exception) { }
+                _promoteTimer = null;
+            }
+        }
+
         private void CancelCurrentOnUi()
         {
             _activeGen++;
             _completingGen = 0;
+            StopPromoteTimer();
             if (_timer != null)
             {
                 try { _timer.Stop(); } catch (Exception) { }
@@ -680,6 +694,24 @@ namespace PenguinWall
                     chTimer.Start();
                 };
 
+                bool navPromoteArmed = false;
+                if (!interactive)
+                {
+                    DispatcherTimer promoteTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
+                    promoteTimer.Interval = TimeSpan.FromMilliseconds(AutoPromoteHardMs);
+                    promoteTimer.Tick += delegate
+                    {
+                        promoteTimer.Stop();
+                        if (_promoteTimer == promoteTimer) _promoteTimer = null;
+                        if (gen != _activeGen || _completingGen == gen || challengeNotified) return;
+                        challengeNotified = true;
+                        PromoteToInteractiveOnUi(gen, req, outer, "网页播放器需在可见窗口完成验证或加载");
+                    };
+                    StopPromoteTimer();
+                    _promoteTimer = promoteTimer;
+                    promoteTimer.Start();
+                }
+
                 core.DocumentTitleChanged += delegate(object sender, object args)
                 {
                     if (gen != _activeGen || _completingGen == gen) return;
@@ -691,6 +723,13 @@ namespace PenguinWall
                     if (gen != _activeGen || _completingGen == gen) return;
                     lastNavInfo = (e.IsSuccess ? "ok" : "fail:" + e.WebErrorStatus) + " http=" + e.HttpStatusCode;
                     checkHumanVerifyTitle();
+                    if (!interactive && e.IsSuccess && !challengeNotified && !navPromoteArmed && _promoteTimer != null)
+                    {
+                        navPromoteArmed = true;
+                        _promoteTimer.Stop();
+                        _promoteTimer.Interval = TimeSpan.FromMilliseconds(AutoPromoteAfterNavMs);
+                        _promoteTimer.Start();
+                    }
                 };
 
                 core.NewWindowRequested += delegate(object sender, CoreWebView2NewWindowRequestedEventArgs e)
@@ -1056,6 +1095,7 @@ namespace PenguinWall
         {
             if (gen != _activeGen || _completingGen == gen) return;
             _completingGen = gen;
+            StopPromoteTimer();
 
             try
             {
@@ -1204,6 +1244,7 @@ namespace PenguinWall
         {
             if (_disposed || gen != _activeGen || _completingGen == gen || outer == null || outer.Task.IsCompleted) return;
             _activeGen++;
+            StopPromoteTimer();
             if (_timer != null)
             {
                 try { _timer.Stop(); } catch (Exception) { }
@@ -1225,6 +1266,7 @@ namespace PenguinWall
         {
             if (gen != _activeGen) return;
             _activeGen++;
+            StopPromoteTimer();
             if (_timer != null)
             {
                 try { _timer.Stop(); } catch (Exception) { }

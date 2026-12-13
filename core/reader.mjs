@@ -929,7 +929,15 @@ export function createReader({
     return res.chapters;
   }
 
-  async function toc({ bookId = '', sourceId = '', tocUrl = '', detailUrl = '', refresh = false } = {}) {
+  async function toc({
+    bookId = '',
+    sourceId = '',
+    tocUrl = '',
+    detailUrl = '',
+    refresh = false,
+    cachedOnly = false,
+    interactive = true,
+  } = {}) {
     assertEnabled();
     let book = null;
     if (bookId && store && typeof store.getBookShelf === 'function') {
@@ -948,12 +956,98 @@ export function createReader({
     }
 
     const sid = sourceId || (book && book.sourceId) || '';
+    if (book && book.kind === 'online' && cachedOnly) {
+      let memToc = null;
+      let resolvedSourceId = sid;
+      if (sid) {
+        try {
+          const { source } = getSource(sid);
+          resolvedSourceId = source.id;
+          const targetToc = tocUrl || book.tocUrl || detailUrl || book.detailUrl || '';
+          const absToc = normalizeTocPageUrl(targetToc, source.baseUrl) || resolveUrl(targetToc, source.baseUrl);
+          if (!refresh && absToc) memToc = getCachedToc(source.id, absToc);
+        } catch { /* offline or source removed */ }
+      }
+      const cachedSet = new Set(
+        store && typeof store.listBookChapterCacheIndices === 'function'
+          ? store.listBookChapterCacheIndices(book.id)
+          : []
+      );
+      if (memToc) {
+        return {
+          ok: true,
+          bookId: book.id,
+          kind: 'online',
+          sourceId: resolvedSourceId,
+          fromCacheOnly: false,
+          tocPagesFetched: memToc.pagesFetched,
+          tocTruncated: memToc.truncated,
+          chapters: memToc.chapters.map((c) => ({ ...c, cached: cachedSet.has(c.index) })),
+        };
+      }
+      const meta = store && typeof store.listBookChapterCacheMeta === 'function'
+        ? store.listBookChapterCacheMeta(book.id)
+        : [];
+      const prog = store && typeof store.getBookProgress === 'function'
+        ? store.getBookProgress(book.id)
+        : null;
+      if (meta.length === 0 && !(prog && prog.chapterUrl)) {
+        return {
+          ok: true,
+          bookId: book.id,
+          kind: 'online',
+          sourceId: resolvedSourceId,
+          fromCacheOnly: true,
+          cachedCount: 0,
+          chapters: [],
+        };
+      }
+      const metaMap = new Map();
+      let maxCachedIdx = 0;
+      for (const m of meta) {
+        metaMap.set(m.index, m);
+        if (m.index > maxCachedIdx) maxCachedIdx = m.index;
+      }
+      const progIdx = prog ? Math.max(0, Number(prog.chapterIndex) || 0) : 0;
+      const total = Math.min(20000, Math.max(Number(book.chapterCount) || 0, maxCachedIdx + 1, progIdx + 1));
+      const chapters = new Array(total);
+      for (let i = 0; i < total; i++) {
+        const hit = metaMap.get(i);
+        if (hit) {
+          chapters[i] = hit;
+        } else if (prog && progIdx === i && (prog.chapterTitle || prog.chapterUrl)) {
+          chapters[i] = {
+            index: i,
+            title: prog.chapterTitle || ('第' + (i + 1) + '章'),
+            url: prog.chapterUrl || '',
+            cached: false,
+          };
+        } else {
+          chapters[i] = {
+            index: i,
+            title: '第' + (i + 1) + '章',
+            url: '',
+            cached: false,
+          };
+        }
+      }
+      return {
+        ok: true,
+        bookId: book.id,
+        kind: 'online',
+        sourceId: resolvedSourceId,
+        fromCacheOnly: true,
+        cachedCount: meta.length,
+        chapters,
+      };
+    }
+
     const { source } = getSource(sid);
     const targetToc = tocUrl || (book && book.tocUrl) || detailUrl || (book && book.detailUrl) || '';
     const absToc = normalizeTocPageUrl(targetToc, source.baseUrl) || resolveUrl(targetToc, source.baseUrl);
     let tocRes = (!refresh && absToc) ? getCachedToc(source.id, absToc) : null;
     if (!tocRes) {
-      tocRes = absToc ? await fetchTocResult(source, absToc) : { chapters: [], pagesFetched: 0, truncated: false };
+      tocRes = absToc ? await fetchTocResult(source, absToc, { interactive }) : { chapters: [], pagesFetched: 0, truncated: false };
       if (absToc) setCachedToc(source.id, absToc, tocRes);
     }
     const chapters = tocRes.chapters;
@@ -1122,31 +1216,49 @@ export function createReader({
 
     // 2. 网文 / 漫画
     const sid = sourceId || (book && book.sourceId) || '';
-    const { source } = getSource(sid);
-    const rules = applyReplace ? compileReplaceRules(source, bookId) : [];
-
-    if (source.type !== 'comic' && useCache && bookId && store && typeof store.getBookChapterCache === 'function') {
+    if ((!book || book.bookType !== 'comic') && useCache && bookId && store && typeof store.getBookChapterCache === 'function') {
       const cached = store.getBookChapterCache(bookId, idx);
       if (cached && cached.content) {
-        const cleaned = rules.length ? applyContentReplace(cached.content, rules) : cached.content;
-        return {
-          ok: true,
-          bookId,
-          kind: 'online',
-          sourceId: source.id,
-          bookType: 'text',
-          chapterIndex: idx,
-          title: chapterTitle || cached.title || '',
-          chapterUrl: cached.chapterUrl || chapterUrl,
-          content: cleaned,
-          html: '',
-          images: [],
-          cached: true,
-        };
+        let optSource = null;
+        if (sid) {
+          try { optSource = getSource(sid).source; } catch { /* allow offline cached read */ }
+        }
+        if (!optSource || optSource.type !== 'comic') {
+          const cachedRules = applyReplace ? compileReplaceRules(optSource, bookId) : [];
+          const cleaned = cachedRules.length ? applyContentReplace(cached.content, cachedRules) : cached.content;
+          return {
+            ok: true,
+            bookId,
+            kind: 'online',
+            sourceId: (optSource && optSource.id) || sid,
+            bookType: 'text',
+            chapterIndex: idx,
+            title: chapterTitle || cached.title || '',
+            chapterUrl: cached.chapterUrl || chapterUrl,
+            content: cleaned,
+            html: '',
+            images: [],
+            cached: true,
+          };
+        }
       }
     }
 
-    const fetched = await fetchOnlineChapterRaw(source, chapterUrl);
+    const { source } = getSource(sid);
+    const rules = applyReplace ? compileReplaceRules(source, bookId) : [];
+
+    let resolvedChapterUrl = chapterUrl;
+    let resolvedChapterTitle = chapterTitle;
+    if (!resolvedChapterUrl && book && book.kind === 'online') {
+      const tocInfo = await toc({ bookId: book.id, sourceId: source.id, refresh: false, interactive: true });
+      const tocItem = Array.isArray(tocInfo.chapters) ? tocInfo.chapters[idx] : null;
+      if (tocItem && tocItem.url) {
+        resolvedChapterUrl = tocItem.url;
+        if (!resolvedChapterTitle) resolvedChapterTitle = tocItem.title || '';
+      }
+    }
+
+    const fetched = await fetchOnlineChapterRaw(source, resolvedChapterUrl);
     if (fetched.bookType === 'comic') {
       const blockedSet = new Set();
       const comicPages = (fetched.images || []).map((imgUrl, pageIdx) => {
@@ -1176,8 +1288,8 @@ export function createReader({
         sourceId: source.id,
         bookType: 'comic',
         chapterIndex: idx,
-        title: chapterTitle || '',
-        chapterUrl,
+        title: resolvedChapterTitle || '',
+        chapterUrl: resolvedChapterUrl,
         content: '',
         html: '',
         images: fetched.images,
@@ -1192,8 +1304,8 @@ export function createReader({
       store.putBookChapterCache({
         bookId,
         chapterIndex: idx,
-        chapterUrl,
-        title: chapterTitle || '',
+        chapterUrl: resolvedChapterUrl,
+        title: resolvedChapterTitle || '',
         content: fetched.content,
       });
     }
@@ -1206,8 +1318,8 @@ export function createReader({
       sourceId: source.id,
       bookType: 'text',
       chapterIndex: idx,
-      title: chapterTitle || '',
-      chapterUrl,
+      title: resolvedChapterTitle || '',
+      chapterUrl: resolvedChapterUrl,
       content: cleaned,
       html: '',
       images: [],
@@ -1230,10 +1342,34 @@ export function createReader({
     }
 
     const n = clampInt(count, 1, 50, defaultCacheCount);
-    const { source } = getSource(book.sourceId);
-    const chapters = await fetchTocChapters(source, book.tocUrl || book.detailUrl, { interactive: false });
     const existing = new Set(store.listBookChapterCacheIndices(bookId));
     const start = Math.max(0, Number(startIndex) || 0);
+    const knownCount = Number(book.chapterCount) || 0;
+    if (knownCount > 0) {
+      const probeEnd = Math.min(knownCount, start + n);
+      let allCached = true;
+      for (let i = start; i < probeEnd; i++) {
+        if (!existing.has(i)) { allCached = false; break; }
+      }
+      if (allCached) {
+        return {
+          ok: true,
+          bookId,
+          newlyCached: 0,
+          cachedIndices: Array.from(existing),
+        };
+      }
+    }
+
+    const { source } = getSource(book.sourceId);
+    const targetToc = book.tocUrl || book.detailUrl || '';
+    const absToc = normalizeTocPageUrl(targetToc, source.baseUrl) || resolveUrl(targetToc, source.baseUrl);
+    let tocRes = absToc ? getCachedToc(source.id, absToc) : null;
+    if (!tocRes) {
+      tocRes = absToc ? await fetchTocResult(source, absToc, { interactive: false }) : { chapters: [], pagesFetched: 0, truncated: false };
+      if (absToc) setCachedToc(source.id, absToc, tocRes);
+    }
+    const chapters = tocRes.chapters || [];
     const end = Math.min(chapters.length, start + n);
     let newlyCached = 0;
 

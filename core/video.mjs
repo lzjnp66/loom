@@ -718,6 +718,9 @@ export function createVideo({
       const timeoutMs = Number.isFinite(rawTimeout)
         ? Math.min(30000, Math.max(3000, Math.round(rawTimeout)))
         : 15000;
+      const recommendInteractive = !!(webviewBridge
+        && typeof webviewBridge.isHostShielded === 'function'
+        && webviewBridge.isHostShielded(pageUrl));
       return {
         ok: true,
         mode: 'sniff',
@@ -725,6 +728,7 @@ export function createVideo({
         pageUrl,
         match: String(playCfg.match || ''),
         timeoutMs,
+        recommendInteractive,
         allowedHosts: source.allowedHosts,
         headers: source.headers,
       };
