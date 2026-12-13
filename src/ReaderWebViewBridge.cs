@@ -30,6 +30,16 @@ namespace PenguinWall
         public int TimeoutMs = 15000;
         public bool Interactive = true;
         public bool ForceInteractive = false;
+        public bool DirectShield = false;
+    }
+
+    internal sealed class VisibleShieldWindowParts
+    {
+        public Window Window;
+        public WebView2 WebView;
+        public TextBlock TipText;
+        public Button ContinueButton;
+        public Button CancelButton;
     }
 
     internal sealed class WebViewFetchResponse
@@ -60,6 +70,7 @@ namespace PenguinWall
         private const int OffscreenIdleSeconds = 180;
         private const int InteractiveTimeoutSeconds = 120;
         private const int CancelCooldownSeconds = 60;
+        private const int RecentPassedSeconds = 15;
 
         public static readonly string[] CloudflareExtraHosts = new string[]
         {
@@ -101,6 +112,7 @@ namespace PenguinWall
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private readonly object _cooldownLock = new object();
         private readonly Dictionary<string, DateTime> _cancelCooldownUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTime> _recentPassedUtc = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
         private TcpListener _listener;
         private Thread _acceptThread;
@@ -303,6 +315,28 @@ namespace PenguinWall
             lock (_cooldownLock)
             {
                 _cancelCooldownUtc.Remove(host);
+            }
+        }
+
+        private void RecordRecentPassed(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return;
+            lock (_cooldownLock)
+            {
+                _recentPassedUtc[host] = DateTime.UtcNow;
+            }
+        }
+
+        private bool IsRecentlyPassed(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            lock (_cooldownLock)
+            {
+                DateTime ts;
+                if (!_recentPassedUtc.TryGetValue(host, out ts)) return false;
+                if ((DateTime.UtcNow - ts).TotalSeconds < RecentPassedSeconds) return true;
+                _recentPassedUtc.Remove(host);
+                return false;
             }
         }
 
@@ -532,6 +566,7 @@ namespace PenguinWall
                 req.TimeoutMs = ClampTimeoutMs(GetInt(map, "timeoutMs", 15000));
                 req.Interactive = GetBool(map, "interactive", true);
                 req.ForceInteractive = GetBool(map, "forceInteractive", false);
+                req.DirectShield = GetBool(map, "directShield", false);
 
                 object rawHosts;
                 if (map.TryGetValue("allowedHosts", out rawHosts) && rawHosts is object[])
@@ -683,9 +718,86 @@ namespace PenguinWall
                         return;
                     }
                     ClearCancelCooldown(targetHost);
+                    RecordRecentPassed(targetHost);
                     _offscreenOrigin = "";
                     WebViewFetchResponse afterManual = await FetchOffscreenOnUiAsync(req, uri);
                     tcs.TrySetResult(afterManual);
+                    return;
+                }
+
+                if (req.DirectShield)
+                {
+                    if (IsRecentlyPassed(targetHost))
+                    {
+                        WebViewFetchResponse fastReuse = await FetchOffscreenOnUiAsync(req, uri);
+                        if (!fastReuse.CfChallenge)
+                        {
+                            tcs.TrySetResult(fastReuse);
+                            return;
+                        }
+                    }
+
+                    if (!req.Interactive)
+                    {
+                        tcs.TrySetResult(new WebViewFetchResponse
+                        {
+                            Ok = false,
+                            StatusCode = 403,
+                            Url = req.Url,
+                            CfChallenge = true,
+                            Error = "目标站 " + targetHost + " 开启了人机验证，请点击「过盾」在可见窗口中完成验证"
+                        });
+                        return;
+                    }
+
+                    if (IsInCancelCooldown(targetHost))
+                    {
+                        tcs.TrySetResult(new WebViewFetchResponse
+                        {
+                            Ok = false,
+                            StatusCode = 403,
+                            Url = req.Url,
+                            CfChallenge = true,
+                            ShieldCancelled = true,
+                            Error = "已暂缓弹出 " + targetHost + " 验证窗口，请点击「过盾」手动验证"
+                        });
+                        return;
+                    }
+
+                    ShieldDialogResult directRes = await ShowInteractiveShieldOnUiAsync(req, uri, targetHost);
+                    if (directRes.Cancelled)
+                    {
+                        RecordCancelCooldown(targetHost);
+                        tcs.TrySetResult(new WebViewFetchResponse
+                        {
+                            Ok = false,
+                            StatusCode = 403,
+                            Url = req.Url,
+                            CfChallenge = true,
+                            ShieldCancelled = true,
+                            Error = directRes.Error ?? ("已取消 " + targetHost + " 的人机验证")
+                        });
+                        return;
+                    }
+                    if (!directRes.Passed)
+                    {
+                        tcs.TrySetResult(new WebViewFetchResponse
+                        {
+                            Ok = false,
+                            StatusCode = 403,
+                            Url = req.Url,
+                            CfChallenge = true,
+                            BlockedHost = directRes.BlockedHost ?? "",
+                            Error = directRes.Error ?? "人机验证未通过"
+                        });
+                        return;
+                    }
+
+                    ClearCancelCooldown(targetHost);
+                    RecordRecentPassed(targetHost);
+                    _offscreenOrigin = "";
+                    WebViewFetchResponse afterDirect = await FetchOffscreenOnUiAsync(req, uri);
+                    tcs.TrySetResult(afterDirect);
                     return;
                 }
 
@@ -734,6 +846,7 @@ namespace PenguinWall
                 }
 
                 ClearCancelCooldown(targetHost);
+                RecordRecentPassed(targetHost);
                 _offscreenOrigin = "";
                 WebViewFetchResponse retry = await FetchOffscreenOnUiAsync(req, uri);
                 tcs.TrySetResult(retry);
@@ -1270,20 +1383,11 @@ namespace PenguinWall
 
         // ---------------------------------------------------------------- 可见人工过盾弹窗
 
-        private async Task<ShieldDialogResult> ShowInteractiveShieldOnUiAsync(WebViewFetchRequest req, Uri startUri, string targetHost)
+        public static VisibleShieldWindowParts CreateVisibleShieldWindow(
+            string title,
+            string tipText,
+            bool showContinueButton)
         {
-            EnsureDispatcherSyncContext();
-            CoreWebView2Environment env = await WebWallpaper.Environment();
-            if (_disposed)
-                return new ShieldDialogResult { Cancelled = true, Error = "应用已关闭" };
-
-            TaskCompletionSource<ShieldDialogResult> doneTcs = new TaskCompletionSource<ShieldDialogResult>();
-            DispatcherTimer probeTimer = null;
-            DispatcherTimer timeoutTimer = null;
-            int lastMainStatus = 0;
-            int stablePasses = 0;
-            bool finished = false;
-
             Window win = new Window();
             win.Width = 960;
             win.Height = 680;
@@ -1292,8 +1396,7 @@ namespace PenguinWall
             win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             win.ShowInTaskbar = true;
             win.Topmost = false;
-            string label = string.IsNullOrEmpty(req.SourceName) ? targetHost : req.SourceName;
-            win.Title = "人机验证 - " + label + " (" + targetHost + ")";
+            win.Title = title ?? "人机验证";
 
             DockPanel root = new DockPanel();
             Border banner = new Border();
@@ -1308,20 +1411,23 @@ namespace PenguinWall
             btns.Orientation = Orientation.Horizontal;
             DockPanel.SetDock(btns, Dock.Right);
 
-            Button btnContinue = new Button();
-            btnContinue.Content = "我已完成验证，继续";
-            btnContinue.Padding = new Thickness(12, 5, 12, 5);
-            btnContinue.Margin = new Thickness(0, 0, 8, 0);
+            Button btnContinue = null;
+            if (showContinueButton)
+            {
+                btnContinue = new Button();
+                btnContinue.Content = "我已完成验证，继续";
+                btnContinue.Padding = new Thickness(12, 5, 12, 5);
+                btnContinue.Margin = new Thickness(0, 0, 8, 0);
+                btns.Children.Add(btnContinue);
+            }
 
             Button btnCancel = new Button();
             btnCancel.Content = "取消";
             btnCancel.Padding = new Thickness(12, 5, 12, 5);
-
-            btns.Children.Add(btnContinue);
             btns.Children.Add(btnCancel);
 
             TextBlock tip = new TextBlock();
-            tip.Text = "检测到网站人机验证，请在下方手动完成验证；验证通过后会自动关闭并继续抓取。";
+            tip.Text = tipText ?? "";
             tip.VerticalAlignment = VerticalAlignment.Center;
             tip.TextWrapping = TextWrapping.Wrap;
             tip.Margin = new Thickness(0, 0, 12, 0);
@@ -1335,6 +1441,40 @@ namespace PenguinWall
             root.Children.Add(banner);
             root.Children.Add(web);
             win.Content = root;
+
+            return new VisibleShieldWindowParts
+            {
+                Window = win,
+                WebView = web,
+                TipText = tip,
+                ContinueButton = btnContinue,
+                CancelButton = btnCancel
+            };
+        }
+
+        private async Task<ShieldDialogResult> ShowInteractiveShieldOnUiAsync(WebViewFetchRequest req, Uri startUri, string targetHost)
+        {
+            EnsureDispatcherSyncContext();
+            CoreWebView2Environment env = await WebWallpaper.Environment();
+            if (_disposed)
+                return new ShieldDialogResult { Cancelled = true, Error = "应用已关闭" };
+
+            TaskCompletionSource<ShieldDialogResult> doneTcs = new TaskCompletionSource<ShieldDialogResult>();
+            DispatcherTimer probeTimer = null;
+            DispatcherTimer timeoutTimer = null;
+            int lastMainStatus = 0;
+            int stablePasses = 0;
+            bool finished = false;
+
+            string label = string.IsNullOrEmpty(req.SourceName) ? targetHost : req.SourceName;
+            VisibleShieldWindowParts parts = CreateVisibleShieldWindow(
+                "人机验证 - " + label + " (" + targetHost + ")",
+                "检测到网站人机验证，请在下方手动完成验证；验证通过后会自动关闭并继续抓取。",
+                true);
+            Window win = parts.Window;
+            WebView2 web = parts.WebView;
+            Button btnContinue = parts.ContinueButton;
+            Button btnCancel = parts.CancelButton;
 
             _interactiveWin = win;
             _interactiveWeb = web;

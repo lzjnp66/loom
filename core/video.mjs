@@ -523,7 +523,7 @@ export function createVideo({
     };
   }
 
-  async function search({ query = '', sourceIds = null, page = 1, timeoutMs = undefined } = {}) {
+  async function search({ query = '', sourceIds = null, page = 1, interactive = undefined, timeoutMs = undefined } = {}) {
     assertEnabled();
     const key = String(query || '').trim();
     if (!key) throw new Error('请输入搜索关键词');
@@ -538,6 +538,7 @@ export function createVideo({
       return { ok: true, query: key, page: pg, results: [], sourceStatus: [] };
     }
 
+    const allowInteractive = interactive !== undefined ? !!interactive : (targets.length === 1);
     const perSource = new Array(targets.length);
     let cursor = 0;
 
@@ -552,7 +553,7 @@ export function createVideo({
             key,
             page: pg,
           });
-          const resp = await requestSource(source, searchUrl, { interactive: false, timeoutMs });
+          const resp = await requestSource(source, searchUrl, { interactive: allowInteractive, timeoutMs });
           const items = await extractCards(source, source.search, resp.data, { key, page: pg });
           perSource[idx] = {
             items,

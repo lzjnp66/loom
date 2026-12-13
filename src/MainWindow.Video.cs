@@ -1206,7 +1206,11 @@ namespace PenguinWall
                 return;
             }
 
-            if (_videoSniffer == null) _videoSniffer = new VideoSniffer(Dispatcher);
+            if (_videoSniffer == null)
+            {
+                _videoSniffer = new VideoSniffer(Dispatcher);
+                _videoSniffer.InteractivePromoted += OnVideoSniffPromoted;
+            }
 
             VideoSniffRequest req = new VideoSniffRequest();
             req.ReqId = reqId;
@@ -1257,6 +1261,15 @@ namespace PenguinWall
             msg["error"] = res.Error ?? "";
             msg["blockedHost"] = res.BlockedHost ?? "";
             msg["challengeRequired"] = res.ChallengeRequired;
+            Send(msg);
+        }
+
+        private void OnVideoSniffPromoted(string reqId, string reason)
+        {
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "videoSniffPromoted";
+            msg["reqId"] = reqId ?? "";
+            msg["reason"] = reason ?? "";
             Send(msg);
         }
 

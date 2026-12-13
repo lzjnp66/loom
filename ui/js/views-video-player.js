@@ -299,6 +299,14 @@
     startSniffSession(msg);
   }
 
+  function handleVideoSniffPromoted(msg) {
+    var st = vs();
+    if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
+    st.sniffInteractive = true;
+    st.sniffChallenge = true;
+    if (PW.renderVideo) PW.renderVideo();
+  }
+
   function syncPlayerDomControls() {
     var st = vs();
     var vid = $("vidVideo");
@@ -832,7 +840,7 @@
 
   PW.formatVideoSec = formatSec; PW.handleVideoKeydown = handleVideoKeydown; PW.handleVideoLinkMessage = handleVideoLinkMessage;
   PW.handleVideoPlayerChange = handleVideoPlayerChange; PW.handleVideoPlayerClick = handleVideoPlayerClick; PW.handleVideoPlayerInput = handleVideoPlayerInput;
-  PW.handleVideoSniffResult = handleVideoSniffResult; PW.videoApi = videoApi; PW.videoDestroyPlayer = videoDestroyPlayer;
+  PW.handleVideoSniffPromoted = handleVideoSniffPromoted; PW.handleVideoSniffResult = handleVideoSniffResult; PW.videoApi = videoApi; PW.videoDestroyPlayer = videoDestroyPlayer;
   PW.videoMountPlayer = videoMountPlayer; PW.videoOnTrayHide = videoOnTrayHide; PW.videoPlayEpisode = videoPlayEpisode;
   PW.videoPlayerStageHtml = videoPlayerStageHtml; PW.videoSaveProgressNow = videoSaveProgressNow; PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
 })();

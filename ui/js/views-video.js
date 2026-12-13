@@ -807,6 +807,10 @@
       if (PW.handleVideoSniffResult) PW.handleVideoSniffResult(message);
       return true;
     }
+    if (message.type === "videoSniffPromoted") {
+      if (PW.handleVideoSniffPromoted) PW.handleVideoSniffPromoted(message);
+      return true;
+    }
     if (PW.handleVideoLinkMessage && PW.handleVideoLinkMessage(message)) return true;
     if (PW.handleVideoStudioMessage && PW.handleVideoStudioMessage(message)) return true;
     return false;

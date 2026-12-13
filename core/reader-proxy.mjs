@@ -113,6 +113,7 @@ export function createReaderProxy({
           sourceName: source.name,
           timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
           interactive: false,
+          directShield: false,
         });
         upstream = { url: bv.url, status: bv.statusCode, headers: bv.headers, body: bv.buffer };
       } else {
@@ -136,7 +137,8 @@ export function createReaderProxy({
             sourceId: source.id,
             sourceName: source.name,
             timeoutMs: source.timeoutMs || REQUEST_TIMEOUT_MS,
-            interactive: false,
+            interactive: true,
+            directShield: true,
           });
           upstream = { url: bv.url, status: bv.statusCode, headers: bv.headers, body: bv.buffer };
         }

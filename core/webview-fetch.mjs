@@ -241,6 +241,7 @@ export function createWebViewBridge({
     timeoutMs = DEFAULT_HTTP_TIMEOUT_MS,
     interactive = true,
     forceInteractive = false,
+    directShield = false,
   } = {}) {
     if (!isAvailable()) {
       throw new Error('桌面端 WebView2 过盾服务未就绪');
@@ -265,6 +266,7 @@ export function createWebViewBridge({
       timeoutMs: effectiveTimeout,
       interactive: !!interactive,
       forceInteractive: !!forceInteractive,
+      directShield: !!directShield,
     };
 
     const socketTimeoutMs = (interactive || forceInteractive)
@@ -291,7 +293,10 @@ export function createWebViewBridge({
       buffer: buf,
     });
 
-    if (!cfChallenge && statusCode >= 200 && statusCode < 400) {
+    if (cfChallenge) {
+      clearHostShielded(finalUrl);
+      clearHostShielded(parsed.hostname);
+    } else if (statusCode >= 200 && statusCode < 400) {
       markHostShielded(finalUrl, sourceId);
       markHostShielded(parsed.hostname, sourceId);
     }
@@ -337,6 +342,7 @@ export function createWebViewBridge({
         timeoutMs,
         interactive: true,
         forceInteractive: true,
+        directShield: true,
       });
     }
 
@@ -352,6 +358,7 @@ export function createWebViewBridge({
         timeoutMs,
         interactive,
         forceInteractive: false,
+        directShield: false,
       });
     }
 
@@ -380,6 +387,7 @@ export function createWebViewBridge({
       log(`webview-fetch: hit human verification challenge on ${extractHost(targetUrl)}, switching to WebView2 bridge`);
     }
 
+    const alreadyShielded = isHostShielded(targetUrl);
     return fetchViaBridge({
       url: targetUrl,
       method,
@@ -391,6 +399,7 @@ export function createWebViewBridge({
       timeoutMs,
       interactive,
       forceInteractive: false,
+      directShield: !alreadyShielded,
     });
   }
 

@@ -86,6 +86,8 @@ namespace PenguinWall
         private DispatcherTimer _timer;
         private TaskCompletionSource<VideoSniffResult> _tcs;
 
+        public event Action<string, string> InteractivePromoted;
+
         public VideoSniffer(Dispatcher dispatcher)
         {
             _dispatcher = dispatcher;
@@ -510,10 +512,16 @@ namespace PenguinWall
             DisposeWindowAndWebView();
         }
 
-        private async void StartOnUiAsync(VideoSniffRequest req, TaskCompletionSource<VideoSniffResult> outer)
+        private void StartOnUiAsync(VideoSniffRequest req, TaskCompletionSource<VideoSniffResult> outer)
         {
-            CancelCurrentOnUi();
+            StartOnUiAsync(req, outer, true);
+        }
+
+        private async void StartOnUiAsync(VideoSniffRequest req, TaskCompletionSource<VideoSniffResult> outer, bool cancelExisting)
+        {
+            if (cancelExisting) CancelCurrentOnUi();
             int gen = ++_activeGen;
+            _completingGen = 0;
             _tcs = outer;
 
             string reqId = req.ReqId ?? "";
@@ -566,58 +574,41 @@ namespace PenguinWall
                 CoreWebView2Environment env = await WebWallpaper.Environment();
                 if (_disposed || gen != _activeGen) return;
 
-                Window win = new Window();
-                WebView2 web = new WebView2();
+                Window win;
+                WebView2 web;
                 if (interactive)
                 {
-                    win.Width = 980;
-                    win.Height = 680;
-                    win.MinWidth = 640;
-                    win.MinHeight = 480;
-                    win.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                    win.ShowInTaskbar = true;
-                    win.Title = "网页过盾与辅助嗅探 - " + startHost;
+                    VisibleShieldWindowParts parts = ReaderWebViewBridge.CreateVisibleShieldWindow(
+                        "网页过盾与辅助嗅探 - " + startHost,
+                        "检测到网站人机验证或需手动操作，请在下方完成验证（或点击播放）；捕获到视频流后将自动关闭窗口并开播。",
+                        false);
+                    win = parts.Window;
+                    web = parts.WebView;
 
-                    DockPanel root = new DockPanel();
-                    Border banner = new Border();
-                    banner.Background = new SolidColorBrush(Color.FromRgb(245, 247, 250));
-                    banner.BorderBrush = new SolidColorBrush(Color.FromRgb(220, 226, 234));
-                    banner.BorderThickness = new Thickness(0, 0, 0, 1);
-                    banner.Padding = new Thickness(12, 8, 12, 8);
-                    DockPanel.SetDock(banner, Dock.Top);
-
-                    DockPanel bar = new DockPanel();
-                    Button btnCancel = new Button();
-                    btnCancel.Content = "取消";
-                    btnCancel.Padding = new Thickness(12, 5, 12, 5);
-                    DockPanel.SetDock(btnCancel, Dock.Right);
-
-                    TextBlock tip = new TextBlock();
-                    tip.Text = "若页面或播放器内出现人机验证、滑块或点击播放按钮，请在下方手动操作；捕获到视频流后将自动关闭窗口并开播。";
-                    tip.VerticalAlignment = VerticalAlignment.Center;
-                    tip.TextWrapping = TextWrapping.Wrap;
-                    tip.Margin = new Thickness(0, 0, 12, 0);
-                    tip.Foreground = new SolidColorBrush(Color.FromRgb(45, 55, 72));
-
-                    bar.Children.Add(btnCancel);
-                    bar.Children.Add(tip);
-                    banner.Child = bar;
-                    root.Children.Add(banner);
-                    root.Children.Add(web);
-                    win.Content = root;
-
-                    btnCancel.Click += delegate
+                    parts.CancelButton.Click += delegate
                     {
                         if (gen == _activeGen && _completingGen != gen)
                         {
-                            Complete(gen, new VideoSniffResult { ReqId = reqId, Ok = false, Error = "已取消网页过盾与辅助嗅探" });
+                            Complete(gen, new VideoSniffResult
+                            {
+                                ReqId = reqId,
+                                Ok = false,
+                                ChallengeRequired = true,
+                                Error = "已取消网页过盾与辅助嗅探，可点击「可见窗口过盾/嗅探」重试"
+                            });
                         }
                     };
                     win.Closing += delegate
                     {
                         if (gen == _activeGen && _completingGen != gen)
                         {
-                            Complete(gen, new VideoSniffResult { ReqId = reqId, Ok = false, Error = "已取消网页过盾与辅助嗅探" });
+                            Complete(gen, new VideoSniffResult
+                            {
+                                ReqId = reqId,
+                                Ok = false,
+                                ChallengeRequired = true,
+                                Error = "已取消网页过盾与辅助嗅探，可点击「可见窗口过盾/嗅探」重试"
+                            });
                         }
                     };
 
@@ -628,6 +619,8 @@ namespace PenguinWall
                 }
                 else
                 {
+                    win = new Window();
+                    web = new WebView2();
                     win.Width = 1280;
                     win.Height = 720;
                     win.WindowStyle = WindowStyle.None;
@@ -671,7 +664,7 @@ namespace PenguinWall
                     challengeNotified = true;
                     string capturedTitle = curTitle;
                     DispatcherTimer chTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
-                    chTimer.Interval = TimeSpan.FromMilliseconds(3500);
+                    chTimer.Interval = TimeSpan.FromMilliseconds(500);
                     chTimer.Tick += delegate
                     {
                         chTimer.Stop();
@@ -681,14 +674,7 @@ namespace PenguinWall
                         if (latestTitle.Length > 0) lastTitle = latestTitle;
                         if (IsHumanVerifyTitle(latestTitle))
                         {
-                            Log.Write("video: sniff challenge detected (source=" + sourceId + ", title=" + latestTitle + ")");
-                            Complete(gen, new VideoSniffResult
-                            {
-                                ReqId = reqId,
-                                Ok = false,
-                                ChallengeRequired = true,
-                                Error = "播放页触发人机验证（" + capturedTitle + "），请点击「可见窗口过盾/嗅探」"
-                            });
+                            PromoteToInteractiveOnUi(gen, req, outer, latestTitle);
                         }
                     };
                     chTimer.Start();
@@ -796,6 +782,7 @@ namespace PenguinWall
                     string ct = "";
                     string contentDisposition = "";
                     string contentRange = "";
+                    string cfMitigated = "";
                     long contentLength = -1;
                     try
                     {
@@ -807,6 +794,8 @@ namespace PenguinWall
                                 contentDisposition = e.Response.Headers.GetHeader("Content-Disposition") ?? "";
                             if (e.Response.Headers.Contains("Content-Range"))
                                 contentRange = e.Response.Headers.GetHeader("Content-Range") ?? "";
+                            if (e.Response.Headers.Contains("cf-mitigated"))
+                                cfMitigated = e.Response.Headers.GetHeader("cf-mitigated") ?? "";
                             if (e.Response.Headers.Contains("Content-Length"))
                             {
                                 long parsedLen;
@@ -822,6 +811,16 @@ namespace PenguinWall
                     if (diagSamples.Count < 20 && (!isNonMedia || isSubDoc || !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase) || statusCode >= 300 || statusCode == 0))
                     {
                         diagSamples.Add(method + ":" + statusCode + "|" + NormalizeMediaType(ct) + "|" + host + resUri.AbsolutePath);
+                    }
+
+                    if (!interactive && !challengeNotified
+                        && (statusCode == 403 || statusCode == 503 || statusCode == 429)
+                        && cfMitigated.IndexOf("challenge", StringComparison.OrdinalIgnoreCase) >= 0
+                        && IsSamePageWithoutFragment(url, startUri.ToString()))
+                    {
+                        challengeNotified = true;
+                        PromoteToInteractiveOnUi(gen, req, outer, "Cloudflare 人机验证");
+                        return;
                     }
 
                     if (!string.IsNullOrEmpty(method) && !string.Equals(method, "GET", StringComparison.OrdinalIgnoreCase))
@@ -872,19 +871,12 @@ namespace PenguinWall
                                 string chlTitle = Convert.ToString(obj["__pwSniffChallenge"], CultureInfo.InvariantCulture).Trim();
                                 if (chlTitle.Length == 0) chlTitle = "人机验证";
                                 DispatcherTimer subChTimer = new DispatcherTimer(DispatcherPriority.Normal, _dispatcher);
-                                subChTimer.Interval = TimeSpan.FromMilliseconds(3500);
+                                subChTimer.Interval = TimeSpan.FromMilliseconds(500);
                                 subChTimer.Tick += delegate
                                 {
                                     subChTimer.Stop();
                                     if (gen != _activeGen || _completingGen == gen) return;
-                                    Log.Write("video: sniff challenge detected (source=" + sourceId + ", subframe=true, title=" + chlTitle + ")");
-                                    Complete(gen, new VideoSniffResult
-                                    {
-                                        ReqId = reqId,
-                                        Ok = false,
-                                        ChallengeRequired = true,
-                                        Error = "播放页或内嵌播放器触发人机验证（" + chlTitle + "），请点击「可见窗口过盾/嗅探」"
-                                    });
+                                    PromoteToInteractiveOnUi(gen, req, outer, chlTitle);
                                 };
                                 subChTimer.Start();
                             }
@@ -1182,6 +1174,51 @@ namespace PenguinWall
             }
             if (!string.IsNullOrEmpty(effectiveRef)) outMap["Referer"] = effectiveRef;
             return outMap;
+        }
+
+        private static VideoSniffRequest CloneRequestForInteractive(VideoSniffRequest orig)
+        {
+            VideoSniffRequest copy = new VideoSniffRequest();
+            copy.ReqId = orig != null ? (orig.ReqId ?? "") : "";
+            copy.SourceId = orig != null ? (orig.SourceId ?? "") : "";
+            copy.PageUrl = orig != null ? (orig.PageUrl ?? "") : "";
+            copy.Match = orig != null ? (orig.Match ?? "") : "";
+            copy.TimeoutMs = 120000;
+            copy.Interactive = true;
+            if (orig != null && orig.AllowedHosts != null)
+            {
+                for (int i = 0; i < orig.AllowedHosts.Count; i++) copy.AllowedHosts.Add(orig.AllowedHosts[i]);
+            }
+            if (orig != null && orig.Headers != null)
+            {
+                foreach (KeyValuePair<string, string> kv in orig.Headers) copy.Headers[kv.Key] = kv.Value;
+            }
+            return copy;
+        }
+
+        private void PromoteToInteractiveOnUi(
+            int gen,
+            VideoSniffRequest origReq,
+            TaskCompletionSource<VideoSniffResult> outer,
+            string reasonTitle)
+        {
+            if (_disposed || gen != _activeGen || _completingGen == gen || outer == null || outer.Task.IsCompleted) return;
+            _activeGen++;
+            if (_timer != null)
+            {
+                try { _timer.Stop(); } catch (Exception) { }
+                _timer = null;
+            }
+            DisposeWindowAndWebView();
+
+            VideoSniffRequest promoted = CloneRequestForInteractive(origReq);
+            Log.Write("video: sniff challenge detected, auto-promoting to visible shield window (source=" + promoted.SourceId + ", title=" + (reasonTitle ?? "") + ")");
+            Action<string, string> handler = InteractivePromoted;
+            if (handler != null)
+            {
+                try { handler(promoted.ReqId, reasonTitle ?? ""); } catch (Exception) { }
+            }
+            StartOnUiAsync(promoted, outer, false);
         }
 
         private void Complete(int gen, VideoSniffResult result)
