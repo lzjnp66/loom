@@ -243,3 +243,14 @@ CREATE INDEX IF NOT EXISTS idx_rhythm_chart_track ON rhythm_chart(track_key, mod
 | **P1 · 音游底座与标杆 1** | `PluginEventBus.cs`、`RhythmInputHook.cs`、`RhythmEngine.cs`；扩展 `DesktopWidgetStore/Host`、`Properties.cs`、`Sources.cs`、`Hotkeys.cs`、`DynamicIsland.cs`；`core/rhythm.mjs`；`widgets/rhythm-engine/`；标杆壁纸 `wallpapers/音游-霓虹轨道/`；`views-desktop-ai.js` / `views-library.js` | `node --test --test-timeout=15000 core/test/rhythm.test.mjs`、`cmd /c build.cmd`、`tests/p1-rhythm/run.mjs`（4 级生谱、懒建表、禁用零开销、热键 21） | Win11 真机 `WH_KEYBOARD_LL` 手感、60/120Hz 音画 Offset 校准、图标显隐协同 | `rhythm_enabled=0` |
 | **P2 · 桌宠宿主与标杆 2** | `DesktopPetStore.cs`、`DesktopPetWindow.cs`、`DesktopPetHost.cs`；`widgets/penguin-pet/`（抽象 `PetRenderer` + 原创企鹅序列帧）；标杆壁纸 `wallpapers/音游-歌词律动/`（逐字缩圈气泡） | `tests/p2-pet/run.mjs`（皮肤安全校验、动态 `WS_EX_TRANSPARENT` 断言、事件总线打气冷却、关闭零残窗） | 真桌面拖拽重力手感、自动隐藏任务栏吸附、多屏游走与全屏游戏隐身 | `pet_enabled=0` |
 | **P3 · AI 对话与扩展** | `core/llm.mjs`（`/v1/llm/pet-chat`）；`DesktopPetAudio.cs`（`sfx`/`tts` 语音槽位）；`.pwrhythm.json` 导入导出与皮肤热扫描；Rust WASM 节拍分析增强评估（按需预构建 `core/vendor/rhythm_onset.wasm`） | `node --test --test-timeout=15000 core/test/pet-chat.test.mjs`（Mock LLM 网关短句/上下文截断、密钥隔离、谱面导入往返） | 真大模型气泡回复延迟、真机本地 WAV/TTS 音色 | `pet_ai_chat_enabled=0` / `pet_voice_mode=off` |
+
+---
+
+## §8 P3 Rust WASM 节拍分析增强评估结论
+
+1. **性能与收益评估**：
+   - M22 离线音频分析输出为 `30Hz` 的 10 字节特征帧（4 分钟整曲共 `7,200` 帧 / `72 KB`）。
+   - 在 Node V8 上以纯 JS 实现的 8 频段正谱通量起音检测（`core/rhythm-onset.mjs` `scoreAudioOnsetsJs`）处理 `7,200` 帧仅需 **~1–2 ms**，远低于单次谱面生成预算（`< 50 ms`），瓶颈主要在于 `ffmpeg` 解码而非 JS 帧扫描。
+   - **结论**：P3 不绑定强制性的 `rustc`/`cargo` 构建链，保持仓库零 Rust 工具链门槛与零 `npm install` 约束。
+2. **可插拔 WASM 增强口（预留 ABI）**：
+   - 已在 `core/rhythm-onset.mjs` 实现零依赖 `WebAssembly` 加载器：当 `core/vendor/rhythm_onset.wasm` 存在且导出 `memory`（`WebAssembly.Memory`）与 `score_onsets(inPtr, frameCount, outPtr) -> count` 时自动启用 WASM 加速；缺失或校验失败时透明降级至 `scoreAudioOnsetsJs`，保证零故障兜底。

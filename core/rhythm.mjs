@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { scoreAudioOnsets } from './rhythm-onset.mjs';
 
 export const RHYTHM_CHART_SCHEMA = 'penguin.rhythm.chart/1';
 
@@ -294,6 +295,7 @@ export function generateChartFromAudio(row, options = {}) {
   const difficulty = normalizeDifficulty(options.difficulty);
   const minGap = DIFFICULTY_MIN_GAP_MS[difficulty] || 210;
 
+  const onset = scoreAudioOnsets(buf, frameCount);
   const candidates = [];
   for (let f = 0; f < frameCount; f++) {
     const base = f * 10;
@@ -301,9 +303,13 @@ export function generateChartFromAudio(row, options = {}) {
     const beat = buf[base + 9];
     const prevEnergy = f > 0 ? buf[(f - 1) * 10 + 8] : 0;
     const nextEnergy = f + 1 < frameCount ? buf[(f + 1) * 10 + 8] : 0;
+    const flux = onset.scores[f];
+    const prevFlux = f > 0 ? onset.scores[f - 1] : 0;
+    const nextFlux = f + 1 < frameCount ? onset.scores[f + 1] : 0;
     const isBeat = beat > 0;
     const isStrongPeak = energy >= 145 && energy >= prevEnergy && energy > nextEnergy;
-    if (!isBeat && !isStrongPeak) continue;
+    const isFluxOnset = flux >= 95 && flux >= prevFlux && flux > nextFlux && energy >= 95;
+    if (!isBeat && !isStrongPeak && !isFluxOnset) continue;
 
     let weighted = 0;
     let total = 0;
@@ -315,7 +321,7 @@ export function generateChartFromAudio(row, options = {}) {
     const centroid = total > 0 ? (weighted / total) : ((f % 8));
     const lane = Math.max(0, Math.min(lanes - 1, Math.floor((centroid / 8) * lanes)));
     const tMs = Math.round((f * 1000) / fps);
-    candidates.push({ tMs, lane, energy, isBeat });
+    candidates.push({ tMs, lane, energy, isBeat, flux });
   }
 
   if (candidates.length < 4) return null;
@@ -359,6 +365,7 @@ export function generateChartFromAudio(row, options = {}) {
     lanes,
     bpm,
     offsetMs: 0,
+    onsetEngine: onset.engine,
     chartHash,
     notes,
   };
@@ -618,6 +625,65 @@ export function createRhythm({ store, enabled = false, log = () => {} }) {
     ).all(cap);
   }
 
+  function exportChart(params = {}) {
+    assertEnabled();
+    const chart = getOrGenerateChart(params);
+    const exportObj = {
+      schema: RHYTHM_CHART_SCHEMA,
+      chartId: chart.chartId,
+      trackKey: String(params.trackKey || '').trim(),
+      modeId: chart.modeId,
+      name: String(chart.name || params.name || params.trackKey || 'Untitled'),
+      author: String(chart.author || params.author || 'Penguin Wall'),
+      difficulty: chart.difficulty,
+      lanes: chart.lanes,
+      bpm: chart.bpm,
+      offsetMs: Number(chart.offsetMs) || 0,
+      source: chart.source,
+      notes: Array.isArray(chart.notes) ? chart.notes : [],
+    };
+    return {
+      ok: true,
+      source: chart.source,
+      notesCount: exportObj.notes.length,
+      chart: exportObj,
+      json: JSON.stringify(exportObj, null, 2),
+    };
+  }
+
+  function listCustomCharts({ trackKey = '', modeId = '', limit = 50 } = {}) {
+    assertEnabled();
+    if (!hasTable('rhythm_chart')) return [];
+    const cap = clampInt(limit, 50, 1, 200);
+    const tk = String(trackKey || '').trim();
+    const md = String(modeId || '').trim();
+    if (tk && md) {
+      return db.prepare(
+        'select chart_id as chartId, track_key as trackKey, mode_id as modeId, name, author, difficulty, source_path as sourcePath, updated_at as updatedAt '
+        + 'from rhythm_chart where track_key = ? and mode_id = ? order by updated_at desc limit ?'
+      ).all(tk, md, cap);
+    }
+    if (tk) {
+      return db.prepare(
+        'select chart_id as chartId, track_key as trackKey, mode_id as modeId, name, author, difficulty, source_path as sourcePath, updated_at as updatedAt '
+        + 'from rhythm_chart where track_key = ? order by updated_at desc limit ?'
+      ).all(tk, cap);
+    }
+    return db.prepare(
+      'select chart_id as chartId, track_key as trackKey, mode_id as modeId, name, author, difficulty, source_path as sourcePath, updated_at as updatedAt '
+      + 'from rhythm_chart order by updated_at desc limit ?'
+    ).all(cap);
+  }
+
+  function deleteCustomChart(chartId) {
+    assertEnabled();
+    const id = String(chartId || '').trim();
+    if (!id) throw new Error('缺少 chartId');
+    if (!hasTable('rhythm_chart')) return { ok: true, deleted: 0 };
+    const res = db.prepare('delete from rhythm_chart where chart_id = ?').run(id);
+    return { ok: true, deleted: Number(res && res.changes) || 0 };
+  }
+
   return {
     isEnabled() {
       return activeEnabled;
@@ -629,6 +695,9 @@ export function createRhythm({ store, enabled = false, log = () => {} }) {
     },
     getOrGenerateChart,
     saveCustomChart,
+    exportChart,
+    listCustomCharts,
+    deleteCustomChart,
     saveScore,
     listScores,
   };

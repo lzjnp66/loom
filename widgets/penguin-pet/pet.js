@@ -6,6 +6,9 @@
   var ctx = canvas.getContext("2d");
   var bubbleEl = document.getElementById("petBubble");
   var bubbleTextEl = document.getElementById("petBubbleText");
+  var chatFormEl = document.getElementById("petChatForm");
+  var chatInputEl = document.getElementById("petChatInput");
+  var chatCloseEl = document.getElementById("petChatClose");
 
   var reducedMotionMq = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
   var renderer = window.PetRendererFactory.create("spritesheet");
@@ -21,6 +24,9 @@
     motion: true,
     visible: true,
     suspended: false,
+    aiChatEnabled: true,
+    chatOpen: false,
+    chatBusy: false,
     accent: "#5CE1E6",
     particles: [],
     bubbleTimer: 0,
@@ -69,20 +75,57 @@
   }
 
   function computeBubbleRect() {
-    if (bubbleEl.hidden) return { x: 0, y: 0, w: 0, h: 0 };
-    var r = bubbleEl.getBoundingClientRect();
+    var hasBubble = !bubbleEl.hidden;
+    var hasChat = !!(chatFormEl && !chatFormEl.hidden);
+    if (!hasBubble && !hasChat) return { x: 0, y: 0, w: 0, h: 0 };
+    var rects = [];
+    if (hasBubble) rects.push(bubbleEl.getBoundingClientRect());
+    if (hasChat) rects.push(chatFormEl.getBoundingClientRect());
+    var left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+    for (var i = 0; i < rects.length; i++) {
+      var r = rects[i];
+      if (r.left < left) left = r.left;
+      if (r.top < top) top = r.top;
+      if (r.right > right) right = r.right;
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
     return {
-      x: Math.round(r.left),
-      y: Math.round(r.top),
-      w: Math.round(r.width),
-      h: Math.round(r.height)
+      x: Math.round(left),
+      y: Math.round(top),
+      w: Math.max(0, Math.round(right - left)),
+      h: Math.max(0, Math.round(bottom - top))
     };
   }
 
   function syncHitBoxToHost() {
     if (window.penguinPet && typeof window.penguinPet.reportHitBox === "function") {
-      window.penguinPet.reportHitBox(computeHitBox(), computeBubbleRect(), !bubbleEl.hidden);
+      var interactiveOpen = !bubbleEl.hidden || !!(chatFormEl && !chatFormEl.hidden);
+      window.penguinPet.reportHitBox(computeHitBox(), computeBubbleRect(), interactiveOpen);
     }
+  }
+
+  function openChatForm() {
+    if (!state.aiChatEnabled || !chatFormEl || !chatInputEl) return;
+    hideBubble();
+    chatFormEl.hidden = false;
+    state.chatOpen = true;
+    if (window.penguinPet && typeof window.penguinPet.setChatInputMode === "function") {
+      window.penguinPet.setChatInputMode(true);
+    }
+    syncHitBoxToHost();
+    setTimeout(function () {
+      try { chatInputEl.focus(); } catch (err) { }
+    }, 20);
+  }
+
+  function closeChatForm(notifyHost) {
+    if (!chatFormEl || chatFormEl.hidden) return;
+    chatFormEl.hidden = true;
+    state.chatOpen = false;
+    if (notifyHost && window.penguinPet && typeof window.penguinPet.setChatInputMode === "function") {
+      window.penguinPet.setChatInputMode(false);
+    }
+    syncHitBoxToHost();
   }
 
   function showBubble(text, durationMs) {
@@ -318,8 +361,48 @@
   });
 
   bubbleEl.addEventListener("click", function () {
-    hideBubble();
+    if (state.aiChatEnabled && !state.chatBusy) {
+      openChatForm();
+    } else {
+      hideBubble();
+    }
   });
+
+  canvas.addEventListener("dblclick", function (e) {
+    if (e.button !== 0 || !state.aiChatEnabled) return;
+    openChatForm();
+  });
+
+  if (chatCloseEl) {
+    chatCloseEl.addEventListener("click", function () {
+      closeChatForm(true);
+    });
+  }
+
+  if (chatInputEl) {
+    chatInputEl.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeChatForm(true);
+      }
+    });
+  }
+
+  if (chatFormEl && chatInputEl) {
+    chatFormEl.addEventListener("submit", function (e) {
+      e.preventDefault();
+      var text = String(chatInputEl.value || "").trim();
+      if (!text) return;
+      if (state.chatBusy) return;
+      chatInputEl.value = "";
+      closeChatForm(true);
+      state.chatBusy = true;
+      showBubble("小企鹅正在思考…", 35000);
+      if (window.penguinPet && typeof window.penguinPet.chat === "function") {
+        window.penguinPet.chat(text);
+      }
+    });
+  }
 
   window.addEventListener("contextmenu", function (e) {
     e.preventDefault();
@@ -338,6 +421,7 @@
       if (!msg) return;
       state.motion = msg.motion !== false;
       state.visible = msg.visible !== false;
+      state.aiChatEnabled = msg.aiChatEnabled !== false;
       state.accent = msg.accent || state.accent;
       document.documentElement.style.setProperty("--pet-accent", state.accent);
       if (msg.skinManifest) loadSkinManifest(msg.skinManifest, msg.skinBaseUrl || "");
@@ -348,6 +432,10 @@
     window.penguinPet.on("petTheme", function (msg) {
       if (!msg) return;
       if (typeof msg.motion === "boolean") state.motion = msg.motion;
+      if (typeof msg.aiChatEnabled === "boolean") {
+        state.aiChatEnabled = msg.aiChatEnabled;
+        if (!state.aiChatEnabled) closeChatForm(false);
+      }
       if (msg.accent) {
         state.accent = msg.accent;
         document.documentElement.style.setProperty("--pet-accent", state.accent);
@@ -402,10 +490,36 @@
       state.visible = msg.visible !== false;
       state.suspended = !!msg.suspended;
       if (!state.visible || state.suspended) {
+        closeChatForm(false);
         stopLoop();
       } else {
         state.dirty = true;
         ensureLoop();
+      }
+    });
+
+    window.penguinPet.on("petOpenChat", function () {
+      openChatForm();
+    });
+
+    window.penguinPet.on("petChatBlur", function () {
+      closeChatForm(false);
+    });
+
+    window.penguinPet.on("petChatReply", function (msg) {
+      if (!msg) return;
+      state.chatBusy = !!msg.busy;
+      if (msg.busy) {
+        showBubble(msg.reply || "小企鹅正在思考…", 35000);
+        return;
+      }
+      closeChatForm(false);
+      if (msg.ok) {
+        applyPose("happy", 1800, state.facing);
+        spawnParticles("heart", 5);
+        showBubble(msg.reply || "", 5500);
+      } else {
+        showBubble(msg.reply || "小企鹅暂时连不上 AI~", 4200);
       }
     });
   }

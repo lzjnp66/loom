@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using WF = System.Windows.Forms;
 
 namespace PenguinWall
 {
-    /// <summary>§3.7 P1 音游引擎控制面板命令、跨模块联动与热键桥。</summary>
+    /// <summary>§3.7 P1/P3 音游引擎控制面板命令、自定义谱面导入导出与跨模块联动。</summary>
     internal sealed partial class MainWindow
     {
         private void HookRhythmEvents()
@@ -141,12 +144,174 @@ namespace PenguinWall
                 case "setHotkey":
                     _engine.Rhythm.SetHotkey(Str(message, "hotkey"));
                     break;
+                case "importChart":
+                    ImportRhythmChart();
+                    return;
+                case "exportChart":
+                    ExportRhythmChart();
+                    return;
                 default:
                     Log.Write("rhythm: unknown command action " + action);
                     return;
             }
             SyncDynamicIslandRhythm();
             SendSettingsPatch();
+        }
+
+        private void ImportRhythmChart()
+        {
+            if (!_engine.Rhythm.Enabled)
+            {
+                Toast("请先开启「音游引擎底座」再导入谱面", "warn");
+                return;
+            }
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车尚未就绪，暂不能导入谱面", "warn");
+                return;
+            }
+
+            using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+            {
+                dialog.Title = "导入企鹅音游自定义谱面 (.pwrhythm.json)";
+                dialog.Filter = "企鹅音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
+
+                string picked = dialog.FileName;
+                Dictionary<string, object> parsed;
+                try
+                {
+                    FileInfo info = new FileInfo(picked);
+                    if (info.Length > 2 * 1024 * 1024)
+                    {
+                        Toast("谱面文件过大（超过 2MB）", "warn");
+                        return;
+                    }
+                    string raw = File.ReadAllText(picked, Encoding.UTF8);
+                    parsed = _json.Deserialize<Dictionary<string, object>>(raw);
+                }
+                catch (Exception ex)
+                {
+                    Toast("读取谱面失败：" + ex.Message, "warn");
+                    return;
+                }
+
+                if (parsed == null)
+                {
+                    Toast("谱面文件内容不是有效的 JSON 对象", "warn");
+                    return;
+                }
+
+                string trackKey = _engine.Rhythm.TrackKey;
+                if (string.IsNullOrEmpty(trackKey)) trackKey = Str(parsed, "trackKey") ?? "";
+                if (string.IsNullOrEmpty(trackKey))
+                {
+                    Toast("请先播放一首歌（或确保谱面 JSON 含 trackKey）再导入", "warn");
+                    return;
+                }
+
+                WallpaperProperties props = _engine.Properties;
+                string modeId = Str(parsed, "modeId");
+                if (string.IsNullOrEmpty(modeId))
+                {
+                    modeId = (props != null && props.Rhythm != null) ? props.Rhythm.ModeId : "4k-fall";
+                }
+                parsed["trackKey"] = trackKey;
+                parsed["modeId"] = modeId;
+                parsed["sourcePath"] = picked;
+
+                _engine.Core.PostJson("/v1/rhythm/chart/save", parsed, 8000, delegate(Dictionary<string, object> json, string error)
+                {
+                    Dispatcher.BeginInvoke((Action)delegate
+                    {
+                        if (error != null || json == null)
+                        {
+                            Toast("导入谱面失败：" + (error ?? "边车未响应"), "warn");
+                            return;
+                        }
+                        int count = Int(json, "notesCount");
+                        _engine.Rhythm.ReloadChartIfActive();
+                        Toast("已导入自定义谱面（" + count + " 个音符）", "info");
+                    });
+                });
+            }
+        }
+
+        private void ExportRhythmChart()
+        {
+            if (!_engine.Rhythm.Enabled)
+            {
+                Toast("请先开启「音游引擎底座」再导出谱面", "warn");
+                return;
+            }
+            if (_engine.Core == null || !_engine.Core.Ready)
+            {
+                Toast("边车尚未就绪，暂不能导出谱面", "warn");
+                return;
+            }
+
+            WallpaperProperties props = _engine.Properties;
+            string modeId = (props != null && props.Rhythm != null) ? props.Rhythm.ModeId : "4k-fall";
+            int lanes = (props != null && props.Rhythm != null) ? props.Rhythm.Lanes : 4;
+
+            Dictionary<string, object> body = new Dictionary<string, object>();
+            body["trackKey"] = _engine.Rhythm.TrackKey ?? "";
+            body["modeId"] = modeId;
+            body["difficulty"] = _engine.Rhythm.Difficulty;
+            body["lanes"] = lanes;
+            body["audioPath"] = _engine.Rhythm.TrackLocalPath ?? "";
+            body["durationMs"] = Math.Round(_engine.Rhythm.TrackDurationMs);
+            body["name"] = _engine.Rhythm.TrackTitle ?? "";
+
+            string suggestedTitle = SafeFileName(_engine.Rhythm.TrackTitle);
+            if (string.IsNullOrEmpty(suggestedTitle)) suggestedTitle = "rhythm-chart";
+
+            _engine.Core.PostJson("/v1/rhythm/chart/export", body, 8000, delegate(Dictionary<string, object> json, string error)
+            {
+                Dispatcher.BeginInvoke((Action)delegate
+                {
+                    if (error != null || json == null)
+                    {
+                        Toast("导出谱面失败：" + (error ?? "边车未响应"), "warn");
+                        return;
+                    }
+                    string content = Str(json, "json");
+                    if (string.IsNullOrEmpty(content))
+                    {
+                        Toast("当前没有可导出的谱面内容", "warn");
+                        return;
+                    }
+
+                    using (WF.SaveFileDialog dialog = new WF.SaveFileDialog())
+                    {
+                        dialog.Title = "导出企鹅音游谱面 (.pwrhythm.json)";
+                        dialog.Filter = "企鹅音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                        dialog.DefaultExt = "pwrhythm.json";
+                        dialog.AddExtension = true;
+                        dialog.FileName = suggestedTitle + ".pwrhythm.json";
+                        if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
+
+                        try
+                        {
+                            File.WriteAllText(dialog.FileName, content, new UTF8Encoding(false));
+                            Toast("已导出谱面：" + Path.GetFileName(dialog.FileName), "info");
+                        }
+                        catch (Exception ex)
+                        {
+                            Toast("写入谱面文件失败：" + ex.Message, "warn");
+                        }
+                    }
+                });
+            });
+        }
+
+        private static string SafeFileName(string raw)
+        {
+            string s = (raw ?? "").Trim();
+            if (s.Length == 0) return "";
+            char[] invalid = Path.GetInvalidFileNameChars();
+            for (int i = 0; i < invalid.Length; i++) s = s.Replace(invalid[i], '_');
+            return s;
         }
     }
 }

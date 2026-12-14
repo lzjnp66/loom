@@ -1784,6 +1784,43 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        case '/v1/llm/pet-chat': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          const request = await readJson(req, 256 * 1024);
+          if (!request) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          if (request.aiChatEnabled === false) {
+            send(res, 503, { ok: false, disabled: true, error: '桌宠 AI 对话已关闭（pet_ai_chat_enabled=0）' });
+            return;
+          }
+          if (!String(request.message || '').trim()) {
+            send(res, 400, { ok: false, error: '对话消息不能为空' });
+            return;
+          }
+          if (!llm || typeof llm.petChat !== 'function') {
+            send(res, 503, { ok: false, error: '大模型桌宠对话接口未启用' });
+            return;
+          }
+          const started = Date.now();
+          try {
+            const result = await llm.petChat(request);
+            send(res, 200, { ok: true, ...result, ms: Date.now() - started });
+          } catch (error) {
+            let safeErr = String((error && error.message) || error);
+            const secret = String(request.key || request.apiKey || '').trim();
+            if (secret) safeErr = safeErr.split(secret).join('[redacted]');
+            console.error('pet-chat: failed: ' + safeErr);
+            const failed = { ok: false, error: safeErr };
+            if (error && Array.isArray(error.attempts)) {
+              failed.attempts = error.attempts.map((a) => ({
+                ...a,
+                message: secret ? String(a.message || '').split(secret).join('[redacted]') : a.message,
+              }));
+            }
+            send(res, 502, failed);
+          }
+          return;
+        }
+
         // ---- §3.7 音游引擎：谱面生成与成绩存档 ----------------------------------
         case '/v1/rhythm/status': {
           send(res, 200, { ok: true, enabled: !!(rhythm && rhythm.isEnabled()) });
@@ -1823,6 +1860,54 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
           try {
             const result = rhythm.saveCustomChart(body);
+            send(res, 200, result);
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/rhythm/chart/export': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const body = await readJson(req, 512 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = rhythm.exportChart(body);
+            send(res, 200, result);
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/rhythm/charts': {
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const charts = rhythm.listCustomCharts({
+            trackKey: url.searchParams.get('trackKey') || '',
+            modeId: url.searchParams.get('modeId') || '',
+            limit: Number(url.searchParams.get('limit')) || 50,
+          });
+          send(res, 200, { ok: true, charts });
+          return;
+        }
+
+        case '/v1/rhythm/chart/delete': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = rhythm.deleteCustomChart(body.chartId);
             send(res, 200, result);
           } catch (error) {
             send(res, 400, { ok: false, error: String((error && error.message) || error) });

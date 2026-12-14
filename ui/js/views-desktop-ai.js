@@ -291,6 +291,8 @@
         '<button type="button" class="btn tiny primary" data-rhythm-action="togglePlay">' +
           (r.active ? "退出音游游玩" : "进入音游游玩") +
         "</button>" +
+        '<button type="button" class="btn tiny" data-rhythm-action="importChart">导入谱面…</button>' +
+        '<button type="button" class="btn tiny ghost" data-rhythm-action="exportChart">导出谱面…</button>' +
         '<span class="shelf-badge ' + (r.capable ? "pin" : "") + '">' +
           (r.capable ? "当前壁纸支持音游" : "请先应用支持音游的壁纸") +
         "</span>" +
@@ -325,15 +327,27 @@
     var curVoice = p.voiceMode || "off";
     var hotkey = p.hotkey || "off";
     var affection = Number(p.affection) || 0;
+    var chatTurns = Number(p.chatTurns) || 0;
     return '<div class="rhythm-engine-controls">' +
       '<div class="rhythm-ctrl-bar">' +
         '<button type="button" class="btn tiny primary" data-pet-action="pat">摸摸头</button>' +
         '<button type="button" class="btn tiny" data-pet-action="feed">喂小鱼干</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="resetPosition">归位任务栏</button>' +
-        '<button type="button" class="btn tiny ghost" data-pet-action="reload">重载皮肤</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="importSkin">导入皮肤…</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="rescanSkins">扫描皮肤</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="openSkinsFolder">皮肤目录</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="testVoice">试听语音</button>' +
         '<span class="shelf-badge pin">好感度 ' + affection + "</span>" +
+        (chatTurns > 0 ? '<span class="shelf-badge">对话 ' + chatTurns + " 轮</span>" : "") +
         (p.rhythmWatching ? '<span class="shelf-badge pin">音游应援中</span>' : "") +
       "</div>" +
+      (p.aiChatEnabled !== false ? (
+        '<div class="rhythm-ctrl-bar">' +
+          '<input type="text" id="petQuickChatInput" class="input" maxlength="120" style="flex:1;min-width:160px;" placeholder="给小企鹅发一句话（复用 AI 工作台模型，60 字内短回复）">' +
+          '<button type="button" class="btn tiny primary" data-pet-action="sendChat"' + (p.chatBusy ? " disabled" : "") + '>' + (p.chatBusy ? "思考中…" : "发送") + "</button>" +
+          '<button type="button" class="btn tiny ghost" data-pet-action="clearChat"' + (chatTurns > 0 ? "" : " disabled") + ">清空记忆</button>" +
+        "</div>"
+      ) : "") +
       '<div class="rhythm-inline-grid">' +
         '<label class="rhythm-inline-field"><span>桌宠皮肤</span>' +
           '<select id="setPetSkin">' + skins.map(function (sk) {
@@ -343,7 +357,7 @@
           '<select id="setPetScale">' + WIDGET_SCALE_OPTIONS.map(function (sc) {
             return '<option value="' + sc + '"' + (curScale === sc ? " selected" : "") + ">" + sc + "%</option>";
           }).join("") + "</select></label>" +
-        '<label class="rhythm-inline-field"><span>语音槽位 (P3)</span>' +
+        '<label class="rhythm-inline-field"><span>语音槽位</span>' +
           '<select id="setPetVoiceMode">' +
             '<option value="off"' + (curVoice === "off" ? " selected" : "") + '>关闭 (off)</option>' +
             '<option value="sfx"' + (curVoice === "sfx" ? " selected" : "") + '>本地音效 (sfx)</option>' +
@@ -535,12 +549,24 @@
     bindVal("setPetHotkey", "petHotkey");
     bindCheck("setPetClickThrough", "petClickThrough");
     bindCheck("setPetAiChat", "petAiChatEnabled");
+    var pChat = $("petQuickChatInput");
+    if (pChat) {
+      pChat.onkeydown = function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          var txt = pChat.value.trim();
+          if (!txt) { toast("先输入要对小企鹅说的话", "warn"); return; }
+          pChat.value = "";
+          send({ cmd: "pet", action: "chat", text: txt });
+        }
+      };
+    }
   }
 
   function renderDesktop() {
     var s = S.settings || {};
     var focused = document.activeElement;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput" || focused.id === "setRhythmKeys4k" || focused.id === "setRhythmHotkey" || focused.id === "setPetHotkey")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput" || focused.id === "setRhythmKeys4k" || focused.id === "setRhythmHotkey" || focused.id === "setPetHotkey" || focused.id === "petQuickChatInput")
       ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
@@ -639,8 +665,8 @@
     if (target.dataset.widgetReset) { send({ cmd: "widgets", action: "resetPosition", id: target.dataset.widgetReset }); return true; }
     if (target.dataset.rhythmAction) {
       var rAct = target.dataset.rhythmAction;
-      if (rAct === "togglePlay") {
-        send({ cmd: "rhythm", action: "togglePlay" });
+      if (rAct === "togglePlay" || rAct === "importChart" || rAct === "exportChart") {
+        send({ cmd: "rhythm", action: rAct });
       } else if (rAct === "openConfig") {
         ui.view = "desktop";
         ui.desktopSubTab = "widgets";
@@ -649,7 +675,16 @@
       return true;
     }
     if (target.dataset.petAction) {
-      send({ cmd: "pet", action: target.dataset.petAction });
+      var pAct = target.dataset.petAction;
+      if (pAct === "sendChat") {
+        var inp = $("petQuickChatInput");
+        var txt = inp ? inp.value.trim() : "";
+        if (!txt) { toast("先输入要对小企鹅说的话", "warn"); return true; }
+        if (inp) inp.value = "";
+        send({ cmd: "pet", action: "chat", text: txt });
+      } else {
+        send({ cmd: "pet", action: pAct });
+      }
       return true;
     }
     if (target.dataset.islandAction) {

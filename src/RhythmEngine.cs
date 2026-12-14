@@ -98,7 +98,16 @@ namespace PenguinWall
         public int LiveCombo { get { return _lastCombo; } }
         public int LiveScore { get { return _lastScore; } }
         public double LiveAcc { get { return _lastAcc; } }
+        public string TrackKey { get { return _trackKey; } }
         public string TrackTitle { get { return _trackTitle; } }
+        public string TrackLocalPath { get { return _trackLocalPath; } }
+        public double TrackDurationMs { get { return _trackDurationMs; } }
+        public Dictionary<string, object> LastChart { get { return _lastChart; } }
+
+        public void ReloadChartIfActive()
+        {
+            if (_active) RequestChartAsync();
+        }
 
         public bool IsCurrentWallpaperCapable()
         {

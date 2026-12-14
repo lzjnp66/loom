@@ -714,6 +714,12 @@ namespace PenguinWall
             LlmPost("/v1/llm/book-source", request, done);
         }
 
+        /// <summary>§3.7 P3 企鹅伴侣桌宠短句 AI 对话，走 /v1/llm/pet-chat。</summary>
+        public void PetChat(Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
+        {
+            PostJson("/v1/llm/pet-chat", request, 45000, done);
+        }
+
         private void LlmPost(string route, Dictionary<string, object> request, Action<Dictionary<string, object>, string> done)
         {
             string payload = _json.Serialize(request);

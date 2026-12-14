@@ -77,7 +77,7 @@ namespace PenguinWall
         private static readonly Regex SkinIdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.Compiled);
         private static readonly HashSet<string> AllowedAssetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".png", ".webp", ".gif", ".svg", ".json"
+            ".png", ".webp", ".gif", ".svg", ".json", ".wav"
         };
 
         [StructLayout(LayoutKind.Sequential)]
@@ -626,6 +626,118 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("pet: save state failed (" + storePath + "): " + ex.Message);
+                return false;
+            }
+        }
+
+        public static bool ImportSkinFolder(string sourceDir, string petDir, out string importedId, out string error)
+        {
+            importedId = "";
+            error = "";
+            if (string.IsNullOrEmpty(sourceDir) || !Directory.Exists(sourceDir))
+            {
+                error = "皮肤源目录不存在";
+                return false;
+            }
+            string manifestPath = Path.Combine(sourceDir, "skin.json");
+            if (!File.Exists(manifestPath))
+            {
+                error = "所选目录缺少 skin.json";
+                return false;
+            }
+
+            try
+            {
+                JavaScriptSerializer json = new JavaScriptSerializer();
+                json.MaxJsonLength = 2 * 1024 * 1024;
+                string raw = File.ReadAllText(manifestPath, new UTF8Encoding(false));
+                Dictionary<string, object> root = json.Deserialize<Dictionary<string, object>>(raw);
+                if (root == null)
+                {
+                    error = "skin.json 解析失败";
+                    return false;
+                }
+
+                string folderFallback = Path.GetFileName(sourceDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                string id = DesktopPetPolicy.SanitizeSkinId(Str(root, "id"));
+                if (id.Length == 0) id = DesktopPetPolicy.SanitizeSkinId(folderFallback);
+                if (id.Length == 0)
+                {
+                    error = "皮肤 ID 无效（仅支持小写字母、数字、- 和 _）";
+                    return false;
+                }
+
+                Dictionary<string, object> statesRaw = Dict(root, "states");
+                if (statesRaw == null || statesRaw.Count == 0)
+                {
+                    error = "skin.json 缺少有效的 states 动作定义";
+                    return false;
+                }
+
+                List<KeyValuePair<string, string>> filesToCopy = new List<KeyValuePair<string, string>>();
+                foreach (KeyValuePair<string, object> kv in statesRaw)
+                {
+                    Dictionary<string, object> sd = kv.Value as Dictionary<string, object>;
+                    if (sd == null) continue;
+                    string relSheet = (Str(sd, "sheet") ?? "").Trim();
+                    string fullSrc;
+                    if (!DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, relSheet, out fullSrc) || !File.Exists(fullSrc))
+                    {
+                        error = "皮肤资源校验失败或缺失：" + relSheet;
+                        return false;
+                    }
+                    filesToCopy.Add(new KeyValuePair<string, string>(relSheet.Replace('/', Path.DirectorySeparatorChar), fullSrc));
+                }
+                if (filesToCopy.Count == 0)
+                {
+                    error = "skin.json 未包含有效的动作贴图";
+                    return false;
+                }
+
+                string sfxSrcDir = Path.Combine(sourceDir, "sfx");
+                if (Directory.Exists(sfxSrcDir))
+                {
+                    string[] wavs = Directory.GetFiles(sfxSrcDir, "*.wav", SearchOption.TopDirectoryOnly);
+                    for (int i = 0; i < wavs.Length; i++)
+                    {
+                        string relWav = Path.Combine("sfx", Path.GetFileName(wavs[i]));
+                        string fullWav;
+                        if (DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, relWav, out fullWav) && File.Exists(fullWav))
+                        {
+                            filesToCopy.Add(new KeyValuePair<string, string>(relWav, fullWav));
+                        }
+                    }
+                }
+
+                string skinsRoot = DefaultSkinsDir(petDir);
+                string targetDir = Path.Combine(skinsRoot, id);
+                Directory.CreateDirectory(targetDir);
+
+                string targetManifest = Path.Combine(targetDir, "skin.json");
+                if (!string.Equals(Path.GetFullPath(manifestPath), Path.GetFullPath(targetManifest), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Copy(manifestPath, targetManifest, true);
+                }
+
+                for (int i = 0; i < filesToCopy.Count; i++)
+                {
+                    string relNative = filesToCopy[i].Key;
+                    string srcFile = filesToCopy[i].Value;
+                    string dstFile = Path.Combine(targetDir, relNative);
+                    string dstParent = Path.GetDirectoryName(dstFile);
+                    if (!string.IsNullOrEmpty(dstParent)) Directory.CreateDirectory(dstParent);
+                    if (!string.Equals(Path.GetFullPath(srcFile), Path.GetFullPath(dstFile), StringComparison.OrdinalIgnoreCase))
+                    {
+                        File.Copy(srcFile, dstFile, true);
+                    }
+                }
+
+                importedId = id;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "导入皮肤失败：" + ex.Message;
                 return false;
             }
         }

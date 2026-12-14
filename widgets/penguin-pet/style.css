@@ -102,6 +102,63 @@ html, body {
   }
 }
 
+.pet-chat-form {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border-radius: 14px;
+  background: var(--pet-bubble-bg);
+  border: 1px solid var(--pet-bubble-border);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42), 0 0 14px color-mix(in srgb, var(--pet-accent) 30%, transparent);
+  pointer-events: auto;
+}
+
+.pet-chat-form[hidden] {
+  display: none;
+}
+
+.pet-chat-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #eff8ff;
+  font-size: 12px;
+  font-family: inherit;
+  padding: 4px 4px;
+}
+
+.pet-chat-input::placeholder {
+  color: rgba(215, 236, 255, 0.56);
+}
+
+.pet-chat-send,
+.pet-chat-close {
+  border: none;
+  border-radius: 9px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  font-family: inherit;
+  cursor: pointer;
+  color: #061321;
+  background: var(--pet-accent);
+  font-weight: 600;
+}
+
+.pet-chat-close {
+  padding: 0 6px;
+  color: #cfe8ff;
+  background: rgba(255, 255, 255, 0.12);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pet-bubble {
     animation: none;

@@ -63,6 +63,8 @@ namespace PenguinWall
         private bool _musicPlaying;
 
         private bool _dragging;
+        private bool _aiChatEnabled = true;
+        private bool _chatInputOpen;
         private POINT _dragStartCursorPx;
         private POINT _dragPrevCursorPx;
         private DateTime _dragPrevUtc = DateTime.MinValue;
@@ -81,6 +83,7 @@ namespace PenguinWall
         public event Action DisablePetRequested;
         public event Action PatRequested;
         public event Action FeedRequested;
+        public event Action<string> ChatRequested;
 
         public DesktopPetWindow(
             string petDir,
@@ -138,6 +141,7 @@ namespace PenguinWall
             SourceInitialized += OnSourceInitialized;
             SizeChanged += delegate { if (_hostVisible && _ready) ScheduleHostPatch(); };
             LocationChanged += delegate { if (_hostVisible && _ready) ScheduleHostPatch(); };
+            Deactivated += delegate { if (_chatInputOpen) SetChatInputMode(false, true); };
             Loaded += delegate { Initialise(); };
         }
 
@@ -242,6 +246,7 @@ namespace PenguinWall
             _clickThroughLocked = locked;
             if (locked)
             {
+                if (_chatInputOpen) SetChatInputMode(false, true);
                 _hitTestTimer.Stop();
                 ApplyClickThroughBit(true);
             }
@@ -249,6 +254,72 @@ namespace PenguinWall
             {
                 SyncAuxTimers();
             }
+        }
+
+        public void SetAiChatEnabled(bool enabled)
+        {
+            _aiChatEnabled = enabled;
+            if (!enabled && _chatInputOpen) SetChatInputMode(false, true);
+            if (_pageReady && _hostVisible && !_suspended) PushThemeMessage();
+        }
+
+        public void SetChatInputMode(bool open, bool notifyPage)
+        {
+            if (_disposed) return;
+            if (open && (!_aiChatEnabled || _clickThroughLocked || !_hostVisible || _suspended))
+            {
+                open = false;
+            }
+            _chatInputOpen = open;
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                int ex = Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE);
+                int want = open
+                    ? (ex & ~Native.WS_EX_NOACTIVATE & ~Native.WS_EX_TRANSPARENT)
+                    : (ex | Native.WS_EX_NOACTIVATE);
+                if (want != ex) Native.SetWindowLong(hwnd, Native.GWL_EXSTYLE, want);
+                _clickThroughApplied = (Native.GetWindowLong(hwnd, Native.GWL_EXSTYLE) & Native.WS_EX_TRANSPARENT) != 0;
+            }
+
+            if (_view != null) _view.Focusable = open;
+            if (open)
+            {
+                try
+                {
+                    Activate();
+                    if (_view != null) _view.Focus();
+                }
+                catch (Exception) { }
+            }
+            else if (notifyPage && _pageReady && !_suspended)
+            {
+                Dictionary<string, object> msg = new Dictionary<string, object>();
+                msg["type"] = "petChatBlur";
+                Post(msg);
+            }
+        }
+
+        public void OpenChatInput()
+        {
+            if (_disposed || !_aiChatEnabled || _clickThroughLocked || !_pageReady || !_hostVisible || _suspended) return;
+            SetChatInputMode(true, false);
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "petOpenChat";
+            Post(msg);
+        }
+
+        public void PushChatReply(bool ok, string reply, bool busy)
+        {
+            if (!busy && _chatInputOpen) SetChatInputMode(false, false);
+            if (!_pageReady || !_hostVisible || _suspended) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "petChatReply";
+            msg["ok"] = ok;
+            msg["reply"] = reply ?? "";
+            msg["busy"] = busy;
+            Post(msg);
         }
 
         public void PushTheme(string accentHex, bool motion)
@@ -471,6 +542,11 @@ namespace PenguinWall
         {
             if (msg == Native.WM_MOUSEACTIVATE)
             {
+                if (_chatInputOpen)
+                {
+                    handled = false;
+                    return IntPtr.Zero;
+                }
                 handled = true;
                 return new IntPtr(Native.MA_NOACTIVATE);
             }
@@ -957,6 +1033,18 @@ namespace PenguinWall
                     else if (act == "feed" && FeedRequested != null) FeedRequested();
                     break;
                 }
+
+                case "chatInputMode":
+                    SetChatInputMode(Bool(msg, "open"), false);
+                    break;
+
+                case "chat":
+                {
+                    string text = (Str(msg, "text") ?? "").Trim();
+                    SetChatInputMode(false, false);
+                    if (text.Length > 0 && ChatRequested != null) ChatRequested(text);
+                    break;
+                }
             }
         }
 
@@ -981,6 +1069,15 @@ namespace PenguinWall
         private void ShowNativeContextMenu()
         {
             ContextMenu menu = new ContextMenu();
+
+            if (_aiChatEnabled)
+            {
+                MenuItem chatItem = new MenuItem();
+                chatItem.Header = "和企鹅聊一句...";
+                chatItem.Click += delegate { OpenChatInput(); };
+                menu.Items.Add(chatItem);
+                menu.Items.Add(new Separator());
+            }
 
             MenuItem patItem = new MenuItem();
             patItem.Header = "摸摸企鹅头";
@@ -1035,6 +1132,7 @@ namespace PenguinWall
             msg["motion"] = _motion;
             msg["visible"] = _hostVisible;
             msg["accent"] = _accentHex;
+            msg["aiChatEnabled"] = _aiChatEnabled;
             if (_skin != null)
             {
                 msg["skinManifest"] = _skin.RawJson;
@@ -1050,6 +1148,7 @@ namespace PenguinWall
             msg["type"] = "petTheme";
             msg["motion"] = _motion;
             msg["accent"] = _accentHex;
+            msg["aiChatEnabled"] = _aiChatEnabled;
             if (_skin != null)
             {
                 msg["skinManifest"] = _skin.RawJson;
@@ -1096,7 +1195,9 @@ namespace PenguinWall
                   "dragMove:function(){post({cmd:'dragMove'});}," +
                   "dragEnd:function(){post({cmd:'dragEnd'});}," +
                   "openContextMenu:function(){post({cmd:'contextMenu'});}," +
-                  "action:function(name){post({cmd:'action',action:name});}" +
+                  "action:function(name){post({cmd:'action',action:name});}," +
+                  "chat:function(text){post({cmd:'chat',text:text});}," +
+                  "setChatInputMode:function(open){post({cmd:'chatInputMode',open:!!open});}" +
                 "};" +
                 "})();";
         }

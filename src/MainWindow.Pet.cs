@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using WF = System.Windows.Forms;
 
 namespace PenguinWall
 {
-    /// <summary>§3.7 P2 企鹅桌宠宿主控制面板命令、热键桥与通知绑定。</summary>
+    /// <summary>§3.7 P2/P3 企鹅桌宠宿主控制面板命令、AI 气泡对话、语音槽位与皮肤导入绑定。</summary>
     internal sealed partial class MainWindow
     {
         private void HookDesktopPetEvents()
@@ -25,6 +28,76 @@ namespace PenguinWall
                 Send(msg);
             };
             _engine.DesktopPet.HotkeySyncNeeded = SyncPetHotkey;
+            _engine.DesktopPet.IsReaderTtsBusy = IsAnyReaderTtsPlaying;
+            _engine.DesktopPet.GetReaderVoiceName = delegate { return _engine.Config.Get("reader_tts_voice", "") ?? ""; };
+            _engine.DesktopPet.GetReaderTtsRate = delegate { return _engine.Config.GetInt("reader_tts_rate", 0); };
+            _engine.DesktopPet.AiChatExecutor = ExecutePetAiChat;
+        }
+
+        private void ExecutePetAiChat(
+            string message,
+            List<Dictionary<string, string>> history,
+            Dictionary<string, object> context,
+            Action<string, string> done)
+        {
+            if (_llm == null)
+            {
+                if (done != null) done(null, "AI 配置未就绪");
+                return;
+            }
+            LlmProfile profile = _llm.Current;
+            if (profile == null)
+            {
+                if (done != null) done(null, "请先在 AI 工作台选择模型服务商");
+                return;
+            }
+            string key = _llm.Key(profile.Id) ?? "";
+            string baseUrl = profile.Base ?? "";
+            string model = profile.Model ?? "";
+            bool keyRequired = _llm.KeyRequired(profile.Id);
+            if (baseUrl.Length == 0)
+            {
+                if (done != null) done(null, "还没填 AI 接口地址（AI 工作台 → 接口）");
+                return;
+            }
+            if (model.Length == 0)
+            {
+                if (done != null) done(null, "还没填模型名（AI 工作台 → 模型）");
+                return;
+            }
+            if (key.Length == 0 && keyRequired)
+            {
+                if (done != null) done(null, "先在 AI 工作台填好 API 密钥");
+                return;
+            }
+            if (_engine == null || _engine.Core == null || !_engine.Core.Ready)
+            {
+                if (done != null) done(null, "边车服务尚未就绪，稍后再试");
+                return;
+            }
+
+            Dictionary<string, object> request = new Dictionary<string, object>();
+            request["base"] = baseUrl;
+            if (key.Length > 0) request["key"] = key;
+            request["keyRequired"] = keyRequired;
+            request["model"] = model;
+            request["models"] = _llm.ModelChoices(profile.Id).ToArray();
+            request["retry"] = _engine.Config.GetInt("llm_magpie_retry", 1) != 0;
+            request["message"] = message;
+            request["history"] = history != null ? history.ToArray() : new object[0];
+            request["context"] = context ?? new Dictionary<string, object>();
+            request["aiChatEnabled"] = _engine.DesktopPet != null && _engine.DesktopPet.AiChatEnabled;
+            request["timeoutMs"] = 30000;
+
+            _engine.Core.PetChat(request, delegate(Dictionary<string, object> json, string error)
+            {
+                string reply = json != null ? Str(json, "reply") : null;
+                if (error == null && string.IsNullOrEmpty(reply))
+                {
+                    error = "模型没有返回回复内容";
+                }
+                if (done != null) done(reply, error);
+            });
         }
 
         private void InitPetHotkeys(Hotkeys hotkeys)
@@ -105,11 +178,67 @@ namespace PenguinWall
                     Toast("已扫描桌宠皮肤目录，共 " + count + " 套皮肤", "info");
                     break;
                 }
+                case "chat":
+                {
+                    string text = (Str(message, "text") ?? "").Trim();
+                    if (text.Length == 0)
+                    {
+                        Toast("先输入要对小企鹅说的话", "warn");
+                        return;
+                    }
+                    _engine.DesktopPet.SendChat(text);
+                    break;
+                }
+                case "clearChat":
+                    _engine.DesktopPet.ClearChatHistory();
+                    Toast("已清空企鹅桌宠对话上下文", "info");
+                    break;
+                case "openChat":
+                    _engine.DesktopPet.OpenChat();
+                    break;
+                case "testVoice":
+                    Toast(_engine.DesktopPet.TestVoice(), "info");
+                    break;
+                case "importSkin":
+                    ImportPetSkinFromDialog();
+                    break;
+                case "openSkinsFolder":
+                    OpenPetSkinsFolder();
+                    break;
                 default:
                     Log.Write("pet: unknown command action " + action);
                     return;
             }
             SendSettingsPatch();
+        }
+
+        private void ImportPetSkinFromDialog()
+        {
+            using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
+            {
+                dialog.Title = "导入企鹅桌宠皮肤（选择皮肤目录中的 skin.json）";
+                dialog.Filter = "桌宠皮肤清单 (skin.json)|skin.json|所有文件 (*.*)|*.*";
+                if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
+
+                string srcDir = Path.GetDirectoryName(dialog.FileName);
+                string msg;
+                bool ok = _engine.DesktopPet.ImportSkinFromFolder(srcDir, out msg);
+                Toast(msg, ok ? "info" : "warn");
+            }
+        }
+
+        private void OpenPetSkinsFolder()
+        {
+            string skinsDir = DesktopPetStore.DefaultSkinsDir(DesktopPetStore.DefaultPetDir());
+            try
+            {
+                if (!Directory.Exists(skinsDir)) Directory.CreateDirectory(skinsDir);
+                Process.Start("explorer.exe", skinsDir);
+            }
+            catch (Exception ex)
+            {
+                Toast("无法打开皮肤目录：" + ex.Message, "warn");
+            }
         }
     }
 }

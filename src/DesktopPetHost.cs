@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Text;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
@@ -21,11 +22,16 @@ namespace PenguinWall
         private readonly string _storePath;
         private readonly List<IDisposable> _busSubs = new List<IDisposable>();
         private readonly PetCheerPolicy _cheerPolicy = new PetCheerPolicy();
+        private readonly DesktopPetAudio _audio = new DesktopPetAudio();
+        private readonly List<Dictionary<string, string>> _chatHistory = new List<Dictionary<string, string>>();
         private readonly double[] _barsBuf = new double[4];
 
         private List<PetSkinManifest> _skins = new List<PetSkinManifest>();
         private DesktopPetState _state = new DesktopPetState();
         private DesktopPetWindow _window;
+        private FileSystemWatcher _skinWatcher;
+        private DispatcherTimer _skinRescanTimer;
+        private bool _chatBusy;
 
         private bool _enabled;
         private string _skinId = "default-penguin";
@@ -52,6 +58,22 @@ namespace PenguinWall
         public event Action<string, string> Notice;
         public event Action RequestOpenPanel;
         public Action HotkeySyncNeeded;
+        public Func<bool> IsReaderTtsBusy
+        {
+            get { return _audio.IsReaderTtsBusy; }
+            set { _audio.IsReaderTtsBusy = value; }
+        }
+        public Func<string> GetReaderVoiceName
+        {
+            get { return _audio.GetReaderVoiceName; }
+            set { _audio.GetReaderVoiceName = value; }
+        }
+        public Func<int> GetReaderTtsRate
+        {
+            get { return _audio.GetReaderTtsRate; }
+            set { _audio.GetReaderTtsRate = value; }
+        }
+        public Action<string, List<Dictionary<string, string>>, Dictionary<string, object>, Action<string, string>> AiChatExecutor;
 
         public DesktopPetHost(
             Dispatcher dispatcher,
@@ -79,6 +101,9 @@ namespace PenguinWall
         public string VoiceMode { get { return _voiceMode; } }
         public string Hotkey { get { return _hotkey; } }
         public int BusSubscriptionCount { get { return _busSubs.Count; } }
+        public int ChatTurnCount { get { return _chatHistory.Count / 2; } }
+        public bool ChatBusy { get { return _chatBusy; } }
+        public DesktopPetAudio AudioSlot { get { return _audio; } }
 
         public void Configure(
             bool enabled,
@@ -101,6 +126,7 @@ namespace PenguinWall
             _hotkey = hk.Length > 0 ? hk : "off";
             _motion = motion;
             _webViewSuspend = webViewSuspend;
+            _audio.SetMode(_voiceMode);
 
             if (!_enabled || _disposed)
             {
@@ -108,6 +134,7 @@ namespace PenguinWall
                 return;
             }
             EnsureRuntime();
+            if (_window != null) _window.SetAiChatEnabled(_aiChatEnabled);
         }
 
         public string SetEnabled(bool enabled)
@@ -191,11 +218,17 @@ namespace PenguinWall
         {
             if (_aiChatEnabled == enabled) return;
             _aiChatEnabled = enabled;
+            if (!enabled)
+            {
+                _chatBusy = false;
+                _chatHistory.Clear();
+            }
             if (_config != null)
             {
                 _config.Set("pet_ai_chat_enabled", enabled);
                 _config.Save();
             }
+            if (_window != null) _window.SetAiChatEnabled(enabled);
             RaiseChanged();
         }
 
@@ -204,6 +237,7 @@ namespace PenguinWall
             string norm = DesktopPetPolicy.NormalizeVoiceMode(mode);
             if (_voiceMode == norm) return;
             _voiceMode = norm;
+            _audio.SetMode(norm);
             if (_config != null)
             {
                 _config.Set("pet_voice_mode", norm);
@@ -290,6 +324,7 @@ namespace PenguinWall
         {
             if (_fullscreenOrLocked == active) return;
             _fullscreenOrLocked = active;
+            _audio.SetMuted(active || _bossHidden);
             if (_window != null)
             {
                 bool vis = !active && !_bossHidden;
@@ -301,10 +336,13 @@ namespace PenguinWall
         {
             _state.Affection++;
             SaveState();
+            string msg = "咕叽~ 好感度 +1（当前 " + _state.Affection + "）";
             if (_window != null)
             {
-                _window.PushBubble("咕叽~ 好感度 +1（当前 " + _state.Affection + "）", "happy", "heart", 2200, 3400);
+                _window.PushBubble(msg, "happy", "heart", 2200, 3400);
             }
+            _audio.PlayCue("pat", CurrentSkinFolder());
+            _audio.SpeakText("咕叽，摸摸头超舒服");
             RaiseChanged();
         }
 
@@ -312,10 +350,13 @@ namespace PenguinWall
         {
             _state.Affection += 3;
             SaveState();
+            string msg = "啊呜！脆脆的小鱼干真香！好感度 +3 ♪";
             if (_window != null)
             {
-                _window.PushBubble("啊呜！脆脆的小鱼干真香！好感度 +3 ♪", "happy", "fish", 2600, 3800);
+                _window.PushBubble(msg, "happy", "fish", 2600, 3800);
             }
+            _audio.PlayCue("feed", CurrentSkinFolder());
+            _audio.SpeakText("啊呜，小鱼干真香");
             RaiseChanged();
         }
 
@@ -346,6 +387,147 @@ namespace PenguinWall
             return _skins.Count;
         }
 
+        public bool ImportSkinFromFolder(string sourceDir, out string message)
+        {
+            string importedId;
+            string error;
+            if (!DesktopPetStore.ImportSkinFolder(sourceDir, _petDir, out importedId, out error))
+            {
+                message = error;
+                return false;
+            }
+            RefreshSkinsInternal();
+            SetSkin(importedId);
+            message = "已导入并启用皮肤「" + importedId + "」";
+            return true;
+        }
+
+        public void OpenChat()
+        {
+            if (!_enabled || _window == null) return;
+            if (!_aiChatEnabled)
+            {
+                _window.PushBubble("AI 气泡对话已关闭，可在「桌面 → 组件」开启", "", "", 0, 3200);
+                return;
+            }
+            _window.OpenChatInput();
+        }
+
+        public void ClearChatHistory()
+        {
+            _chatHistory.Clear();
+            _chatBusy = false;
+            if (_window != null)
+            {
+                _window.PushBubble("好哒，我们重新开始聊吧~", "happy", "heart", 1400, 2600);
+            }
+            RaiseChanged();
+        }
+
+        public string TestVoice()
+        {
+            if (_voiceMode == "off")
+            {
+                return "当前语音槽位为关闭（off），请先选择 sfx 或 tts";
+            }
+            if (_voiceMode == "sfx")
+            {
+                bool played = _audio.PlayCue("celebrate", CurrentSkinFolder());
+                return played ? "已播放本地音效槽位试听（sfx）" : "本地音效播放跳过（静音或冷却中）";
+            }
+            bool spoken = _audio.SpeakText("咕叽，我是你的桌面企鹅小蓝，今天也要元气满满哦");
+            return spoken ? "已触发离线语音槽位试听（tts）" : "离线语音跳过（阅读听书正忙或未就绪）";
+        }
+
+        public bool SendChat(string userText)
+        {
+            string clean = (userText ?? "").Trim();
+            if (clean.Length == 0) return false;
+            if (clean.Length > 200) clean = clean.Substring(0, 200);
+
+            if (!_enabled)
+            {
+                if (Notice != null) Notice("请先启用企鹅桌宠后再发送对话", "warn");
+                return false;
+            }
+            if (!_aiChatEnabled)
+            {
+                if (_window != null) _window.PushBubble("AI 对话已关闭，可在「桌面 → 组件」开启", "", "", 0, 3200);
+                return false;
+            }
+            if (_chatBusy)
+            {
+                if (_window != null) _window.PushBubble("小企鹅还在想上一句呢，稍等一下~", "", "", 0, 2400);
+                return false;
+            }
+            if (AiChatExecutor == null)
+            {
+                if (_window != null) _window.PushChatReply(false, "请先在 AI 工作台配置模型接口与密钥", false);
+                return false;
+            }
+
+            _chatBusy = true;
+            if (_window != null) _window.PushChatReply(true, "小企鹅正在思考…", true);
+            RaiseChanged();
+
+            List<Dictionary<string, string>> snapshot = SnapshotChatHistory();
+            Dictionary<string, object> ctx = new Dictionary<string, object>();
+            ctx["musicPlaying"] = _musicPlaying;
+            ctx["musicTitle"] = _musicTitle;
+            ctx["rhythmActive"] = _rhythmWatching;
+            ctx["affection"] = _state != null ? _state.Affection : 0;
+
+            AiChatExecutor(clean, snapshot, ctx, delegate(string reply, string error)
+            {
+                DispatchUi(delegate
+                {
+                    _chatBusy = false;
+                    if (error == null && !string.IsNullOrEmpty(reply))
+                    {
+                        AppendChatTurn(clean, reply);
+                        if (_window != null) _window.PushChatReply(true, reply, false);
+                        _audio.PlayCue("chat", CurrentSkinFolder());
+                        _audio.SpeakText(reply);
+                    }
+                    else
+                    {
+                        string failText = !string.IsNullOrEmpty(error) ? error : "小企鹅暂时连不上 AI，稍后再试~";
+                        if (failText.Length > 60) failText = failText.Substring(0, 59) + "…";
+                        if (_window != null) _window.PushChatReply(false, failText, false);
+                    }
+                    RaiseChanged();
+                });
+            });
+            return true;
+        }
+
+        internal List<Dictionary<string, string>> SnapshotChatHistory()
+        {
+            List<Dictionary<string, string>> snapshot = new List<Dictionary<string, string>>();
+            int start = Math.Max(0, _chatHistory.Count - 12);
+            for (int i = start; i < _chatHistory.Count; i++)
+            {
+                Dictionary<string, string> row = new Dictionary<string, string>();
+                row["role"] = _chatHistory[i]["role"];
+                row["content"] = _chatHistory[i]["content"];
+                snapshot.Add(row);
+            }
+            return snapshot;
+        }
+
+        internal void AppendChatTurn(string userText, string reply)
+        {
+            Dictionary<string, string> uMsg = new Dictionary<string, string>();
+            uMsg["role"] = "user";
+            uMsg["content"] = userText;
+            Dictionary<string, string> aMsg = new Dictionary<string, string>();
+            aMsg["role"] = "assistant";
+            aMsg["content"] = reply;
+            _chatHistory.Add(uMsg);
+            _chatHistory.Add(aMsg);
+            while (_chatHistory.Count > 12) _chatHistory.RemoveAt(0);
+        }
+
         public Dictionary<string, object> PanelPayload()
         {
             Dictionary<string, object> d = new Dictionary<string, object>();
@@ -359,6 +541,9 @@ namespace PenguinWall
             d["hotkey"] = _hotkey;
             d["affection"] = _state != null ? _state.Affection : 0;
             d["rhythmWatching"] = _rhythmWatching;
+            d["chatBusy"] = _chatBusy;
+            d["chatTurns"] = _chatHistory.Count / 2;
+            d["skinsDir"] = DesktopPetStore.DefaultSkinsDir(_petDir);
 
             List<object> skinItems = new List<object>();
             for (int i = 0; i < _skins.Count; i++)
@@ -412,6 +597,8 @@ namespace PenguinWall
                 };
                 win.PatRequested += delegate { Pat(); };
                 win.FeedRequested += delegate { Feed(); };
+                win.ChatRequested += delegate(string text) { SendChat(text); };
+                win.SetAiChatEnabled(_aiChatEnabled);
 
                 _window = win;
                 if (_fullscreenOrLocked || _bossHidden)
@@ -424,19 +611,94 @@ namespace PenguinWall
                 }
                 _window.PushMusicState(_musicPlaying, _musicTitle);
             }
+            StartSkinWatcher();
         }
 
         private void TeardownRuntime()
         {
+            StopSkinWatcher();
             UnsubscribeBus();
             _rhythmWatching = false;
+            _chatBusy = false;
             _cheerPolicy.Reset();
+            _audio.Stop();
             if (_window != null)
             {
                 try { _window.Dispose(); }
                 catch (Exception) { }
                 _window = null;
             }
+        }
+
+        private void StartSkinWatcher()
+        {
+            if (_skinWatcher != null || _disposed) return;
+            string skinsRoot = DesktopPetStore.DefaultSkinsDir(_petDir);
+            if (string.IsNullOrEmpty(skinsRoot) || !Directory.Exists(skinsRoot)) return;
+            try
+            {
+                _skinWatcher = new FileSystemWatcher(skinsRoot);
+                _skinWatcher.IncludeSubdirectories = true;
+                _skinWatcher.NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName | NotifyFilters.LastWrite;
+                FileSystemEventHandler onFs = delegate { ScheduleSkinRescan(); };
+                RenamedEventHandler onRen = delegate { ScheduleSkinRescan(); };
+                _skinWatcher.Created += onFs;
+                _skinWatcher.Changed += onFs;
+                _skinWatcher.Deleted += onFs;
+                _skinWatcher.Renamed += onRen;
+                _skinWatcher.EnableRaisingEvents = true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write("pet: skin watcher failed: " + ex.Message);
+                StopSkinWatcher();
+            }
+        }
+
+        private void StopSkinWatcher()
+        {
+            if (_skinRescanTimer != null)
+            {
+                _skinRescanTimer.Stop();
+                _skinRescanTimer = null;
+            }
+            if (_skinWatcher != null)
+            {
+                try
+                {
+                    _skinWatcher.EnableRaisingEvents = false;
+                    _skinWatcher.Dispose();
+                }
+                catch (Exception) { }
+                _skinWatcher = null;
+            }
+        }
+
+        private void ScheduleSkinRescan()
+        {
+            if (_disposed || !_enabled || _dispatcher == null) return;
+            _dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (_disposed || !_enabled) return;
+                if (_skinRescanTimer == null)
+                {
+                    _skinRescanTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher);
+                    _skinRescanTimer.Interval = TimeSpan.FromMilliseconds(400);
+                    _skinRescanTimer.Tick += delegate
+                    {
+                        _skinRescanTimer.Stop();
+                        RescanSkins();
+                    };
+                }
+                _skinRescanTimer.Stop();
+                _skinRescanTimer.Start();
+            }));
+        }
+
+        private string CurrentSkinFolder()
+        {
+            PetSkinManifest sm = FindSkin(_skinId);
+            return sm != null ? sm.FolderPath : "";
         }
 
         private void EnsureBusSubscriptions()
@@ -519,6 +781,7 @@ namespace PenguinWall
             if (_cheerPolicy.EvaluateJudge(DateTime.UtcNow, judge, combo, out bubble))
             {
                 _window.PushRhythmEvent(true, "cheer", bubble, "star", 2200);
+                _audio.PlayCue("cheer", CurrentSkinFolder());
             }
         }
 
@@ -531,6 +794,7 @@ namespace PenguinWall
             if (_cheerPolicy.EvaluateComboMilestone(DateTime.UtcNow, milestone, out bubble))
             {
                 _window.PushRhythmEvent(true, "cheer", bubble, "star", 2200);
+                _audio.PlayCue("cheer", CurrentSkinFolder());
             }
         }
 
@@ -544,6 +808,8 @@ namespace PenguinWall
             string bubble;
             PetCheerPolicy.EvaluateResult(grade, score, maxCombo, out pose, out bubble);
             _window.PushRhythmEvent(_rhythmWatching, pose, bubble, pose == "happy" ? "heart" : "star", 3600);
+            _audio.PlayCue(pose == "happy" ? "celebrate" : "cheer", CurrentSkinFolder());
+            _audio.SpeakText(bubble);
         }
 
         private void OnBusBossHide(Dictionary<string, object> p)
@@ -551,6 +817,7 @@ namespace PenguinWall
             bool hidden = Bool(p, "hidden");
             if (_bossHidden == hidden) return;
             _bossHidden = hidden;
+            _audio.SetMuted(hidden || _fullscreenOrLocked);
             if (_window != null)
             {
                 bool vis = !hidden && !_fullscreenOrLocked;
@@ -645,6 +912,7 @@ namespace PenguinWall
             if (_disposed) return;
             _disposed = true;
             TeardownRuntime();
+            _audio.Dispose();
         }
     }
 
@@ -823,6 +1091,53 @@ namespace PenguinWall
                     host.Configure(false, "good-skin", false, 100, true, "off", "off", true, true);
                     if (host.Running || host.BusSubscriptionCount != 0)
                         failures.Add("Disabled DesktopPetHost must keep zero window and zero bus subscriptions");
+                }
+
+                // 7. P3 Voice slot lazy init, WAV synthesis, skin hot import & chat 6-turn/gating checks
+                using (DesktopPetAudio audio = new DesktopPetAudio())
+                {
+                    audio.SetMode("off");
+                    if (audio.PlayCue("pat", goodSkinDir) || audio.SpeakText("测试") || audio.HasPlayerInstance || audio.HasSynthInstance)
+                        failures.Add("DesktopPetAudio in off mode must stay lazy and return false");
+                    byte[] wav = DesktopPetAudio.BuildCueWavBytes("pat");
+                    if (wav == null || wav.Length <= 44 || Encoding.ASCII.GetString(wav, 0, 4) != "RIFF" || Encoding.ASCII.GetString(wav, 8, 4) != "WAVE")
+                        failures.Add("BuildCueWavBytes failed RIFF/WAVE validation");
+                    string cleanSpeech = DesktopPetAudio.SanitizeTextForSpeech("咕叽♪" + new string('啊', 80));
+                    if (cleanSpeech.Length > 60 || cleanSpeech.IndexOf('♪') >= 0)
+                        failures.Add("SanitizeTextForSpeech failed cap/strip");
+                }
+
+                string extGood = Path.Combine(tempDir, "ext-skin");
+                Directory.CreateDirectory(Path.Combine(extGood, "sprites"));
+                File.WriteAllBytes(Path.Combine(extGood, "sprites", "idle.png"), new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+                File.WriteAllText(Path.Combine(extGood, "skin.json"),
+                    "{\"id\":\"imported-skin\",\"name\":\"Imported\",\"states\":{\"idle\":{\"sheet\":\"sprites/idle.png\",\"frames\":1,\"fps\":4}}}");
+                string impId;
+                string impErr;
+                if (!DesktopPetStore.ImportSkinFolder(extGood, petDir, out impId, out impErr) || impId != "imported-skin")
+                    failures.Add("ImportSkinFolder failed valid skin: " + impErr);
+                if (DesktopPetStore.ImportSkinFolder(badSkinDir, petDir, out impId, out impErr))
+                    failures.Add("ImportSkinFolder accepted unsafe traversal skin");
+
+                using (DesktopPetHost chatHost = new DesktopPetHost(Dispatcher.CurrentDispatcher, cfg, bus, petDir, statePath))
+                {
+                    int execCount = 0;
+                    chatHost.AiChatExecutor = delegate(string msg, List<Dictionary<string, string>> hist, Dictionary<string, object> ctx, Action<string, string> done)
+                    {
+                        execCount++;
+                        done("收到：" + msg, null);
+                    };
+                    chatHost.Configure(false, "good-skin", false, 100, false, "off", "off", true, true);
+                    if (chatHost.SendChat("你好") || execCount != 0)
+                        failures.Add("SendChat must be blocked when disabled");
+
+                    for (int t = 0; t < 8; t++)
+                    {
+                        chatHost.AppendChatTurn("第" + t + "句", "回复" + t);
+                    }
+                    List<Dictionary<string, string>> snap = chatHost.SnapshotChatHistory();
+                    if (chatHost.ChatTurnCount != 6 || snap.Count != 12 || snap[0]["content"] != "第2句")
+                        failures.Add("SendChat 6-turn history cap mismatch: turns=" + chatHost.ChatTurnCount + " snap=" + snap.Count);
                 }
             }
             catch (Exception ex)
