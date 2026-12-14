@@ -536,7 +536,7 @@
             '<select class="vid-select" id="vidRate" title="倍速">' + rates.map(function (r) { return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>"; }).join("") + "</select>" +
             '<select class="vid-select" id="vidAspect" title="画面比例">' + aspects.map(function (a) { return '<option value="' + a[0] + '"' + ((st.aspect || "contain") === a[0] ? " selected" : "") + ">" + a[1] + "</option>"; }).join("") + "</select>" +
             '<label class="vid-chip" style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="vidAutoNext"' + (st.autoNext !== false ? " checked" : "") + ">连播</label>" +
-            '<button class="btn tiny ghost" data-video-player="fullscreen">全屏</button>' +
+            '<button class="btn tiny ghost" data-video-player="fullscreen">' + (typeof document !== "undefined" && document.fullscreenElement ? "退出全屏" : "全屏") + "</button>" +
           "</div></div></div>" + (PW.videoOverlayToolbarHtml ? PW.videoOverlayToolbarHtml() : "") + "</div>";
   }
 
@@ -648,11 +648,10 @@
     if (act === "fullscreen") {
       var card = $("vidPlayerCard") || $("vidStage");
       if (!card) return true;
-      if (document.fullscreenElement) {
-        if (document.exitFullscreen) document.exitFullscreen();
-      } else if (card.requestFullscreen) {
-        card.requestFullscreen();
-      }
+      var fsPromise = (typeof document !== "undefined" && document.fullscreenElement)
+        ? (document.exitFullscreen ? document.exitFullscreen() : null)
+        : (card.requestFullscreen ? card.requestFullscreen() : null);
+      if (fsPromise && typeof fsPromise.catch === "function") fsPromise.catch(function () { });
       return true;
     }
     return false;
@@ -715,7 +714,13 @@
 
   function handleVideoKeydown(event) {
     if (ui.view !== "video" || vs().subTab !== "detail" || !vs().detail) return false;
-    var active = document.activeElement;
+    if (event.key === "Escape") {
+      if (typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
+        try { var ep = document.exitFullscreen(); if (ep && ep.catch) ep.catch(function () { }); } catch (e) { }
+      }
+      return true;
+    }
+    var active = typeof document !== "undefined" ? document.activeElement : null;
     if (active && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)) return false;
     var vid = $("vidVideo");
     if (!vid || !vs().proxyUrl) return false;
@@ -830,6 +835,11 @@
     }
     return true;
   }
+
+  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("fullscreenchange", function () {
+    var btn = document.querySelector('[data-video-player="fullscreen"]');
+    if (btn) btn.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
+  });
 
   PW.formatVideoSec = formatSec; PW.handleVideoKeydown = handleVideoKeydown; PW.handleVideoLinkMessage = handleVideoLinkMessage;
   PW.handleVideoPlayerChange = handleVideoPlayerChange; PW.handleVideoPlayerClick = handleVideoPlayerClick; PW.handleVideoPlayerInput = handleVideoPlayerInput;

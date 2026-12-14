@@ -405,7 +405,7 @@ namespace PenguinWall
             if (_reallyClosing) return;
             // Closing the panel keeps the wallpaper alive in the tray - same as WE.
             e.Cancel = true;
-            SaveBounds();
+            ExitWebFullScreenIfNeeded(); SaveBounds();
             NotifyTrayHideForVideo();
             Hide();
             _engine.SetPanelActive(false);
@@ -424,15 +424,14 @@ namespace PenguinWall
                 _boundsTimer.Tick += delegate
                 {
                     _boundsTimer.Stop();
-                    SaveBounds();
+                    ExitWebFullScreenIfNeeded(); SaveBounds();
                 };
             }
             _boundsTimer.Stop();
             _boundsTimer.Start();
         }
 
-        private void SaveBounds()
-        {
+        private void SaveBounds() { if (_isWebFullScreen) return;
             try
             {
                 Rect bounds = WindowState == WindowState.Normal
@@ -678,7 +677,7 @@ namespace PenguinWall
 
         private void ApplyWindowShape(string reason)
         {
-            bool max = WindowState == WindowState.Maximized;
+            bool max = WindowState == WindowState.Maximized || _isWebFullScreen;
             bool wantRound = _windowRound && !max;
             bool wantInset = _windowInset && !max;
             int pad = _windowTransparent ? 0 : (max ? 0 : Grip);
@@ -1002,6 +1001,7 @@ namespace PenguinWall
                 settings.IsZoomControlEnabled = false;
                 settings.AreDevToolsEnabled = true;
                 _web.CoreWebView2.WebMessageReceived += OnWebMessage;
+                _web.CoreWebView2.ContainsFullScreenElementChanged += OnContainsFullScreenElementChanged;
 
                 string index = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ui", "index.html");
                 if (!File.Exists(index))

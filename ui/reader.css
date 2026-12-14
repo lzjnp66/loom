@@ -39,6 +39,7 @@
   font: inherit;
   font-size: 13px;
   min-width: 210px;
+  user-select: text;
 }
 
 .rd-input:focus {

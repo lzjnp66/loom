@@ -286,6 +286,42 @@
 .vid-stage.aspect-16x9 video { object-fit: fill; }
 .vid-stage.aspect-4x3 video { width: 75%; height: 100%; object-fit: fill; }
 
+.vid-player-card:fullscreen,
+:root.win-transparent.win-frame .vid-player-card:fullscreen {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+  border: none;
+  background: #000;
+  backdrop-filter: none;
+}
+
+.vid-player-card:fullscreen .vid-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  aspect-ratio: auto;
+}
+
+.vid-player-card::backdrop {
+  background: #000;
+}
+
+.vid-player-card:fullscreen .vid-controls {
+  flex: 0 0 auto;
+  background: rgba(10, 14, 22, 0.88);
+}
+
+.vid-player-card:fullscreen .vid-v2-bar {
+  flex: 0 0 auto;
+  max-height: 36vh;
+  overflow-y: auto;
+}
+
 .vid-blocked-banner {
   padding: 10px 14px;
   background: color-mix(in oklab, #ff5d5d 18%, var(--ink-1));

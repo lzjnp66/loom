@@ -177,7 +177,7 @@
               if (openSeq !== shelfOpenSeq || !st.book || st.book.id !== book.id) return;
               if (full && full.ok && Array.isArray(full.chapters) && full.chapters.length) {
                 st.chapters = full.chapters; st.tocFromCacheOnly = false;
-                if (ui.view === "reader" && st.subTab === "read" && st.tocOpen) renderReader();
+                if (ui.view === "reader" && st.subTab === "read" && st.tocOpen) { if ($("rdTocList") && PW.updateReaderTocList) PW.updateReaderTocList(); else renderReader(); }
               }
             }).catch(function () { });
           }
@@ -773,7 +773,7 @@
     if (PW.handleReaderStudioInput && PW.handleReaderStudioInput(target)) return true;
     var st = rd();
     if (target.id === "rdQuickSearch" || target.id === "rdSearchInput") { st.searchQuery = target.value; return true; }
-    if (target.id === "rdTocSearch") { st.tocQuery = target.value; renderReader(); return true; }
+    if (target.id === "rdTocSearch") { st.tocQuery = target.value; if (PW.updateReaderTocList) PW.updateReaderTocList(); return true; }
     if (target.id === "rdImportArea") { st.importText = target.value; return true; }
     if (target.id === "rdSubUrl") { st.subUrl = target.value; return true; }
     if (target.id === "rdSubName") { st.subName = target.value; return true; }
@@ -787,6 +787,11 @@
   function handleReaderKeydown(event) {
     var st = rd();
     if (ui.view !== "reader" || st.subTab !== "read") return false;
+    if (event.key === "Escape" && event.target && event.target.id === "rdTocSearch" && !event.isComposing) {
+      if (st.tocQuery) { st.tocQuery = ""; event.target.value = ""; if (PW.updateReaderTocList) PW.updateReaderTocList(); }
+      else { st.tocOpen = false; renderReader(); }
+      return true;
+    }
     var tag = event.target && event.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return false;
     if (event.key === "ArrowRight" || event.key === " ") {

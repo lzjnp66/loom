@@ -17,6 +17,10 @@ namespace PenguinWall
         private VideoMiniWindow _videoMiniWindow;
         private VideoPlaybackSpec _videoSpec;
         private bool _panelVideoPlaying;
+        private bool _isWebFullScreen;
+        private System.Windows.WindowState _preFullscreenState;
+        private System.Windows.Rect _preFullscreenBounds;
+        private System.Windows.Thickness _preFullscreenResizeBorder;
 
         public event Action VideoStateChanged;
 
@@ -1420,6 +1424,83 @@ namespace PenguinWall
             }
 
             return QuoteCmdArg(streamUrl);
+        }
+
+        private void OnContainsFullScreenElementChanged(object sender, object e)
+        {
+            Microsoft.Web.WebView2.Core.CoreWebView2 core = _web == null ? null : _web.CoreWebView2;
+            if (core == null) return;
+            bool fs = core.ContainsFullScreenElement;
+            if (fs == _isWebFullScreen) return;
+
+            if (fs)
+            {
+                System.Windows.Shell.WindowChrome chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
+                _preFullscreenState = WindowState;
+                _preFullscreenBounds = WindowState == System.Windows.WindowState.Normal
+                    ? new System.Windows.Rect(Left, Top, ActualWidth, ActualHeight)
+                    : RestoreBounds;
+                _preFullscreenResizeBorder = chrome != null ? chrome.ResizeBorderThickness : new System.Windows.Thickness(8);
+                _isWebFullScreen = true;
+
+                if (chrome != null) chrome.ResizeBorderThickness = new System.Windows.Thickness(0);
+
+                IntPtr hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
+                WF.Screen scr = hwnd != IntPtr.Zero ? WF.Screen.FromHandle(hwnd) : WF.Screen.PrimaryScreen;
+                System.Drawing.Rectangle b = scr.Bounds;
+
+                System.Windows.Interop.HwndSource src = System.Windows.PresentationSource.FromVisual(this) as System.Windows.Interop.HwndSource;
+                System.Windows.Media.Matrix m = (src != null && src.CompositionTarget != null)
+                    ? src.CompositionTarget.TransformFromDevice
+                    : System.Windows.Media.Matrix.Identity;
+                System.Windows.Point tl = m.Transform(new System.Windows.Point(b.Left, b.Top));
+                System.Windows.Point br = m.Transform(new System.Windows.Point(b.Right, b.Bottom));
+
+                if (WindowState == System.Windows.WindowState.Maximized) WindowState = System.Windows.WindowState.Normal;
+                Left = tl.X;
+                Top = tl.Y;
+                Width = Math.Max(320, br.X - tl.X);
+                Height = Math.Max(240, br.Y - tl.Y);
+                if (hwnd != IntPtr.Zero)
+                    Native.SetWindowPos(hwnd, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height, Native.SWP_NOZORDER | Native.SWP_FRAMECHANGED);
+                ApplyWindowShape("fullscreen");
+                Activate();
+            }
+            else
+            {
+                RestoreFromWebFullScreen();
+            }
+        }
+
+        private void RestoreFromWebFullScreen()
+        {
+            if (!_isWebFullScreen) return;
+            _isWebFullScreen = false;
+            System.Windows.Shell.WindowChrome chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
+            if (chrome != null) chrome.ResizeBorderThickness = _preFullscreenResizeBorder;
+            if (_preFullscreenBounds.Width >= MinWidth && _preFullscreenBounds.Height >= MinHeight)
+            {
+                Left = _preFullscreenBounds.Left;
+                Top = _preFullscreenBounds.Top;
+                Width = _preFullscreenBounds.Width;
+                Height = _preFullscreenBounds.Height;
+            }
+            WindowState = _preFullscreenState == System.Windows.WindowState.Minimized
+                ? System.Windows.WindowState.Normal
+                : _preFullscreenState;
+            ApplyWindowShape("exit-fullscreen");
+        }
+
+        private void ExitWebFullScreenIfNeeded()
+        {
+            if (!_isWebFullScreen) return;
+            try
+            {
+                if (_web != null && _web.CoreWebView2 != null)
+                    _web.CoreWebView2.ExecuteScriptAsync("if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();");
+            }
+            catch (Exception) { }
+            RestoreFromWebFullScreen();
         }
     }
 }

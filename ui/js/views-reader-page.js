@@ -396,26 +396,31 @@
     }).join("");
   }
 
-  function tocDrawerHtml() {
+  function tocListHtml() {
     var st = rd();
-    if (!st.tocOpen) return "";
     var q = String(st.tocQuery || "").trim().toLowerCase();
     var rows = st.chapters.filter(function (c) {
       return !q || String(c.title || "").toLowerCase().indexOf(q) >= 0;
     });
+    return rows.map(function (c) {
+      return '<button class="rd-toc-item' + (c.index === st.chapterIndex ? " active" : "") + '" data-rd-ch="' + c.index + '">' +
+        '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(c.title) + "</span>" +
+        (c.cached ? '<span class="rd-cached-dot" title="已缓存"></span>' : "") +
+      "</button>";
+    }).join("");
+  }
+
+  function tocDrawerHtml() {
+    var st = rd();
+    if (!st.tocOpen) return "";
     return '<div class="rd-toc-drawer">' +
       '<div class="rd-ctrl-row">' +
-        '<b>目录（' + st.chapters.length + " 章）</b>" +
+        '<b id="rdTocCount">目录（' + st.chapters.length + " 章）</b>" +
         '<button class="btn tiny ghost" data-rd-act="toggleToc">关闭</button>' +
       "</div>" +
       '<input class="rd-input" id="rdTocSearch" placeholder="筛选章节标题…" value="' + esc(st.tocQuery) + '">' +
-      '<div class="rd-toc-list">' +
-        rows.map(function (c) {
-          return '<button class="rd-toc-item' + (c.index === st.chapterIndex ? " active" : "") + '" data-rd-ch="' + c.index + '">' +
-            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + esc(c.title) + "</span>" +
-            (c.cached ? '<span class="rd-cached-dot" title="已缓存"></span>' : "") +
-          "</button>";
-        }).join("") +
+      '<div class="rd-toc-list" id="rdTocList">' +
+        tocListHtml() +
       "</div>" +
     "</div>";
   }
@@ -755,4 +760,10 @@
   PW.stepReaderPage = stepReaderPage;
   PW.syncLocalBookProgress = syncLocalBookProgress;
   PW.syncReaderLayoutAfterMount = syncReaderLayoutAfterMount;
+  PW.updateReaderTocList = function () {
+    var list = $("rdTocList");
+    if (list) list.innerHTML = tocListHtml();
+    var cnt = $("rdTocCount");
+    if (cnt) cnt.textContent = "目录（" + rd().chapters.length + " 章）";
+  };
 })();

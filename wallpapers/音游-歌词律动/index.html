@@ -372,8 +372,8 @@
   }
 
   function getPlayNowMs() {
-    if (window.penguinRhythm && window.penguinRhythm.lastClock) {
-      return window.penguinRhythm.getNowMs();
+    if (window.penguinRhythm) {
+      return window.penguinRhythm.lastClock ? window.penguinRhythm.getNowMs() : 0;
     }
     return performance.now();
   }
