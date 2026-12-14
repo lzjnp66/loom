@@ -868,7 +868,7 @@ namespace PenguinWall
                     "没能把壁纸贴到桌面上。\r\n\r\n原因：" + DesktopHost.LastError +
                     "\r\n\r\n控制面板里可以点「重试挂载」，程序也会每 5 秒自动重试。\r\n日志：" +
                     (Log.Path ?? "penguin-wall.log"),
-                    "企鹅壁纸", System.Windows.MessageBoxImage.Warning);
+                    "Loom · 织境", System.Windows.MessageBoxImage.Warning);
             }
             catch (Exception ex)
             {

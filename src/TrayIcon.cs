@@ -27,7 +27,7 @@ namespace PenguinWall
             _icon = new WF.NotifyIcon();
             _window = window;
             _icon.Icon = Icons.App;
-            _icon.Text = "企鹅壁纸";
+            _icon.Text = "Loom · 织境";
 
             WF.ContextMenuStrip menu = new WF.ContextMenuStrip();
             WF.ToolStripMenuItem panel = new WF.ToolStripMenuItem("打开控制面板");
@@ -116,7 +116,7 @@ namespace PenguinWall
             engine.StatusChanged += delegate
             {
                 string state = engine.Attached ? engine.RenderState : "未挂载";
-                string text = "企鹅壁纸 · " + state;
+                string text = "Loom · 织境 · " + state;
                 _icon.Text = text.Length > 63 ? text.Substring(0, 63) : text;
                 _pause.Text = engine.UserPaused ? "继续渲染" : "暂停渲染";
                 _lyricTop.Checked = engine.LyricTopmost;
@@ -172,7 +172,7 @@ namespace PenguinWall
             try
             {
                 string body = text.Length > 220 ? text.Substring(0, 219) + "…" : text;
-                _icon.ShowBalloonTip(3500, "企鹅壁纸", body, warn ? WF.ToolTipIcon.Warning : WF.ToolTipIcon.Info);
+                _icon.ShowBalloonTip(3500, "Loom · 织境", body, warn ? WF.ToolTipIcon.Warning : WF.ToolTipIcon.Info);
             }
             catch (Exception ex)
             {

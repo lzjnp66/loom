@@ -62,7 +62,7 @@ namespace PenguinWall
         public static void ShowMessage(Window owner, string text, string caption, MessageBoxImage icon)
         {
             string body = text ?? "";
-            string title = string.IsNullOrEmpty(caption) ? "企鹅壁纸" : caption;
+            string title = string.IsNullOrEmpty(caption) ? "Loom · 织境" : caption;
             uint flags = Native.MB_OK | Native.MB_TOPMOST | Native.MB_SETFOREGROUND;
             if (icon == MessageBoxImage.Error) flags |= Native.MB_ICONERROR;
             else if (icon == MessageBoxImage.Warning) flags |= Native.MB_ICONWARNING;

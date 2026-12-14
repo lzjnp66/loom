@@ -1,10 +1,11 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.IO;
 
 namespace PenguinWall
 {
-    /// <summary>Draws the app icon at runtime, so there is no .ico asset to keep in sync.</summary>
+    /// <summary>Loads the Loom (织境) app icon from assets\loom.ico with a runtime fallback.</summary>
     internal static class Icons
     {
         private static Icon _cached;
@@ -15,10 +16,23 @@ namespace PenguinWall
             {
                 if (_cached == null)
                 {
-                    using (Bitmap bitmap = Draw(32))
+                    try
                     {
-                        IntPtr handle = bitmap.GetHicon();
-                        _cached = (Icon)Icon.FromHandle(handle).Clone();
+                        string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "assets", "loom.ico");
+                        if (File.Exists(icoPath))
+                        {
+                            using (Icon loaded = new Icon(icoPath, 64, 64))
+                                _cached = (Icon)loaded.Clone();
+                        }
+                    }
+                    catch (Exception) { }
+                    if (_cached == null)
+                    {
+                        using (Bitmap bitmap = Draw(32))
+                        {
+                            IntPtr handle = bitmap.GetHicon();
+                            _cached = (Icon)Icon.FromHandle(handle).Clone();
+                        }
                     }
                 }
                 return _cached;

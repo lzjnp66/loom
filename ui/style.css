@@ -75,7 +75,7 @@ svg {
   padding-left: 14px;
 }
 .tb-left { display: flex; align-items: center; gap: 8px; font-size: 12px; }
-.tb-left svg { width: 17px; height: 17px; stroke: none; }
+.tb-left svg, .tb-left img { width: 17px; height: 17px; stroke: none; border-radius: 4px; display: block; }
 .tb-buttons { display: flex; height: 100%; align-items: stretch; }
 .winbtn {
   width: 46px;
@@ -92,7 +92,7 @@ svg {
 
 /* ------------------------------------------------------------------ rail */
 .rail { display: flex; flex-direction: column; }
-.brand svg { stroke: none; }
+.brand svg, .brand img { stroke: none; }
 .nav {
   color: var(--muted);
   display: flex;
@@ -1570,7 +1570,7 @@ select {
   margin-bottom: 8px;
   border-bottom: 1px solid var(--line);
 }
-:root .brand svg { width: 32px; height: 32px; flex: 0 0 auto; }
+:root .brand svg, :root .brand img { width: 32px; height: 32px; flex: 0 0 auto; border-radius: 7px; display: block; }
 :root .brand-txt { min-width: 0; display: flex; flex-direction: column; }
 :root .brand-txt b { font-size: 14px; font-weight: 600; color: var(--text-hi); line-height: 1.35; }
 :root .brand-txt span { font-size: 12px; color: var(--text-faint); line-height: 1.35; }

@@ -671,7 +671,7 @@ namespace PenguinWall
                     _engine.Config.Set("media_keys", keys);
                     _engine.Config.Save();
                     if (_hotkeys != null) _hotkeys.SetEnabled(keys);
-                    Toast(keys ? "媒体键现在由企鹅壁纸接" : "媒体键已还给系统和别的播放器", "info");
+                    Toast(keys ? "媒体键现在由 Loom（织境）接管" : "媒体键已还给系统和别的播放器", "info");
                     break;
 
                 case "lyrics":

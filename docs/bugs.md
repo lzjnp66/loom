@@ -12,6 +12,7 @@
 |---|---|---|---|---|---|
 | **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🔴 待修复 |
 | **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏或画面/布局不对） | 点击全屏后播放器正常铺满屏幕（含宿主窗口全屏切换与退出全屏恢复） | 2026-12-14 | 🔴 待修复 |
+| **BUG-021** | §3.5 影视播放器 / 全屏 | 点击影视「全屏」进入全屏时软件直接闪退 | 点击全屏后稳定进入全屏播放且不闪退，按 `Esc` 或按钮可正常退出 | 2026-12-14 | 🔴 待修复 |
 
 ---
 
@@ -28,6 +29,12 @@
 - **现象**：观看影视剧时点击全屏按钮，全屏效果不对（未能正确全屏或显示异常）。
 - **排查线索**：
   - `ui/js/views-video-player.js` 中 `act === "fullscreen"` 仅调用了 DOM 的 `card.requestFullscreen()` / `document.exitFullscreen()`，需核查控制面板 WebView2 宿主是否处理了 `ContainsFullScreenElementChanged` 窗口全屏切换，以及全屏态下播放器容器 CSS（`#vidPlayerCard` / `#vidStage` / `<video>` 宽高与控制栏布局）。
+
+### BUG-021 · 影视全屏时软件闪退
+- **模块**：§3.5 影视播放器 / WPF WebView2 全屏切换（`src/MainWindow.Video.cs`、`src/MainWindow.cs`、`ui/js/views-video-player.js`）
+- **现象**：观看影视剧点击「全屏」时，软件直接闪退。
+- **排查线索**：
+  - 需核查 `MainWindow.Video.cs` `OnContainsFullScreenElementChanged` 进入全屏时的宿主窗口操作（`WindowState`、`WindowChrome.ResizeBorderThickness`、`AllowsTransparency` / `WebView2CompositionControl`、`Native.SetWindowPos`、`ApplyWindowShape("fullscreen")`、`Activate()`）是否抛出未捕获异常或引发 WPF/WebView2 重入崩溃，以及 `penguin-wall.log` / 事件查看器崩溃堆栈。
 
 ---
 

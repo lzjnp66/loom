@@ -726,7 +726,7 @@ namespace PenguinWall
             });
             _btnIconsToggle.Height = 28;
             _btnIconsToggle.Padding = new Thickness(10, 0, 10, 0);
-            _btnPanel = MakeChipButton("控制面板", "打开企鹅壁纸控制面板", delegate
+            _btnPanel = MakeChipButton("控制面板", "打开 Loom（织境）控制面板", delegate
             {
                 if (OpenPanelRequested != null) OpenPanelRequested("panel");
             });

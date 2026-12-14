@@ -67,7 +67,7 @@ namespace PenguinWall
                         (deployed ?? "E:\\penguin-wall2\\penguin-wall.exe") + "\r\n\r\n" +
                         "（源码目录 E:\\deepseekworkspace 带这个标签，编译产物不要在那里直接运行；" +
                         "build.cmd 编译后会自动部署一份到上面的位置。）",
-                        "企鹅壁纸", MessageBoxImage.Warning);
+                        "Loom · 织境", MessageBoxImage.Warning);
                 return 0;
             }
 
@@ -81,9 +81,9 @@ namespace PenguinWall
                     {
                         Dialogs.ShowMessage(
                             null,
-                            "企鹅壁纸已经在运行了。\r\n\r\n" +
+                            "Loom · 织境 已经在运行了。\r\n\r\n" +
                             "控制面板在任务栏右下角的托盘里，双击那个企鹅图标就能打开。",
-                            "企鹅壁纸", MessageBoxImage.Information);
+                            "Loom · 织境", MessageBoxImage.Information);
                     }
                     return 0;
                 }

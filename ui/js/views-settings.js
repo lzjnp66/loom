@@ -326,7 +326,7 @@
       "</div></div>" +
       '<div class="row"><div class="info"><b>日志</b></div>' +
       '<div class="ctl"><button class="btn" data-cmd="openLog">打开日志</button></div></div>' +
-      '<div class="row"><div class="info"><b>退出企鹅壁纸</b></div>' +
+      '<div class="row"><div class="info"><b>退出 Loom（织境）</b></div>' +
       '<div class="ctl"><button class="btn danger" data-cmd="quit">退出</button></div></div>' +
       "</div>";
 

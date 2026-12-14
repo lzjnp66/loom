@@ -137,7 +137,7 @@ namespace PenguinWall
             _llm = LlmConfig.Load(_engine.Config);
             _musicAccounts = new MusicAccountVault(CoreSidecar.Folder());
 
-            Title = "企鹅壁纸";
+            Title = "Loom · 织境";
             MinWidth = 1080;
             MinHeight = 680;
             Width = Math.Max(MinWidth, _engine.Config.GetInt("window_width", 1360));
@@ -1007,7 +1007,7 @@ namespace PenguinWall
                 if (!File.Exists(index))
                 {
                     Log.Write("ui: missing " + index);
-                    Dialogs.ShowMessage(this, "找不到界面文件：\r\n" + index, "企鹅壁纸", MessageBoxImage.Warning);
+                    Dialogs.ShowMessage(this, "找不到界面文件：\r\n" + index, "Loom · 织境", MessageBoxImage.Warning);
                     return;
                 }
 
@@ -1026,7 +1026,7 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("ui: WebView2 failed: " + ex);
-                Dialogs.ShowMessage(this, FormatWebView2Error(ex), "企鹅壁纸", MessageBoxImage.Warning);
+                Dialogs.ShowMessage(this, FormatWebView2Error(ex), "Loom · 织境", MessageBoxImage.Warning);
             }
         }
 

@@ -15,6 +15,7 @@ if not exist "%ROOT%lib\PenguinTaskbarTap.dll" call "%ROOT%src\tap\build-tap.cmd
 
 "%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 ^
  /win32manifest:"%ROOT%src\app.manifest" ^
+ /win32icon:"%ROOT%assets\loom.ico" ^
  /out:"%ROOT%bin\penguin-wall.exe" ^
  /r:"%FW%\System.dll" ^
  /r:"%FW%\System.Core.dll" ^
