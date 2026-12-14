@@ -194,20 +194,34 @@ namespace PenguinWall
             {
                 if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase))
                     return Rhythm != null && Rhythm.Enabled;
+                if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase))
+                    return DesktopPet != null && DesktopPet.Enabled;
                 return false;
             };
             DesktopWidgets.ExternalRunningCheck = delegate(string id)
             {
                 if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase))
                     return Rhythm != null && Rhythm.Active;
+                if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase))
+                    return DesktopPet != null && DesktopPet.Running;
                 return false;
             };
             DesktopWidgets.ExternalToggleHandler = delegate(string id, bool on)
             {
                 if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase) && Rhythm != null)
                     return Rhythm.SetEnabled(on);
+                if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase) && DesktopPet != null)
+                    return DesktopPet.SetEnabled(on);
                 return null;
             };
+
+            DesktopPet = new DesktopPetHost(
+                dispatcher,
+                config,
+                EventBus,
+                DesktopPetStore.DefaultPetDir(),
+                Path.Combine(CoreSidecar.Folder(), "desktop-pet.json"));
+            DesktopPet.Changed += delegate { RaiseChanged(); };
         }
 
         /// <summary>
@@ -263,6 +277,7 @@ namespace PenguinWall
             if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
             if (DynamicIsland != null && DynamicIsland.Enabled) DynamicIsland.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (DesktopWidgets != null && DesktopWidgets.Enabled) DesktopWidgets.OnMusicTick(positionMs, playing, durationMs, Audio);
+            if (DesktopPet != null && DesktopPet.Enabled) DesktopPet.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (Rhythm != null && Rhythm.Active) Rhythm.OnMusicTick(positionMs, playing, durationMs, Audio);
         }
 
@@ -341,6 +356,7 @@ namespace PenguinWall
         public DesktopWidgetHost DesktopWidgets { get; private set; }
         public PluginEventBus EventBus { get; private set; }
         public RhythmEngine Rhythm { get; private set; }
+        public DesktopPetHost DesktopPet { get; private set; }
         public bool VideoCastActive { get; private set; }
         public string VideoCastScreenDevice { get; private set; }
         public VideoCastWallpaper ActiveVideoCast { get { return _videoCastSource; } }
@@ -598,6 +614,31 @@ namespace PenguinWall
                       + " locked=" + (DesktopWidgets.Locked ? "1" : "0")
                       + " mood=" + (DesktopWidgets.MoodAccent ? "1" : "0")
                       + " opacity=" + DesktopWidgets.Opacity);
+
+            bool petEnabled = !Options.NoPet && Config.GetBool("pet_enabled", false);
+            string petSkin = Config.Get("pet_skin", "default-penguin") ?? "default-penguin";
+            bool petClickThrough = Config.GetBool("pet_click_through", false);
+            int petScale = Config.GetInt("pet_scale", 100);
+            bool petAiChat = Config.GetBool("pet_ai_chat_enabled", true);
+            string petVoice = Config.Get("pet_voice_mode", "off") ?? "off";
+            string petHotkey = Config.Get("pet_hotkey", "off") ?? "off";
+            DesktopPet.Configure(
+                petEnabled,
+                petSkin,
+                petClickThrough,
+                petScale,
+                petAiChat,
+                petVoice,
+                petHotkey,
+                UiMotion,
+                WebViewSuspend);
+            if (petEnabled)
+            {
+                DesktopPet.SetWallpaperColor(SampleWallpaperHex(Current));
+            }
+            Log.Write("pet: enabled=" + (DesktopPet.Enabled ? "1" : "0")
+                      + " skin=" + DesktopPet.SkinId
+                      + " scale=" + DesktopPet.Scale);
 
             Log.Write("m40: taskbar_mode=" + Taskbar.Mode + " dynamic=" + (Taskbar.Dynamic ? "1" : "0")
                       + " max=" + Taskbar.MaxMode + " tint=" + Taskbar.Tint
@@ -1162,6 +1203,10 @@ namespace PenguinWall
             {
                 DesktopWidgets.SetWallpaperColor(SampleWallpaperHex(item));
                 DesktopWidgets.SetFallbackCoverPath(WallpaperCoverPath(item));
+            }
+            if (DesktopPet != null && DesktopPet.Enabled)
+            {
+                DesktopPet.SetWallpaperColor(SampleWallpaperHex(item));
             }
             // The overlay follows the same renderer as the desktop layer, so a song change
             // (SelectLyricLayer -> ApplyAll) swaps it here too.
@@ -2107,6 +2152,7 @@ namespace PenguinWall
             if (DesktopShelf != null) DesktopShelf.SetMotion(on);
             if (DynamicIsland != null) DynamicIsland.SetMotion(on);
             if (DesktopWidgets != null) DesktopWidgets.SetMotion(on);
+            if (DesktopPet != null) DesktopPet.SetMotion(on);
             Log.Write("ui: motion " + (on ? "on" : "off") + " (ui_motion=" + (on ? "1" : "0") + ")");
         }
 
@@ -2166,6 +2212,7 @@ namespace PenguinWall
             if (DesktopShelf != null) DesktopShelf.SetMoodColor(hex);
             if (DynamicIsland != null) DynamicIsland.SetMoodColor(hex);
             if (DesktopWidgets != null) DesktopWidgets.SetMoodColor(hex);
+            if (DesktopPet != null) DesktopPet.SetMoodColor(hex);
         }
 
         public void SetDesktopShelfEnabled(bool on)
@@ -2745,6 +2792,8 @@ namespace PenguinWall
             }
             if (DesktopWidgets != null)
                 DesktopWidgets.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
+            if (DesktopPet != null)
+                DesktopPet.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
             if (Rhythm != null)
                 Rhythm.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
 
@@ -2914,6 +2963,7 @@ namespace PenguinWall
             if (DesktopShelf != null) DesktopShelf.Dispose();
             if (DynamicIsland != null) DynamicIsland.Dispose();
             if (DesktopWidgets != null) DesktopWidgets.Dispose();
+            if (DesktopPet != null) DesktopPet.Dispose();
             if (Rhythm != null) Rhythm.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();

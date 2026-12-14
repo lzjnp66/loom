@@ -53,6 +53,8 @@ namespace PenguinWall
         private bool _videoDanmakuRegistered;
         private string _rhythmToggleSpec = "off";
         private bool _rhythmToggleRegistered;
+        private string _petToggleSpec = "off";
+        private bool _petToggleRegistered;
 
         public Hotkeys(bool enabled, string origin)
         {
@@ -69,6 +71,7 @@ namespace PenguinWall
         public string VideoCastHotkey { get { return _videoCastSpec; } }
         public string VideoDanmakuHotkey { get { return _videoDanmakuSpec; } }
         public string RhythmToggleHotkey { get { return _rhythmToggleSpec; } }
+        public string PetToggleHotkey { get { return _petToggleSpec; } }
 
         /// <summary>Registration needs an HWND to post WM_HOTKEY to: call once the panel exists.</summary>
         public void Attach(IntPtr hwnd)
@@ -90,6 +93,7 @@ namespace PenguinWall
             ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
             ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
             ApplyCustomComboHotkey(IdRhythmToggle, _rhythmToggleSpec, "rhythm-toggle", ref _rhythmToggleRegistered);
+            ApplyCustomComboHotkey(IdPetToggle, _petToggleSpec, "pet-toggle", ref _petToggleRegistered);
         }
 
         public void SetEnabled(bool enabled)
@@ -171,6 +175,11 @@ namespace PenguinWall
         public bool SetRhythmToggleHotkey(string spec)
         {
             return SetCustomComboHotkey(IdRhythmToggle, spec, "rhythm_hotkey", "rhythm-toggle", ref _rhythmToggleSpec, ref _rhythmToggleRegistered);
+        }
+
+        public bool SetPetToggleHotkey(string spec)
+        {
+            return SetCustomComboHotkey(IdPetToggle, spec, "pet_hotkey", "pet-toggle", ref _petToggleSpec, ref _petToggleRegistered);
         }
 
         private bool SetCustomComboHotkey(int id, string spec, string configName, string label, ref string fieldSpec, ref bool fieldRegistered)
@@ -414,6 +423,12 @@ namespace PenguinWall
                 try { UnregisterHotKey(_hwnd, IdRhythmToggle); }
                 catch (Exception) { }
                 _rhythmToggleRegistered = false;
+            }
+            if (_petToggleRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdPetToggle); }
+                catch (Exception) { }
+                _petToggleRegistered = false;
             }
             _hwnd = IntPtr.Zero;
         }

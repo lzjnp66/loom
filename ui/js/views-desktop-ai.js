@@ -317,6 +317,48 @@
     "</div>";
   }
 
+  function petHostControlsHtml(pet) {
+    var p = pet || {};
+    var skins = Array.isArray(p.skins) && p.skins.length ? p.skins : [{ id: "default-penguin", name: "企鹅小蓝（默认）" }];
+    var curSkin = p.skin || "default-penguin";
+    var curScale = Number(p.scale) || 100;
+    var curVoice = p.voiceMode || "off";
+    var hotkey = p.hotkey || "off";
+    var affection = Number(p.affection) || 0;
+    return '<div class="rhythm-engine-controls">' +
+      '<div class="rhythm-ctrl-bar">' +
+        '<button type="button" class="btn tiny primary" data-pet-action="pat">摸摸头</button>' +
+        '<button type="button" class="btn tiny" data-pet-action="feed">喂小鱼干</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="resetPosition">归位任务栏</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="reload">重载皮肤</button>' +
+        '<span class="shelf-badge pin">好感度 ' + affection + "</span>" +
+        (p.rhythmWatching ? '<span class="shelf-badge pin">音游应援中</span>' : "") +
+      "</div>" +
+      '<div class="rhythm-inline-grid">' +
+        '<label class="rhythm-inline-field"><span>桌宠皮肤</span>' +
+          '<select id="setPetSkin">' + skins.map(function (sk) {
+            return '<option value="' + esc(sk.id) + '"' + (sk.id === curSkin ? " selected" : "") + ">" + esc(sk.name || sk.id) + "</option>";
+          }).join("") + "</select></label>" +
+        '<label class="rhythm-inline-field"><span>缩放比例</span>' +
+          '<select id="setPetScale">' + WIDGET_SCALE_OPTIONS.map(function (sc) {
+            return '<option value="' + sc + '"' + (curScale === sc ? " selected" : "") + ">" + sc + "%</option>";
+          }).join("") + "</select></label>" +
+        '<label class="rhythm-inline-field"><span>语音槽位 (P3)</span>' +
+          '<select id="setPetVoiceMode">' +
+            '<option value="off"' + (curVoice === "off" ? " selected" : "") + '>关闭 (off)</option>' +
+            '<option value="sfx"' + (curVoice === "sfx" ? " selected" : "") + '>本地音效 (sfx)</option>' +
+            '<option value="tts"' + (curVoice === "tts" ? " selected" : "") + '>阅读语音 (tts)</option>' +
+          "</select></label>" +
+        '<label class="rhythm-inline-field"><span>穿透/召唤热键</span>' +
+          '<input type="text" id="setPetHotkey" class="input" value="' + esc(hotkey) + '" placeholder="off 或 Alt+P"></label>' +
+        '<label class="rhythm-inline-field"><span>锁定鼠标穿透</span>' +
+          switchHtml("setPetClickThrough", !!p.clickThrough, true) + "</label>" +
+        '<label class="rhythm-inline-field"><span>允许 AI 气泡对话</span>' +
+          switchHtml("setPetAiChat", p.aiChatEnabled !== false, true) + "</label>" +
+      "</div>" +
+    "</div>";
+  }
+
   function widgetsSectionHtml() {
     var s = S.settings || {};
     var dw = s.desktopWidgets || {};
@@ -356,13 +398,17 @@
         var kind = String(w.kind || "widget").toLowerCase();
         var kindLabel = WIDGET_KIND_LABELS[kind] || "桌面小组件";
         var isEngine = kind === "engine";
+        var isPet = kind === "pet";
         var rhythm = s.rhythm || {};
+        var pet = s.pet || {};
         var scaleVal = Number(w.scale) || 100;
         var scaleId = "widgetScale-" + String(w.id || "").replace(/[^a-zA-Z0-9_-]/g, "_");
         var stateLabel = isEngine
           ? (w.running ? "游玩中" : (w.enabled ? "已启用" : "已停用（零开销）"))
-          : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用"));
-        var actionsHtml = isEngine
+          : (isPet
+            ? (w.running ? (pet.clickThrough ? "运行中 · 穿透锁定" : "运行中") : (w.enabled ? "已启用" : "已停用（零开销）"))
+            : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用")));
+        var actionsHtml = (isEngine || isPet)
           ? '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
               (w.enabled ? "停用" : "启用") + "</button>"
           : '<label class="shelf-anim-label" for="' + esc(scaleId) + '"><span>缩放</span>' +
@@ -398,6 +444,7 @@
             }).join("") +
           "</div>" +
           (isEngine && w.enabled && w.id === "rhythm-engine" ? rhythmEngineControlsHtml(rhythm) : "") +
+          (isPet && w.enabled && w.id === "penguin-pet" ? petHostControlsHtml(pet) : "") +
         "</div>";
       }).join("") + "</div>";
     }
@@ -481,12 +528,19 @@
     bindVal("setRhythmStageMode", "rhythmStageMode");
     bindVal("setRhythmKeys4k", "rhythmKeys4k");
     bindVal("setRhythmHotkey", "rhythmHotkey");
+    bindVal("setPetSkin", "petSkin");
+    var pScale = $("setPetScale");
+    if (pScale) pScale.onchange = function () { send({ cmd: "setting", key: "petScale", value: parseInt(pScale.value, 10) }); };
+    bindVal("setPetVoiceMode", "petVoiceMode");
+    bindVal("setPetHotkey", "petHotkey");
+    bindCheck("setPetClickThrough", "petClickThrough");
+    bindCheck("setPetAiChat", "petAiChatEnabled");
   }
 
   function renderDesktop() {
     var s = S.settings || {};
     var focused = document.activeElement;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput" || focused.id === "setRhythmKeys4k" || focused.id === "setRhythmHotkey")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput" || focused.id === "setRhythmKeys4k" || focused.id === "setRhythmHotkey" || focused.id === "setPetHotkey")
       ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
@@ -592,6 +646,10 @@
         ui.desktopSubTab = "widgets";
         PW.renderAll();
       }
+      return true;
+    }
+    if (target.dataset.petAction) {
+      send({ cmd: "pet", action: target.dataset.petAction });
       return true;
     }
     if (target.dataset.islandAction) {

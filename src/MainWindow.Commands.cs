@@ -124,6 +124,10 @@ namespace PenguinWall
                     RhythmCommand(message);
                     break;
 
+                case "pet":
+                    PetCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;
@@ -617,6 +621,37 @@ namespace PenguinWall
 
                 case "rhythmHotkey":
                     _engine.Rhythm.SetHotkey(Str(message, "value"));
+                    break;
+
+                case "petEnabled":
+                {
+                    string pMsg = _engine.DesktopPet.SetEnabled(Bool(message, "value"));
+                    Toast(pMsg, "info");
+                    break;
+                }
+
+                case "petSkin":
+                    _engine.DesktopPet.SetSkin(Str(message, "value"));
+                    break;
+
+                case "petScale":
+                    _engine.DesktopPet.SetScale(Int(message, "value"));
+                    break;
+
+                case "petClickThrough":
+                    _engine.DesktopPet.SetClickThrough(Bool(message, "value"));
+                    break;
+
+                case "petAiChatEnabled":
+                    _engine.DesktopPet.SetAiChatEnabled(Bool(message, "value"));
+                    break;
+
+                case "petVoiceMode":
+                    _engine.DesktopPet.SetVoiceMode(Str(message, "value"));
+                    break;
+
+                case "petHotkey":
+                    _engine.DesktopPet.SetHotkey(Str(message, "value"));
                     break;
 
                 case "autostart":

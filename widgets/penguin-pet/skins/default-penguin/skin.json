@@ -1,0 +1,18 @@
+{
+  "id": "default-penguin",
+  "name": "企鹅小蓝（默认）",
+  "version": "1.0.0",
+  "author": "Penguin Wall",
+  "renderer": "spritesheet",
+  "frameWidth": 160,
+  "frameHeight": 160,
+  "hitBox": { "x": 46, "y": 98, "w": 148, "h": 168 },
+  "states": {
+    "idle":   { "sheet": "sprites/idle.png",   "frames": 4, "fps": 4,  "loop": true },
+    "walk":   { "sheet": "sprites/walk.png",   "frames": 4, "fps": 8,  "loop": true },
+    "listen": { "sheet": "sprites/listen.png", "frames": 4, "fps": 6,  "loop": true },
+    "cheer":  { "sheet": "sprites/cheer.png",  "frames": 4, "fps": 9,  "loop": true },
+    "happy":  { "sheet": "sprites/happy.png",  "frames": 4, "fps": 8,  "loop": true },
+    "drag":   { "sheet": "sprites/drag.png",   "frames": 2, "fps": 8,  "loop": true }
+  }
+}

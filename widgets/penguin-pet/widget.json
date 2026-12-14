@@ -1,0 +1,15 @@
+{
+  "id": "penguin-pet",
+  "kind": "pet",
+  "name": "企鹅伴侣桌宠",
+  "version": "1.0.0",
+  "author": "Penguin Wall",
+  "description": "透明悬浮桌面企鹅：自由游走、任务栏吸附、音乐律动、音游 Perfect 打气与 AI 短句气泡。",
+  "entry": "index.html",
+  "width": 240,
+  "height": 280,
+  "minWidth": 180,
+  "minHeight": 200,
+  "defaultEnabled": false,
+  "capabilities": ["pet", "music", "audio", "rhythm", "mood", "motion", "aiChat", "voiceSlot"]
+}

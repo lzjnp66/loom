@@ -1073,6 +1073,9 @@ namespace PenguinWall
                 case Hotkeys.IdRhythmToggle:
                     ToggleRhythmPlay("hotkey");
                     break;
+                case Hotkeys.IdPetToggle:
+                    TogglePetHotkey("hotkey");
+                    break;
             }
         }
 
