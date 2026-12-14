@@ -10,23 +10,24 @@
 
 | 编号 | 模块 | 现象描述 | 预期行为 | 发现日期 | 状态 |
 |---|---|---|---|---|---|
-| **BUG-016** | AI 工作台 / 写源入口 | 目前阅读器（书源/漫画源）与影视（影视源）的 AI 写源/修源功能分别散落在各自子页面的写源工作台内，未统一收口到一级导航「AI 工作台」页面 | 将 AI 写源（涵盖书源/漫画源与影视源的 AI 生成、改写、修源及调试导入）统一移入「AI 工作台」页面整合入口，阅读器/影视源管理可按需跳转联动 | 2026-12-10 | 🔴 **待修复** |
+| **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🔴 待修复 |
+| **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏或画面/布局不对） | 点击全屏后播放器正常铺满屏幕（含宿主窗口全屏切换与退出全屏恢复） | 2026-12-14 | 🔴 待修复 |
 
 ---
 
 ## 2. 待修复详情与排查线索
 
-> 说明：**BUG-002 ~ BUG-015** 已通过验收并迁入第 3 节「已修复归档」；当前仅余 **BUG-016** 待开发与验收。
+### BUG-019 · 阅读小说时目录搜索栏打不了字
+- **模块**：§3.6 小说/漫画阅读器（`ui/js/views-reader-page.js`）
+- **现象**：阅读小说期间打开目录抽屉，点击目录搜索框「筛选章节标题…」无法输入文字。
+- **排查线索**：
+  - `ui/js/views-reader-page.js` `tocDrawerHtml()` 渲染了 `<input class="rd-input" id="rdTocSearch" ...>`，需排查 `input` 事件绑定、每次输入是否触发整页重绘导致失焦/重置 `value`，以及全局快捷键或抽屉焦点/样式拦截问题。
 
-### BUG-016 · 把 AI 写源移入 AI 工作台页面
-
-- **用户需求 / 反馈**：当前 AI 写源分散在阅读器与影视的写源工作台内部，希望统一移入一级导航「AI 工作台」页面，集中管理与使用 AI 能力。
-- **关联文件（供定位参考）**：
-  - [views-lyrics.js](file:///e:/workspace/penguin-wall2/ui/js/views-lyrics.js)（`renderAiWorkbench`：当前「AI 工作台」视图渲染与能力入口）
-  - [views-reader-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-reader-studio.js)（阅读器书源/漫画源 AI 写源与改写面板）
-  - [views-video-studio.js](file:///e:/workspace/penguin-wall2/ui/js/views-video-studio.js)（影视源 AI 写源与修源面板）
-  - [app.js](file:///e:/workspace/penguin-wall2/ui/app.js)、[index.html](file:///e:/workspace/penguin-wall2/ui/index.html)（一级导航与点击事件委托）
-- **验收判据**：打开一级页「AI 工作台」即可集中使用歌词动画生成与 AI 写源（书源/漫画源/影视源）；阅读器/影视侧的写源/源管理入口与新工作台联动顺畅，规则调试、保存与导入功能完整可用。
+### BUG-020 · 看影视剧时点击全屏不对
+- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / WPF WebView2 宿主窗口）
+- **现象**：观看影视剧时点击全屏按钮，全屏效果不对（未能正确全屏或显示异常）。
+- **排查线索**：
+  - `ui/js/views-video-player.js` 中 `act === "fullscreen"` 仅调用了 DOM 的 `card.requestFullscreen()` / `document.exitFullscreen()`，需核查控制面板 WebView2 宿主是否处理了 `ContainsFullScreenElementChanged` 窗口全屏切换，以及全屏态下播放器容器 CSS（`#vidPlayerCard` / `#vidStage` / `<video>` 宽高与控制栏布局）。
 
 ---
 
@@ -52,3 +53,6 @@
 | **BUG-013** | §3.6 阅读器目录分页 | 长篇目录被截断在 200 章 / 前端 120 章（已提升至 200 页上限、支持多页并发/缓存与完整目录展示） | `b5b104c` | ✅ 已修复 |
 | **BUG-014** | §3.5 影视嗅探 / HLS 播放 | 解析页 `?url=...m3u8` 被误嗅探导致 `HLS 播放失败：manifestParsingError`（已收口为按 URL 路径与响应 MIME 校验媒体流） | `acd1c30` | ✅ 已修复 |
 | **BUG-015** | §3.5 影视源过盾 / 人机验证 | 影视模块未接入手过人机验证且不识别 HTTP 200 `<title>人机验证</title>` 页面（已全链路接入 WebView2 过盾桥、双端人机验证识别，及离屏 `isPrimaryTarget` 隔离第三方子资源误拦截） | `1b26dc2` | ✅ 已修复 |
+| **BUG-016** | AI 工作台 / 写源入口 | 阅读器与影视写源 AI 能力未统一收口到一级导航「AI 工作台」（已统一整合到「AI 工作台」页面，并与阅读器/影视源管理联动） | `7d4f96f` | ✅ 已修复 |
+| **BUG-017** | §3.6 阅读器进度持久化 | 阅读小说/漫画后无法可靠保存章节与页内位置（已修复进度持久化、`scrollRatio` 恢复及 `core/reader.mjs` 落库逻辑） | `7d4f96f` | ✅ 已修复 |
+| **BUG-018** | §3.4B 灵动岛 × §3.5 桌面投屏 | 影视投屏桌面及小窗时灵动岛缺少可拖动进度条（已新增灵动岛影视进度条展示与 `seek` 实时控制） | `7d4f96f` | ✅ 已修复 |
