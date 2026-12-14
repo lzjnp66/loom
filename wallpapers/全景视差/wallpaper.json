@@ -1,0 +1,10 @@
+{
+  "name": "全景视差 · 山脊",
+  "version": 1,
+  "properties": [
+    { "key": "depth", "label": "视差", "type": "slider", "min": 0, "max": 2, "step": 0.05, "default": 1 },
+    { "key": "speed", "label": "云速", "type": "slider", "min": 0, "max": 2, "step": 0.02, "default": 0.6 },
+    { "key": "hue", "label": "色相", "type": "slider", "min": 0, "max": 360, "step": 1, "default": 210 },
+    { "key": "layers", "label": "山层", "type": "slider", "min": 3, "max": 7, "step": 1, "default": 5 }
+  ]
+}

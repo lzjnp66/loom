@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>全景视差 · 山脊</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070c; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<script>
+/* 全景视差示范壁纸（WebGL，一个 fragment shader 画完）：
+ *
+ *   - 分层山脊：每层用 fbm 噪声生成轮廓，越近的层随鼠标位移越多（视差）
+ *   - 天光：色相驱动的 HSV 渐变 + 一团柔光（当作太阳/月亮）
+ *   - 四个旋钮来自同目录的 wallpaper.json（见 src/Properties.cs）：
+ *     视差强度 / 云速 / 色相 / 山层数
+ *
+ * 鼠标坐标由内核的 bridge 送进页面（window.wallpaperMouse.position()），没有内核时就是 0。
+ */
+(function () {
+  var canvas = document.getElementById('view');
+  var gl = canvas.getContext('webgl', { antialias: false, alpha: false })
+        || canvas.getContext('experimental-webgl', { antialias: false, alpha: false });
+  if (!gl) {
+    document.body.style.background = 'radial-gradient(circle at 30% 20%, #1b3a5c, #05070c 70%)';
+    document.body.innerHTML = '<p style="color:#7cf0d8;font:14px sans-serif;padding:24px">这台机器的 WebView2 没有 WebGL，示范壁纸退化成静态渐变。</p>';
+    return;
+  }
+
+  var uniforms = {
+    depth: 1, speed: 0.6, hue: 210, layers: 5
+  };
+
+  function apply(key, value) {
+    if (typeof value === 'undefined' || value === null) return;
+    if (!(key in uniforms)) return;
+    uniforms[key] = Number(value);
+  }
+  if (window.penguin) {
+    if (window.penguin.properties) for (var k in window.penguin.properties) apply(k, window.penguin.properties[k]);
+    if (window.penguin.onProperty) window.penguin.onProperty(apply);
+  }
+  window.addEventListener('penguin:prop', function (event) {
+    if (event.detail) apply(event.detail.key, event.detail.value);
+  });
+
+  var VERTEX = [
+    'attribute vec2 aPos;',
+    'void main() { gl_Position = vec4(aPos, 0.0, 1.0); }'
+  ].join('\n');
+
+  var FRAGMENT = [
+    'precision highp float;',
+    'uniform vec2 uRes;',
+    'uniform float uTime;',
+    'uniform vec2 uLook;',
+    'uniform float uDepth;',
+    'uniform float uSpeed;',
+    'uniform float uHue;',
+    'uniform float uLayers;',
+    '',
+    'float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+    'float noise(vec2 p) {',
+    '  vec2 i = floor(p), f = fract(p);',
+    '  vec2 u = f * f * (3.0 - 2.0 * f);',
+    '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),',
+    '             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);',
+    '}',
+    'float fbm(vec2 p) {',
+    '  float v = 0.0, a = 0.5;',
+    '  for (int i = 0; i < 5; i++) { v += a * noise(p); p *= 2.03; a *= 0.5; }',
+    '  return v;',
+    '}',
+    'vec3 hsv(float h, float s, float v) {',
+    '  vec3 k = vec3(1.0, 2.0 / 3.0, 1.0 / 3.0);',
+    '  vec3 p = abs(fract(vec3(h) + k) * 6.0 - 3.0);',
+    '  return v * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), s);',
+    '}',
+    '',
+    'void main() {',
+    '  vec2 uv = gl_FragCoord.xy / uRes;',
+    '  float aspect = uRes.x / uRes.y;',
+    '  vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);',
+    '  float t = uTime * uSpeed;',
+    '  float hue = uHue / 360.0;',
+    '',
+    '  vec3 col = mix(hsv(hue + 0.52, 0.55, 0.13), hsv(hue, 0.34, 0.68), pow(uv.y, 1.1));',
+    '  vec2 sun = vec2(-0.10 * aspect, 0.20) + uLook * uDepth * 0.015;',
+    '  float d = length(p - sun);',
+    '  col += hsv(hue + 0.06, 0.20, 1.0) * (1.10 / (1.0 + 45.0 * d * d));',
+    '  col += hsv(hue + 0.5, 0.28, 1.0) * 0.07 * fbm(vec2(p.x * 1.5 + t * 0.2, uv.y * 2.2 - t * 0.1));',
+    '',
+    '  for (int i = 0; i < 7; i++) {',
+    '    float fi = float(i);',
+    '    if (fi >= uLayers) break;',
+    '    float near = fi / max(1.0, uLayers - 1.0);',
+    '    float scroll = fi * 4.3 + t * (0.05 + 0.06 * fi) + uLook.x * uDepth * (0.02 + near * 0.14);',
+    '    float bump = fbm(vec2(p.x * (0.8 + fi * 0.55) + scroll, fi * 3.1 + uLook.y * uDepth * near * 0.35));',
+    '    float ridge = 0.22 - fi * 0.062 + bump * (0.16 + fi * 0.012);',
+    '    if (p.y < ridge) {',
+    '      // 远层往天空色里化（雾），近层更暗更饱和；山脊顶上来一条暖光。',
+    '      vec3 shade = hsv(hue + 0.03 * fi, 0.40 + near * 0.22, 0.34 - fi * 0.040);',
+    '      shade = mix(shade, hsv(hue + 0.45, 0.30, 0.42), 0.55 * (1.0 - near));',
+    '      shade += hsv(hue + 0.09, 0.35, 0.35) * smoothstep(ridge - 0.022, ridge, p.y);',
+    '      col = mix(col, shade, 0.95);',
+    '    }',
+    '  }',
+    '',
+    '  // 山脚一片“水面”：随水平噪声闪，给暗部一点层次',
+    '  float water = smoothstep(-0.03, -0.34, p.y);',
+    '  float shimmer = fbm(vec2(p.x * 6.0, p.y * 90.0 + t * 1.6));',
+    '  col += hsv(hue + 0.03, 0.30, 0.95) * water * (0.05 + 0.16 * shimmer);',
+    '  float skyMask = smoothstep(0.02, 0.30, p.y);',
+    '  vec2 cell = floor((p + 1.0) * 520.0);',
+    '  float star = pow(hash(cell), 90.0) * (0.55 + 0.45 * sin(t * 2.3 + hash(cell + 7.0) * 6.28));',
+    '  col += vec3(star) * skyMask * 1.4;',
+    '  col += (hash(gl_FragCoord.xy) - 0.5) * 0.012;',
+    '  gl_FragColor = vec4(col, 1.0);',
+    '}'
+  ].join('\n');
+
+  function compile(type, source) {
+    var shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(shader) || 'shader compile failed');
+    }
+    return shader;
+  }
+
+  var program;
+  try {
+    program = gl.createProgram();
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+  } catch (error) {
+    gl = null;
+    document.body.style.background = '#0b1018';
+    document.body.innerHTML = '<p style="color:#f0a44c;font:14px monospace;padding:24px">WebGL 着色器编译失败：'
+      + String(error && error.message).slice(0, 400) + '</p>';
+    return;
+  }
+  gl.useProgram(program);
+
+  var buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  var aPos = gl.getAttribLocation(program, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  var uRes = gl.getUniformLocation(program, 'uRes');
+  var uTime = gl.getUniformLocation(program, 'uTime');
+  var uLook = gl.getUniformLocation(program, 'uLook');
+  var uDepth = gl.getUniformLocation(program, 'uDepth');
+  var uSpeed = gl.getUniformLocation(program, 'uSpeed');
+  var uHue = gl.getUniformLocation(program, 'uHue');
+  var uLayers = gl.getUniformLocation(program, 'uLayers');
+
+  function resize() {
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.floor(innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // 鼠标：内核每 40 ms 推一次位置，这里平滑一下，免得像跳帧。
+  var look = { x: 0, y: 0 };
+  function sampleLook() {
+    var pointer = window.wallpaperMouse && window.wallpaperMouse.position ? window.wallpaperMouse.position() : null;
+    var tx = 0, ty = 0;
+    if (pointer) {
+      tx = (pointer.x / Math.max(1, innerWidth) - 0.5) * 2;
+      ty = (pointer.y / Math.max(1, innerHeight) - 0.5) * 2;
+    }
+    look.x += (tx - look.x) * 0.06;
+    look.y += (ty - look.y) * 0.06;
+  }
+
+  var start = performance.now();
+  function frame(now) {
+    sampleLook();
+    var t = (now - start) / 1000;
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uTime, t);
+    gl.uniform2f(uLook, look.x, look.y);
+    gl.uniform1f(uDepth, uniforms.depth);
+    gl.uniform1f(uSpeed, uniforms.speed);
+    gl.uniform1f(uHue, uniforms.hue);
+    gl.uniform1f(uLayers, Math.max(1, Math.min(7, uniforms.layers)));
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

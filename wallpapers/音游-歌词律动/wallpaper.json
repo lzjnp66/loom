@@ -1,0 +1,16 @@
+{
+  "name": "音游 · 歌词律动",
+  "version": 1,
+  "capabilities": ["rhythm"],
+  "rhythm": {
+    "modeId": "lyric-bubble",
+    "input": "keyboard",
+    "lanes": 4,
+    "defaultKeys": ["D", "F", "J", "K"],
+    "preferredChart": "lyric"
+  },
+  "properties": [
+    { "key": "approachMs", "label": "缩圈提前量 (ms)", "type": "slider", "min": 600, "max": 1800, "step": 50, "default": 1150 },
+    { "key": "bubbleScale", "label": "气泡缩放", "type": "slider", "min": 0.75, "max": 1.4, "step": 0.05, "default": 1.0 }
+  ]
+}

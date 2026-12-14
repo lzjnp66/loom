@@ -1,0 +1,10 @@
+{
+  "name": "参数演示 · 极光",
+  "version": 1,
+  "properties": [
+    { "key": "speed", "label": "流速", "type": "slider", "min": 0, "max": 3, "step": 0.05, "default": 1 },
+    { "key": "hue", "label": "色相", "type": "slider", "min": 0, "max": 360, "step": 1, "default": 200 },
+    { "key": "glow", "label": "辉光", "type": "slider", "min": 0, "max": 1, "step": 0.01, "default": 0.6 },
+    { "key": "stars", "label": "星点", "type": "toggle", "default": true }
+  ]
+}

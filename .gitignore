@@ -6,8 +6,13 @@ lib/PenguinTaskbarTap.lib
 lib/PenguinTaskbarTap.exp
 *.obj
 
-# 壁纸内容不随仓库分发：本地内置壁纸、用户丢进来的图片/视频
-wallpapers/
+# 仅忽略用户丢进来的散放媒体文件，内置壁纸目录随仓库分发
+wallpapers/*.mp4
+wallpapers/*.mkv
+wallpapers/*.webm
+wallpapers/*.png
+wallpapers/*.jpg
+wallpapers/*.jpeg
 
 # 运行时文件
 *.log

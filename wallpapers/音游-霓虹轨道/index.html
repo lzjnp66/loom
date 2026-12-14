@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>音游 · 霓虹轨道 4K</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #060913;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    color: #eaf6ff;
+    user-select: none;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  #hudTop {
+    position: fixed;
+    top: 24px;
+    left: 28px;
+    right: 28px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.22s ease;
+  }
+  #hudTop.visible { opacity: 1; }
+  .hud-card {
+    background: rgba(8, 13, 28, 0.72);
+    border: 1px solid rgba(92, 225, 230, 0.36);
+    border-radius: 14px;
+    padding: 12px 18px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  }
+  .hud-title {
+    font-size: 13px;
+    color: #9ed8ef;
+    margin-bottom: 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .tier-pill {
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(92, 225, 230, 0.16);
+    border: 1px solid rgba(92, 225, 230, 0.45);
+    color: #6df2f7;
+  }
+  .hud-metrics {
+    display: flex;
+    align-items: baseline;
+    gap: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-score { font-size: 28px; font-weight: 700; color: #fff; letter-spacing: 0.5px; }
+  .hud-acc { font-size: 15px; font-weight: 600; color: #7ef9c8; }
+  .hud-grade { font-size: 22px; font-weight: 800; color: #ff6ad5; }
+  #btnExitPlay {
+    pointer-events: auto;
+    border: 1px solid rgba(255, 118, 174, 0.55);
+    background: rgba(20, 12, 34, 0.78);
+    color: #ffd7ea;
+    border-radius: 999px;
+    padding: 8px 16px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  #btnExitPlay:hover {
+    background: rgba(255, 92, 168, 0.28);
+    border-color: rgba(255, 146, 198, 0.9);
+  }
+  #standbyHint {
+    position: fixed;
+    right: 22px;
+    bottom: 20px;
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: rgba(8, 14, 28, 0.58);
+    border: 1px solid rgba(92, 225, 230, 0.25);
+    color: rgba(214, 238, 255, 0.78);
+    font-size: 12px;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
+  }
+  #standbyHint.hidden { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<div id="hudTop">
+  <div class="hud-card">
+    <div class="hud-title">
+      <span id="hudTrack">音游 · 霓虹轨道 4K</span>
+      <span class="tier-pill" id="hudTier">实时律动谱</span>
+    </div>
+    <div class="hud-metrics">
+      <span class="hud-score" id="hudScore">000000</span>
+      <span class="hud-acc" id="hudAcc">100.0%</span>
+      <span class="hud-grade" id="hudGrade">S</span>
+    </div>
+  </div>
+  <button id="btnExitPlay" type="button">退出游玩 (Esc)</button>
+</div>
+<div id="standbyHint">音游壁纸就绪 · 在「桌面 → 组件」或灵动岛开启游玩</div>
+
+<script>
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("stage");
+  var ctx = canvas.getContext("2d");
+  var hudTop = document.getElementById("hudTop");
+  var hudTrack = document.getElementById("hudTrack");
+  var hudTier = document.getElementById("hudTier");
+  var hudScore = document.getElementById("hudScore");
+  var hudAcc = document.getElementById("hudAcc");
+  var hudGrade = document.getElementById("hudGrade");
+  var standbyHint = document.getElementById("standbyHint");
+  var btnExitPlay = document.getElementById("btnExitPlay");
+
+  var LANE_COLORS = ["#5CE1E6", "#FF6AD5", "#A58BFF", "#68F7B8"];
+  var TIER_LABELS = {
+    custom: "Tier 0 · 自定义谱面",
+    lyric: "Tier 1 · 逐字歌词谱",
+    audio: "Tier 2 · 音频节拍谱",
+    fft: "Tier 3 · 实时律动谱"
+  };
+
+  var cfg = {
+    scrollSpeed: 1.2,
+    laneOpacity: 0.72
+  };
+
+  var state = {
+    active: false,
+    keys: ["D", "F", "J", "K"],
+    trackKey: "",
+    title: "",
+    artist: "",
+    durationMs: 0,
+    offsetMs: 0,
+    chartId: "",
+    chartHash: "fft",
+    chartSource: "fft",
+    modeId: "4k-fall"
+  };
+
+  var notes = [];
+  var laneDown = [false, false, false, false];
+  var laneFlash = [0, 0, 0, 0];
+  var particles = [];
+  var judgeText = "";
+  var judgeColor = "#5CE1E6";
+  var judgeTimer = 0;
+
+  var score = 0;
+  var combo = 0;
+  var maxCombo = 0;
+  var perfectCount = 0;
+  var goodCount = 0;
+  var missCount = 0;
+  var resultSent = false;
+
+  // Tier 3 live FFT fallback generator state
+  var fftHistory = [];
+  var fftLastSpawnMs = -10000;
+  var fftSeq = 0;
+  var lastNowMs = 0;
+  var smoothEnergy = 0;
+  var smoothBeat = 0;
+  var smoothBands = [0, 0, 0, 0, 0, 0, 0, 0];
+
+  function resize() {
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function gradeOf(acc) {
+    if (acc >= 95) return "S";
+    if (acc >= 88) return "A";
+    if (acc >= 75) return "B";
+    if (acc >= 60) return "C";
+    return "D";
+  }
+
+  function currentAcc() {
+    var total = perfectCount + goodCount + missCount;
+    if (!total) return 100;
+    return ((perfectCount * 1 + goodCount * 0.6) / total) * 100;
+  }
+
+  function resetRunStats() {
+    score = 0;
+    combo = 0;
+    maxCombo = 0;
+    perfectCount = 0;
+    goodCount = 0;
+    missCount = 0;
+    resultSent = false;
+    judgeText = "";
+    judgeTimer = 0;
+    fftHistory = [];
+    fftLastSpawnMs = -10000;
+    updateHud();
+  }
+
+  function updateHud() {
+    var acc = currentAcc();
+    var grade = gradeOf(acc);
+    hudScore.textContent = String(Math.round(score)).padStart(6, "0");
+    hudAcc.textContent = acc.toFixed(1) + "%";
+    hudGrade.textContent = grade;
+    hudTier.textContent = TIER_LABELS[state.chartSource] || "实时律动谱";
+    hudTrack.textContent = state.title
+      ? (state.artist ? (state.title + " - " + state.artist) : state.title)
+      : "音游 · 霓虹轨道 4K";
+  }
+
+  function loadChart(chart) {
+    resetRunStats();
+    notes = [];
+    if (!chart) return;
+    state.chartId = chart.chartId || "";
+    state.chartHash = chart.chartHash || "fft";
+    state.chartSource = chart.source || "fft";
+    state.modeId = chart.modeId || "4k-fall";
+    var rawNotes = Array.isArray(chart.notes) ? chart.notes : [];
+    for (var i = 0; i < rawNotes.length; i++) {
+      var n = rawNotes[i];
+      if (!n || typeof n.tMs !== "number") continue;
+      notes.push({
+        id: n.id || ("n_" + i),
+        tMs: n.tMs,
+        endMs: typeof n.endMs === "number" ? n.endMs : n.tMs,
+        lane: Math.max(0, Math.min(3, Number(n.lane) || 0)),
+        type: n.type === "hold" ? "hold" : "tap",
+        text: n.text || "",
+        judged: false,
+        holding: false
+      });
+    }
+    updateHud();
+  }
+
+  function spawnParticles(x, y, color, count) {
+    for (var i = 0; i < count; i++) {
+      var angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+      var spd = 2.0 + Math.random() * 4.5;
+      particles.push({
+        x: x,
+        y: y,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd - 1.4,
+        life: 1.0,
+        color: color,
+        size: 2.5 + Math.random() * 3.5
+      });
+    }
+  }
+
+  function laneGeometry() {
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+    var trackW = Math.min(540, Math.max(300, w * 0.34));
+    var laneW = trackW / 4;
+    var leftX = (w - trackW) * 0.5;
+    var hitY = h * 0.83;
+    return { w: w, h: h, trackW: trackW, laneW: laneW, leftX: leftX, hitY: hitY };
+  }
+
+  function recordJudge(type, deltaMs, lane) {
+    if (type === "perfect") {
+      perfectCount++;
+      combo++;
+      score += 300 + Math.min(300, combo * 6);
+      judgeText = "PERFECT";
+      judgeColor = "#6df2f7";
+    } else if (type === "good") {
+      goodCount++;
+      combo++;
+      score += 150 + Math.min(150, combo * 3);
+      judgeText = "GOOD";
+      judgeColor = "#7ef9c8";
+    } else {
+      missCount++;
+      combo = 0;
+      judgeText = "MISS";
+      judgeColor = "#ff6a88";
+    }
+    if (combo > maxCombo) maxCombo = combo;
+    judgeTimer = 0.55;
+    updateHud();
+
+    var geo = laneGeometry();
+    if (type !== "miss" && lane >= 0 && lane < 4) {
+      spawnParticles(geo.leftX + (lane + 0.5) * geo.laneW, geo.hitY, LANE_COLORS[lane], type === "perfect" ? 12 : 7);
+    }
+
+    if (window.penguinRhythm) {
+      window.penguinRhythm.reportJudge({
+        judge: type,
+        combo: combo,
+        score: Math.round(score),
+        acc: Number(currentAcc().toFixed(2)),
+        deltaMs: Math.round(deltaMs)
+      });
+    }
+  }
+
+  function sendFinalResult(completed) {
+    if (resultSent) return;
+    var total = perfectCount + goodCount + missCount;
+    if (!total) return;
+    resultSent = true;
+    var acc = Number(currentAcc().toFixed(2));
+    if (window.penguinRhythm) {
+      window.penguinRhythm.reportResult({
+        trackKey: state.trackKey || "standby",
+        modeId: state.modeId,
+        chartHash: state.chartHash,
+        score: Math.round(score),
+        maxCombo: maxCombo,
+        acc: acc,
+        grade: gradeOf(acc),
+        perfect: perfectCount,
+        good: goodCount,
+        miss: missCount,
+        completed: !!completed
+      });
+    }
+  }
+
+  function getPlayNowMs() {
+    if (window.penguinRhythm && window.penguinRhythm.lastClock) {
+      return window.penguinRhythm.getNowMs();
+    }
+    return performance.now();
+  }
+
+  function handleLanePress(lane, isDown) {
+    if (lane < 0 || lane > 3) return;
+    laneDown[lane] = isDown;
+    if (!state.active) return;
+
+    if (isDown) {
+      laneFlash[lane] = 1.0;
+      var now = getPlayNowMs();
+      var bestIdx = -1;
+      var bestAbs = 9999;
+      var bestDelta = 0;
+      for (var i = 0; i < notes.length; i++) {
+        var n = notes[i];
+        if (n.judged || n.holding || n.lane !== lane) continue;
+        var delta = n.tMs - now;
+        var abs = Math.abs(delta);
+        if (abs <= 160 && abs < bestAbs) {
+          bestAbs = abs;
+          bestDelta = delta;
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        var hit = notes[bestIdx];
+        if (hit.type === "hold") {
+          hit.holding = true;
+          hit.hitType = bestAbs <= 55 ? "perfect" : (bestAbs <= 115 ? "good" : "miss");
+          if (hit.hitType === "miss") {
+            hit.judged = true;
+            hit.holding = false;
+            recordJudge("miss", bestDelta, lane);
+          } else {
+            recordJudge(hit.hitType, bestDelta, lane);
+          }
+        } else {
+          hit.judged = true;
+          var j = bestAbs <= 55 ? "perfect" : (bestAbs <= 115 ? "good" : "miss");
+          recordJudge(j, bestDelta, lane);
+        }
+      }
+    } else {
+      var relNow = getPlayNowMs();
+      for (var j = 0; j < notes.length; j++) {
+        var hn = notes[j];
+        if (!hn.holding || hn.lane !== lane) continue;
+        hn.holding = false;
+        hn.judged = true;
+        if (relNow >= hn.endMs - 140) {
+          recordJudge("perfect", hn.endMs - relNow, lane);
+        } else {
+          recordJudge("good", hn.endMs - relNow, lane);
+        }
+      }
+    }
+  }
+
+  function maybeSpawnFftNote(nowMs, clock) {
+    if (!state.active || state.chartSource !== "fft" || !clock || !clock.playing) return;
+    var energy = Number(clock.energy) || 0;
+    var beat = Number(clock.beat) || 0;
+    fftHistory.push(energy);
+    if (fftHistory.length > 24) fftHistory.shift();
+    var sum = 0;
+    for (var i = 0; i < fftHistory.length; i++) sum += fftHistory[i];
+    var avg = fftHistory.length ? (sum / fftHistory.length) : 0;
+
+    var leadMs = Math.round(1350 / Math.max(0.5, cfg.scrollSpeed));
+    var targetMs = nowMs + leadMs;
+    var triggered = (beat > 0 && targetMs - fftLastSpawnMs >= 210)
+      || (energy > avg * 1.24 + 12 && targetMs - fftLastSpawnMs >= 240);
+    if (!triggered) return;
+
+    var bands = Array.isArray(clock.bands) ? clock.bands : [];
+    var peakBand = fftSeq % 4;
+    var peakVal = -1;
+    for (var b = 0; b < Math.min(8, bands.length); b++) {
+      if (bands[b] > peakVal) {
+        peakVal = bands[b];
+        peakBand = Math.floor((b / 8) * 4);
+      }
+    }
+    fftLastSpawnMs = targetMs;
+    fftSeq++;
+    notes.push({
+      id: "fft_" + fftSeq,
+      tMs: targetMs,
+      endMs: targetMs,
+      lane: Math.max(0, Math.min(3, peakBand)),
+      type: "tap",
+      judged: false,
+      holding: false
+    });
+  }
+
+  function applyAudioSnapshot(a) {
+    if (!a) return;
+    var e = (Number(a.energy) || 0) / 255;
+    var b = (Number(a.beat) || 0) > 0 ? 1 : 0;
+    smoothEnergy += (e - smoothEnergy) * 0.25;
+    smoothBeat = Math.max(smoothBeat * 0.86, b);
+    var bands = Array.isArray(a.bands) ? a.bands : null;
+    if (bands) {
+      for (var i = 0; i < 8; i++) {
+        var v = (Number(bands[i]) || 0) / 255;
+        smoothBands[i] += (v - smoothBands[i]) * 0.28;
+      }
+    }
+  }
+
+  if (window.penguin) {
+    if (typeof window.penguin.enableAudio === "function") window.penguin.enableAudio();
+    if (typeof window.penguin.onProperty === "function") {
+      window.penguin.onProperty(function (k, v) {
+        if (k === "scrollSpeed" && isFinite(Number(v))) cfg.scrollSpeed = Math.max(0.5, Math.min(2.5, Number(v)));
+        if (k === "laneOpacity" && isFinite(Number(v))) cfg.laneOpacity = Math.max(0.2, Math.min(0.95, Number(v)));
+      });
+    }
+    window.addEventListener("penguin:audio", function (ev) {
+      applyAudioSnapshot(ev.detail);
+    });
+  }
+
+  if (window.penguinRhythm) {
+    window.penguinRhythm.onState(function (s) {
+      var prevActive = state.active;
+      state.active = !!s.active;
+      state.keys = Array.isArray(s.keys) && s.keys.length >= 4 ? s.keys : ["D", "F", "J", "K"];
+      state.trackKey = s.trackKey || "";
+      state.title = s.title || "";
+      state.artist = s.artist || "";
+      state.durationMs = Number(s.durationMs) || 0;
+      state.offsetMs = Number(s.offsetMs) || 0;
+      hudTop.classList.toggle("visible", state.active);
+      standbyHint.classList.toggle("hidden", state.active);
+      if (prevActive && !state.active) {
+        sendFinalResult(false);
+        laneDown = [false, false, false, false];
+      }
+      updateHud();
+    });
+
+    window.penguinRhythm.onChart(function (c) {
+      loadChart(c);
+    });
+
+    window.penguinRhythm.onClock(function (c) {
+      applyAudioSnapshot(c);
+      maybeSpawnFftNote(getPlayNowMs(), c);
+    });
+
+    window.penguinRhythm.onInput(function (inp) {
+      if (!inp) return;
+      handleLanePress(Number(inp.lane), inp.action === "down");
+    });
+  }
+
+  btnExitPlay.addEventListener("click", function () {
+    sendFinalResult(false);
+    if (window.penguinRhythm) window.penguinRhythm.requestExit();
+  });
+
+  // Standalone browser preview fallback
+  window.addEventListener("keydown", function (ev) {
+    if (window.chrome && window.chrome.webview) return;
+    var k = String(ev.key || "").toUpperCase();
+    var idx = state.keys.indexOf(k);
+    if (idx >= 0 && !ev.repeat) {
+      if (!state.active) state.active = true;
+      handleLanePress(idx, true);
+    }
+  });
+  window.addEventListener("keyup", function (ev) {
+    if (window.chrome && window.chrome.webview) return;
+    var k = String(ev.key || "").toUpperCase();
+    var idx = state.keys.indexOf(k);
+    if (idx >= 0) handleLanePress(idx, false);
+  });
+
+  var lastFrameTs = performance.now();
+  function render(ts) {
+    var dt = Math.min(0.05, Math.max(0.001, (ts - lastFrameTs) / 1000));
+    lastFrameTs = ts;
+
+    var geo = laneGeometry();
+    var w = geo.w, h = geo.h;
+
+    // Background radial + synthwave glow
+    var bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, "#050712");
+    bg.addColorStop(0.55, "#0d1330");
+    bg.addColorStop(1, "#160d2d");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    var pulseRadius = Math.max(w, h) * (0.34 + smoothEnergy * 0.14 + smoothBeat * 0.06);
+    var glow = ctx.createRadialGradient(w * 0.5, h * 0.42, 10, w * 0.5, h * 0.42, pulseRadius);
+    glow.addColorStop(0, "rgba(92, 225, 230, " + (0.14 + smoothEnergy * 0.14).toFixed(3) + ")");
+    glow.addColorStop(0.5, "rgba(255, 106, 213, " + (0.08 + smoothBeat * 0.09).toFixed(3) + ")");
+    glow.addColorStop(1, "rgba(6, 9, 19, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle audio bars on left & right wings
+    var barBaseY = h * 0.78;
+    for (var b = 0; b < 8; b++) {
+      var bv = smoothBands[b] || (0.1 + 0.08 * Math.sin(ts * 0.002 + b));
+      var bh = 22 + bv * 150;
+      var lx = geo.leftX - 36 - b * 18;
+      var rx = geo.leftX + geo.trackW + 24 + b * 18;
+      ctx.fillStyle = "rgba(92, 225, 230, 0.28)";
+      ctx.fillRect(lx, barBaseY - bh, 10, bh);
+      ctx.fillStyle = "rgba(255, 106, 213, 0.28)";
+      ctx.fillRect(rx, barBaseY - bh, 10, bh);
+    }
+
+    // Highway deck
+    ctx.fillStyle = "rgba(6, 10, 22, " + cfg.laneOpacity.toFixed(2) + ")";
+    ctx.fillRect(geo.leftX, 0, geo.trackW, h);
+
+    // Lane dividers & press beams
+    for (var i = 0; i < 4; i++) {
+      var lx0 = geo.leftX + i * geo.laneW;
+      if (laneFlash[i] > 0.01) {
+        var beam = ctx.createLinearGradient(0, geo.hitY - 260, 0, geo.hitY);
+        beam.addColorStop(0, "rgba(255,255,255,0)");
+        beam.addColorStop(1, LANE_COLORS[i] + "44");
+        ctx.fillStyle = beam;
+        ctx.fillRect(lx0 + 2, geo.hitY - 260, geo.laneW - 4, 260);
+        laneFlash[i] = Math.max(0, laneFlash[i] - dt * 5.2);
+      }
+      ctx.strokeStyle = "rgba(140, 210, 255, 0.16)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(lx0, 0);
+      ctx.lineTo(lx0, h);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(92, 225, 230, 0.52)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(geo.leftX, -2, geo.trackW, h + 4);
+
+    // Hit line
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.fillRect(geo.leftX, geo.hitY - 3, geo.trackW, 6);
+
+    // Key receptors
+    for (var k = 0; k < 4; k++) {
+      var kx = geo.leftX + k * geo.laneW + 8;
+      var kw = geo.laneW - 16;
+      ctx.fillStyle = laneDown[k] ? LANE_COLORS[k] : "rgba(18, 28, 54, 0.82)";
+      ctx.strokeStyle = LANE_COLORS[k];
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(kx, geo.hitY + 14, kw, 40, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = laneDown[k] ? "#060913" : "#e6f5ff";
+      ctx.font = "700 18px Segoe UI, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(state.keys[k] || "", kx + kw * 0.5, geo.hitY + 34);
+    }
+
+    if (state.active) {
+      var nowMs = getPlayNowMs();
+      var pxPerMs = 0.48 * cfg.scrollSpeed;
+      var unjudgedRemaining = 0;
+
+      for (var ni = 0; ni < notes.length; ni++) {
+        var note = notes[ni];
+        if (note.judged) continue;
+
+        if (note.holding && nowMs >= note.endMs) {
+          note.holding = false;
+          note.judged = true;
+          recordJudge("perfect", 0, note.lane);
+          continue;
+        }
+        if (!note.holding && nowMs - note.tMs > 165) {
+          note.judged = true;
+          recordJudge("miss", note.tMs - nowMs, note.lane);
+          continue;
+        }
+
+        unjudgedRemaining++;
+        var ny = geo.hitY - (note.tMs - nowMs) * pxPerMs;
+        var nx = geo.leftX + note.lane * geo.laneW + 10;
+        var nw = geo.laneW - 20;
+
+        if (note.type === "hold") {
+          var tailY = geo.hitY - (note.endMs - nowMs) * pxPerMs;
+          var drawBottom = Math.min(geo.hitY, Math.max(tailY, ny));
+          var drawTop = Math.min(drawBottom, tailY);
+          if (drawBottom >= -40 && drawTop <= h + 40) {
+            ctx.fillStyle = LANE_COLORS[note.lane] + "66";
+            ctx.fillRect(nx + nw * 0.2, drawTop, nw * 0.6, Math.max(6, drawBottom - drawTop));
+          }
+        }
+
+        if (ny >= -36 && ny <= h + 36) {
+          ctx.fillStyle = LANE_COLORS[note.lane];
+          ctx.beginPath();
+          ctx.roundRect(nx, ny - 11, nw, 22, 8);
+          ctx.fill();
+          ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+          ctx.fillRect(nx + 8, ny - 3, nw - 16, 4);
+        }
+      }
+
+      if (state.chartSource !== "fft" && notes.length > 0 && unjudgedRemaining === 0 && !resultSent) {
+        sendFinalResult(true);
+      }
+
+      // Combo & Judge center display
+      if (combo > 0) {
+        ctx.fillStyle = "rgba(255, 255, 255, 0.92)";
+        ctx.font = "800 54px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(String(combo), w * 0.5, h * 0.34);
+        ctx.fillStyle = "rgba(165, 225, 255, 0.75)";
+        ctx.font = "700 13px Segoe UI, sans-serif";
+        ctx.fillText("COMBO", w * 0.5, h * 0.34 + 34);
+      }
+
+      if (judgeTimer > 0 && judgeText) {
+        judgeTimer = Math.max(0, judgeTimer - dt);
+        ctx.globalAlpha = Math.min(1, judgeTimer * 3);
+        ctx.fillStyle = judgeColor;
+        ctx.font = "800 26px Segoe UI, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(judgeText, w * 0.5, geo.hitY - 96);
+        ctx.globalAlpha = 1;
+      }
+    }
+
+    // Particles
+    for (var pi = particles.length - 1; pi >= 0; pi--) {
+      var p = particles[pi];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.14;
+      p.life -= dt * 2.4;
+      if (p.life <= 0) {
+        particles.splice(pi, 1);
+        continue;
+      }
+      ctx.globalAlpha = p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    lastNowMs = ts;
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>音频反应粒子</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #04060a; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+<script>
+/* 音频反应粒子示范壁纸：
+ *
+ *   频谱是**下载前算好的**（同目录 spectrum.ana.json，由 make-ana.mjs 生成，schema penguin.ana/1：
+ *   30 fps × 600 帧 × 32 个对数频带，值域 0..1）。页面里不做 FFT，只按时间取帧。
+ *   每帧拿各频带能量：能量高的频带往外甩粒子，中间那圈圆环按频带张开。
+ *
+ *   四个旋钮来自同目录的 wallpaper.json：灵敏度 / 粒子数 / 色相 / 拖尾。
+ *   ana.json 读不到时退化成合成数据（用 sin 拼出来），画面照样动，方便单独看页面。
+ */
+(function () {
+  var canvas = document.getElementById('stage');
+  var ctx = canvas.getContext('2d');
+
+  var props = { sensitivity: 1, count: 180, hue: 300, trail: 0.28 };
+  function apply(key, value) {
+    if (typeof value === 'undefined' || value === null) return;
+    if (!(key in props)) return;
+    props[key] = Number(value);
+    if (key === 'count') rebuild();
+  }
+  if (window.penguin) {
+    if (window.penguin.properties) for (var k in window.penguin.properties) apply(k, window.penguin.properties[k]);
+    if (window.penguin.onProperty) window.penguin.onProperty(apply);
+  }
+  window.addEventListener('penguin:prop', function (event) {
+    if (event.detail) apply(event.detail.key, event.detail.value);
+  });
+
+  var W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    W = Math.max(1, Math.floor(innerWidth * DPR));
+    H = Math.max(1, Math.floor(innerHeight * DPR));
+    canvas.width = W;
+    canvas.height = H;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // ---------------------------------------------------------------- 频谱数据
+  var FPS = 30, BANDS = 32, spectrum = null, frameCount = 600;
+
+  function synthetic() {
+    // 没有 ana.json 时的兜底：低频慢、高频跳，够看出「随音乐动」的意思
+    var frames = [];
+    for (var f = 0; f < 600; f++) {
+      var row = [];
+      for (var b = 0; b < BANDS; b++) {
+        var e = 0.5 + 0.5 * Math.sin(f * 0.18 + b * 0.55) * Math.cos(f * 0.061 - b * 0.31);
+        row.push(Math.max(0, Math.min(1, e * (b < 6 ? 1.15 : 0.85))));
+      }
+      frames.push(row);
+    }
+    return frames;
+  }
+
+  function useSpectrum(data) {
+    if (!data || !data.length) return;
+    spectrum = data;
+    frameCount = data.length;
+    FPS = (data.doc && data.doc.fps) || FPS;
+    BANDS = data[0].length || BANDS;
+  }
+
+  var fallback = synthetic();
+  useSpectrum(fallback);
+
+  fetch('spectrum.ana.json')
+    .then(function (response) { return response.ok ? response.json() : null; })
+    .then(function (doc) {
+      if (!doc || doc.schema !== 'penguin.ana/1' || !doc.data || !doc.data.length) return;
+      FPS = doc.fps || FPS;
+      frameCount = doc.data.length;
+      spectrum = doc.data;
+      BANDS = doc.bands || BANDS;
+      console.log('ana loaded: ' + frameCount + ' frames x ' + BANDS + ' bands @ ' + FPS + 'fps');
+    })
+    .catch(function () { /* 读不到就用合成的 */ });
+
+  // ---------------------------------------------------------------- 粒子
+  var particles = [];
+
+  function rebuild() {
+    var want = Math.max(10, Math.round(props.count));
+    while (particles.length > want) particles.pop();
+    while (particles.length < want) particles.push(spawn(true));
+  }
+
+  function spawn(anywhere) {
+    var cx = W / 2, cy = H / 2;
+    var angle = Math.random() * Math.PI * 2;
+    var radius = (anywhere ? Math.random() : 0.55 + Math.random() * 0.1) * Math.min(W, H) * 0.42;
+    return {
+      x: cx + Math.cos(angle) * radius,
+      y: cy + Math.sin(angle) * radius,
+      vx: Math.cos(angle) * (20 + Math.random() * 40),
+      vy: Math.sin(angle) * (20 + Math.random() * 40),
+      life: 1,
+      decay: 0.25 + Math.random() * 0.45,
+      band: Math.floor(Math.random() * BANDS),
+      size: 1.1 + Math.random() * 2.4
+    };
+  }
+
+  function boom(band, energy) {
+    // 一个频带在「响」：把若干粒子从那个角度甩出去
+    var angle = (band / BANDS) * Math.PI * 2 - Math.PI / 2;
+    var count = Math.min(6, 1 + Math.round(energy * 5));
+    for (var i = 0; i < count && particles.length; i++) {
+      var p = particles[Math.floor(Math.random() * particles.length)];
+      if (!p) continue;
+      var speed = (120 + energy * 420) * DPR;
+      p.x = W / 2 + Math.cos(angle) * Math.min(W, H) * 0.18;
+      p.y = H / 2 + Math.sin(angle) * Math.min(W, H) * 0.18;
+      p.vx = Math.cos(angle) * speed + (Math.random() - 0.5) * 40;
+      p.vy = Math.sin(angle) * speed + (Math.random() - 0.5) * 40;
+      p.life = 1;
+      p.size = 1.2 + energy * 3.2;
+      p.band = band;
+    }
+  }
+
+  rebuild();
+
+  // ---------------------------------------------------------------- 循环
+  var started = performance.now();
+  var last = started;
+  var frameIndex = 0;
+
+  function bandsAt(seconds) {
+    var index = Math.floor(seconds * FPS) % frameCount;
+    if (index !== frameIndex) frameIndex = index;
+    return spectrum[frameIndex] || fallback[0];
+  }
+
+  function draw(now) {
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    var seconds = (now - started) / 1000;
+    var bands = bandsAt(seconds);
+    var hue = Number(props.hue) || 0;
+    var sens = Math.max(0.05, Number(props.sensitivity) || 1);
+
+    // 拖尾：一层半透明底色，数值越大拖尾越长（0 = 全清）
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = 'rgba(4, 6, 10, ' + Math.max(0.04, 1 - Math.min(1, props.trail) * 0.95).toFixed(3) + ')';
+    ctx.fillRect(0, 0, W, H);
+
+    // 中心那一圈：每个频带一段弧，能量决定长度与亮度
+    ctx.globalCompositeOperation = 'lighter';
+    var cx = W / 2, cy = H / 2, unit = Math.min(W, H);
+    for (var b = 0; b < BANDS; b++) {
+      // 频谱值本身偏小（安静段接近 0），给一个底噪让圆环一直是「活的」
+      var energy = Math.min(1, 0.10 + bands[b] * sens * 1.35);
+      if (energy > 0.92) boom(b, energy);
+      var angle = (b / BANDS) * Math.PI * 2 - Math.PI / 2;
+      var inner = unit * 0.19;
+      var outer = inner + unit * (0.03 + energy * 0.24);
+      ctx.beginPath();
+      ctx.strokeStyle = 'hsla(' + (hue + b * 1.1) % 360 + ', 92%, ' + (52 + energy * 26).toFixed(0) + '%, '
+        + (0.16 + energy * 0.6).toFixed(3) + ')';
+      ctx.lineWidth = (2 + energy * 5) * DPR;
+      ctx.moveTo(cx + Math.cos(angle) * inner, cy + Math.sin(angle) * inner);
+      ctx.lineTo(cx + Math.cos(angle) * outer, cy + Math.sin(angle) * outer);
+      ctx.stroke();
+    }
+
+    // 粒子
+    for (var i = 0; i < particles.length; i++) {
+      var p = particles[i];
+      p.life -= dt * p.decay;
+      if (p.life <= 0) {
+        var fresh = spawn(true);
+        fresh.life = 0.35 + Math.random() * 0.5;
+        particles[i] = fresh;
+        p = fresh;
+      }
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.985;
+      p.vy *= 0.985;
+      // 中心一点点引力，粒子不会一直飞出去
+      p.vx += (cx - p.x) * 0.0006 * dt * 60;
+      p.vy += (cy - p.y) * 0.0006 * dt * 60;
+
+      var alpha = Math.max(0, Math.min(1, p.life)) * 0.85;
+      var band = Math.min(BANDS - 1, Math.max(0, p.band));
+      var glow = Math.min(1, (bands[band] || 0) * sens);
+      ctx.beginPath();
+      ctx.fillStyle = 'hsla(' + (hue + p.band * 1.6) % 360 + ', 95%, ' + (58 + glow * 24).toFixed(0) + '%, '
+        + alpha.toFixed(3) + ')';
+      ctx.arc(p.x, p.y, p.size * DPR * (0.7 + glow * 0.9), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 中心柔光，跟着低频走
+    var low = Math.min(1, (bands[0] + bands[1] + bands[2]) / 3 * sens);
+    var glowRadius = unit * (0.1 + low * 0.16);
+    var gradient = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowRadius);
+    gradient.addColorStop(0, 'hsla(' + hue + ', 95%, 70%, ' + (0.10 + low * 0.35).toFixed(3) + ')');
+    gradient.addColorStop(1, 'hsla(' + hue + ', 95%, 60%, 0)');
+    ctx.fillStyle = gradient;
+    ctx.fillRect(cx - glowRadius, cy - glowRadius, glowRadius * 2, glowRadius * 2);
+
+    ctx.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(draw);
+  }
+
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

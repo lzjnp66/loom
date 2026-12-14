@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>参数演示 · 极光</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070c; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="sky"></canvas>
+<script>
+/* 参数演示壁纸：一条极光丝带 + 星点。
+ *
+ * 面板上的四个旋钮来自同目录的 wallpaper.json，内核把它们推成
+ * window.penguin.properties（并回调 penguin.onProperty）。
+ * 没有内核时（直接用浏览器打开）就用这里的默认值，页面照样能看。 */
+(function () {
+  var canvas = document.getElementById('sky');
+  var ctx = canvas.getContext('2d');
+  var props = { speed: 1, hue: 200, glow: 0.6, stars: true };
+
+  function apply(key, value) {
+    if (typeof value === 'undefined' || value === null) return;
+    props[key] = value;
+  }
+
+  // 内核侧接口：window.penguin 由注入的桥提供（见 src/Sources.cs 的 Bridge）。
+  if (window.penguin) {
+    if (window.penguin.properties) for (var key in window.penguin.properties) apply(key, window.penguin.properties[key]);
+    window.penguin.onProperty(apply);
+  }
+  window.addEventListener('penguin:prop', function (event) {
+    if (event.detail) apply(event.detail.key, event.detail.value);
+  });
+
+  var W = 0, H = 0, DPR = 1;
+  function resize() {
+    DPR = window.devicePixelRatio || 1;
+    W = Math.max(1, Math.floor(innerWidth * DPR));
+    H = Math.max(1, Math.floor(innerHeight * DPR));
+    canvas.width = W;
+    canvas.height = H;
+    makeStars();
+  }
+  window.addEventListener('resize', resize);
+
+  var stars = [];
+  function makeStars() {
+    stars = [];
+    var count = Math.round((W * H) / 16000);
+    for (var i = 0; i < count; i++) {
+      stars.push({ x: Math.random() * W, y: Math.random() * H * 0.75,
+                   r: (0.4 + Math.random() * 1.4) * DPR, a: 0.2 + Math.random() * 0.7,
+                   p: Math.random() * Math.PI * 2 });
+    }
+  }
+
+  // 三条丝带，各自不同的相位与厚度：叠起来像流动的极光。
+  var ribbons = [
+    { y: 0.34, amp: 0.12, width: 130, phase: 0.0, alpha: 0.55 },
+    { y: 0.46, amp: 0.16, width: 90, phase: 1.7, alpha: 0.4 },
+    { y: 0.6, amp: 0.1, width: 160, phase: 3.4, alpha: 0.3 }
+  ];
+
+  var t = 0;
+  var last = performance.now();
+
+  function frame(now) {
+    var dt = Math.min(0.05, (now - last) / 1000);
+    last = now;
+    t += dt * (Number(props.speed) || 0);
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  function draw() {
+    var hue = Number(props.hue) || 0;
+    var glow = Math.max(0, Math.min(1, Number(props.glow)));
+
+    var sky = ctx.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, 'hsl(' + (hue + 200) % 360 + ', 55%, 5%)');
+    sky.addColorStop(0.55, 'hsl(' + (hue + 160) % 360 + ', 45%, 9%)');
+    sky.addColorStop(1, 'hsl(' + (hue + 30) % 360 + ', 60%, 13%)');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    if (props.stars) {
+      for (var i = 0; i < stars.length; i++) {
+        var star = stars[i];
+        var twinkle = 0.55 + 0.45 * Math.sin(t * 1.6 + star.p);
+        ctx.globalAlpha = star.a * twinkle;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(star.x, star.y, star.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (var r = 0; r < ribbons.length; r++) {
+      var ribbon = ribbons[r];
+      var baseY = H * ribbon.y;
+      ctx.beginPath();
+      ctx.moveTo(-40, baseY);
+      var steps = 24;
+      for (var s = 0; s <= steps; s++) {
+        var x = (W + 80) * (s / steps) - 40;
+        var wave = Math.sin(t * 0.5 + ribbon.phase + (s / steps) * Math.PI * 2.2) * H * ribbon.amp
+                 + Math.sin(t * 0.23 + r + (s / steps) * 4.1) * H * ribbon.amp * 0.45;
+        ctx.lineTo(x, baseY + wave);
+      }
+      ctx.lineTo(W + 40, baseY + H * 0.6);
+      ctx.lineTo(-40, baseY + H * 0.6);
+      ctx.closePath();
+
+      var fill = ctx.createLinearGradient(0, baseY - H * 0.2, 0, baseY + H * 0.5);
+      fill.addColorStop(0, 'hsla(' + (hue + r * 26) % 360 + ', 92%, 62%, ' + (ribbon.alpha * (0.35 + glow * 0.65)).toFixed(3) + ')');
+      fill.addColorStop(0.6, 'hsla(' + (hue + 20 + r * 26) % 360 + ', 88%, 52%, ' + (ribbon.alpha * 0.3 * (0.2 + glow)).toFixed(3) + ')');
+      fill.addColorStop(1, 'hsla(' + (hue + 40) % 360 + ', 90%, 40%, 0)');
+      ctx.fillStyle = fill;
+      ctx.shadowColor = 'hsla(' + (hue + r * 20) % 360 + ', 96%, 62%, ' + (0.25 + glow * 0.7).toFixed(3) + ')';
+      ctx.shadowBlur = 30 + glow * 140;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // 底部地面反光：让画面有上下两半，截图里一眼能分出方向。
+    var ground = ctx.createLinearGradient(0, H * 0.72, 0, H);
+    ground.addColorStop(0, 'hsla(' + (hue + 10) % 360 + ', 70%, 20%, 0)');
+    ground.addColorStop(1, 'hsla(' + (hue + 10) % 360 + ', 70%, 26%, ' + (0.25 + glow * 0.3).toFixed(3) + ')');
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, H * 0.72, W, H * 0.28);
+  }
+
+  resize();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
