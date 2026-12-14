@@ -31,6 +31,7 @@ import { createNeteaseAccount } from './netease-account.mjs';
 import { createQqAccount } from './qq-account.mjs';
 import { createVideo } from './video.mjs';
 import { createReader } from './reader.mjs';
+import { createRhythm } from './rhythm.mjs';
 import { createWebViewBridge } from './webview-fetch.mjs';
 
 const VERSION = 'penguin-core/1';
@@ -142,7 +143,9 @@ const reader = createReader({
   log,
   webviewBridge,
 });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled });
+const rhythmEnabled = !!args['rhythm-enabled'];
+const rhythm = createRhythm({ store, enabled: rhythmEnabled, log });
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled, rhythm });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

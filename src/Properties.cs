@@ -46,6 +46,26 @@ namespace PenguinWall
         }
     }
 
+    internal sealed class WallpaperRhythmMeta
+    {
+        public string ModeId = "4k-fall";
+        public string Input = "keyboard";
+        public int Lanes = 4;
+        public string[] DefaultKeys = new string[] { "D", "F", "J", "K" };
+        public string PreferredChart = "beat";
+
+        public Dictionary<string, object> ToPayload()
+        {
+            Dictionary<string, object> d = new Dictionary<string, object>();
+            d["modeId"] = ModeId;
+            d["input"] = Input;
+            d["lanes"] = Lanes;
+            d["defaultKeys"] = DefaultKeys;
+            d["preferredChart"] = PreferredChart;
+            return d;
+        }
+    }
+
     /// <summary>Everything one wallpaper declares, plus the values the user last left it at.</summary>
     internal sealed class WallpaperProperties
     {
@@ -54,9 +74,12 @@ namespace PenguinWall
         private readonly List<WallpaperProperty> _items = new List<WallpaperProperty>();
 
         public string SourceFile;
+        public HashSet<string> Capabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public WallpaperRhythmMeta Rhythm;
 
         public List<WallpaperProperty> Items { get { return _items; } }
         public bool Any { get { return _items.Count > 0; } }
+        public bool HasCapability(string cap) { return !string.IsNullOrEmpty(cap) && Capabilities.Contains(cap); }
 
         public WallpaperProperty Find(string key)
         {
@@ -123,6 +146,17 @@ namespace PenguinWall
         /// <summary>Reads the declaration next to the wallpaper. Never throws: no file, no knobs.</summary>
         public static WallpaperProperties Load(WallpaperItem item)
         {
+            return LoadInternal(item, false);
+        }
+
+        /// <summary>Quiet metadata-only read for library scanning (avoids noisy props logs).</summary>
+        public static WallpaperProperties LoadMeta(WallpaperItem item)
+        {
+            return LoadInternal(item, true);
+        }
+
+        private static WallpaperProperties LoadInternal(WallpaperItem item, bool quiet)
+        {
             WallpaperProperties set = new WallpaperProperties();
             if (item == null) return set;
             string file = LocalFile(item);
@@ -133,8 +167,12 @@ namespace PenguinWall
                 JavaScriptSerializer json = new JavaScriptSerializer();
                 json.MaxJsonLength = 1 << 20;
                 Dictionary<string, object> root = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(file));
+                if (root == null) return set;
+                ReadCapabilitiesAndRhythm(root, set);
+                if (quiet) return set;
+
                 object raw;
-                if (root == null || !root.TryGetValue("properties", out raw)) return set;
+                if (!root.TryGetValue("properties", out raw)) return set;
                 System.Collections.IList list = raw as System.Collections.IList;
                 if (list == null) return set;
                 foreach (object entry in list)
@@ -152,9 +190,77 @@ namespace PenguinWall
             }
             catch (Exception ex)
             {
-                Log.Write("props: cannot read " + file + ": " + ex.Message);
+                if (!quiet) Log.Write("props: cannot read " + file + ": " + ex.Message);
             }
             return set;
+        }
+
+        private static void ReadCapabilitiesAndRhythm(Dictionary<string, object> root, WallpaperProperties set)
+        {
+            object rawCaps;
+            if (root.TryGetValue("capabilities", out rawCaps) && rawCaps != null)
+            {
+                System.Collections.IList capList = rawCaps as System.Collections.IList;
+                if (capList != null)
+                {
+                    foreach (object c in capList)
+                    {
+                        string s = Convert.ToString(c, CultureInfo.InvariantCulture);
+                        if (!string.IsNullOrEmpty(s))
+                        {
+                            s = s.Trim().ToLowerInvariant();
+                            if (s.Length > 0) set.Capabilities.Add(s);
+                        }
+                    }
+                }
+            }
+
+            object rawRhythm;
+            if (root.TryGetValue("rhythm", out rawRhythm) && rawRhythm != null)
+            {
+                Dictionary<string, object> rd = rawRhythm as Dictionary<string, object>;
+                if (rd != null)
+                {
+                    WallpaperRhythmMeta meta = new WallpaperRhythmMeta();
+                    object v;
+                    if (rd.TryGetValue("modeId", out v) && v != null)
+                    {
+                        string mv = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+                        if (mv.Length > 0) meta.ModeId = mv;
+                    }
+                    if (rd.TryGetValue("input", out v) && v != null)
+                    {
+                        string iv = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+                        if (iv.Length > 0) meta.Input = iv;
+                    }
+                    if (rd.TryGetValue("preferredChart", out v) && v != null)
+                    {
+                        string pv = Convert.ToString(v, CultureInfo.InvariantCulture).Trim();
+                        if (pv.Length > 0) meta.PreferredChart = pv;
+                    }
+                    int lanes = (int)Math.Round(Number(rd, "lanes", 4));
+                    if (lanes < 1) lanes = 1;
+                    if (lanes > 8) lanes = 8;
+                    meta.Lanes = lanes;
+
+                    if (rd.TryGetValue("defaultKeys", out v) && v != null)
+                    {
+                        System.Collections.IList kl = v as System.Collections.IList;
+                        if (kl != null && kl.Count > 0)
+                        {
+                            List<string> keys = new List<string>();
+                            foreach (object k in kl)
+                            {
+                                string ks = Convert.ToString(k, CultureInfo.InvariantCulture);
+                                if (!string.IsNullOrEmpty(ks)) keys.Add(ks.Trim().ToUpperInvariant());
+                            }
+                            if (keys.Count > 0) meta.DefaultKeys = keys.ToArray();
+                        }
+                    }
+                    set.Rhythm = meta;
+                    set.Capabilities.Add("rhythm");
+                }
+            }
         }
 
         private static string[] Keys(WallpaperProperties set)

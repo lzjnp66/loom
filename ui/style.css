@@ -2606,6 +2606,16 @@ select {
 /* ---- §3.4C 桌面组件插件宿主 ---- */
 .widget-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 
+/* ---- §3.7 音游引擎控件与库角标 ---- */
+.card .thumb .tag.rhythm-tag { left: auto; right: 8px; background: color-mix(in oklab, var(--neon-a) 32%, rgba(10, 16, 30, 0.84)); border-color: color-mix(in oklab, var(--neon-a) 62%, transparent); color: #d8fbff; }
+.rhythm-engine-controls { margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.rhythm-ctrl-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.rhythm-inline-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+.rhythm-inline-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--text-dim); }
+.rhythm-inline-field b { color: var(--text-hi); font-weight: 600; }
+.rhythm-inline-field select, .rhythm-inline-field input[type="text"] { height: 28px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--ink-2); color: var(--text-hi); font-size: 12px; }
+.rhythm-inline-field input[type="range"] { width: 100%; accent-color: var(--accent); }
+
 /* ---- §3.4.5 网易云 / QQ 音乐官方账号胶囊、扫码模态框与云端曲库 ---- */
 .mq-top-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .mq-top-head .ma-capsule, .mq-top-head .ma-capsules { margin-left: auto; }

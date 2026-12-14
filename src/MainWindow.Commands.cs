@@ -120,6 +120,10 @@ namespace PenguinWall
                     WidgetsCommand(message);
                     break;
 
+                case "rhythm":
+                    RhythmCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;
@@ -585,6 +589,34 @@ namespace PenguinWall
 
                 case "desktopWidgetsOpacity":
                     _engine.SetDesktopWidgetsOpacity(Int(message, "value"));
+                    break;
+
+                case "rhythmEnabled":
+                {
+                    bool on = Bool(message, "value");
+                    string rMsg = _engine.Rhythm.SetEnabled(on);
+                    Toast(rMsg, "info");
+                    break;
+                }
+
+                case "rhythmOffsetMs":
+                    _engine.Rhythm.SetOffsetMs(Int(message, "value"));
+                    break;
+
+                case "rhythmDifficulty":
+                    _engine.Rhythm.SetDifficulty(Str(message, "value"));
+                    break;
+
+                case "rhythmKeys4k":
+                    _engine.Rhythm.SetKeys4k(Str(message, "value"));
+                    break;
+
+                case "rhythmStageMode":
+                    _engine.Rhythm.SetStageMode(Str(message, "value"));
+                    break;
+
+                case "rhythmHotkey":
+                    _engine.Rhythm.SetHotkey(Str(message, "value"));
                     break;
 
                 case "autostart":

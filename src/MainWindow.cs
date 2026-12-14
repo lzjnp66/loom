@@ -361,6 +361,7 @@ namespace PenguinWall
             HookDesktopShelfEvents();
             HookDynamicIslandEvents();
             HookDesktopWidgetEvents();
+            HookRhythmEvents();
             HookVideoCoreEvents();
 
             // A finished track advances the queue even when nobody is looking at the panel.
@@ -1262,6 +1263,7 @@ namespace PenguinWall
             _hotkeys.SetDesktopIconsHotkey(_engine.Config.Get("desktop_icons_hotkey", "off"));
             InitVideoHotkeys(_hotkeys);
             InitReaderHotkeys(_hotkeys);
+            InitRhythmHotkeys(_hotkeys);
 
             _hotkeySource = System.Windows.Interop.HwndSource.FromHwnd(handle) as System.Windows.Interop.HwndSource;
             if (_hotkeySource != null) _hotkeySource.AddHook(WindowProc);

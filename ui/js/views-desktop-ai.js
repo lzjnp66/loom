@@ -257,14 +257,65 @@
   }
 
   var WIDGET_SCALE_OPTIONS = [75, 90, 100, 115, 125, 150];
+  var WIDGET_KIND_LABELS = {
+    widget: "桌面小组件",
+    engine: "交互引擎",
+    pet: "桌面伴侣"
+  };
   var WIDGET_CAP_LABELS = {
     music: "音乐联动",
     musiccontrol: "播控",
     mood: "情绪色",
     motion: "动效开关",
     audio: "频谱律动",
-    clock: "时钟"
+    clock: "时钟",
+    reader: "阅读微读",
+    readercontrol: "阅读播控",
+    rhythm: "音游引擎",
+    lyric: "逐字歌词",
+    pet: "桌宠伴侣",
+    aichat: "AI 对话",
+    voiceslot: "语音槽位"
   };
+
+  function rhythmEngineControlsHtml(rhythm) {
+    var r = rhythm || {};
+    var offset = Number(r.offsetMs);
+    if (!isFinite(offset)) offset = 0;
+    var diff = r.difficulty || "normal";
+    var stageMode = r.stageMode || "desktop";
+    var keys4k = r.keys4k || "D,F,J,K";
+    var hotkey = r.hotkey || "Alt+R";
+    return '<div class="rhythm-engine-controls">' +
+      '<div class="rhythm-ctrl-bar">' +
+        '<button type="button" class="btn tiny primary" data-rhythm-action="togglePlay">' +
+          (r.active ? "退出音游游玩" : "进入音游游玩") +
+        "</button>" +
+        '<span class="shelf-badge ' + (r.capable ? "pin" : "") + '">' +
+          (r.capable ? "当前壁纸支持音游" : "请先应用支持音游的壁纸") +
+        "</span>" +
+      "</div>" +
+      '<div class="rhythm-inline-grid">' +
+        '<label class="rhythm-inline-field"><span>延迟偏移 (<b id="setRhythmOffsetValue">' + offset + ' ms</b>)</span>' +
+          '<input type="range" id="setRhythmOffset" min="-200" max="200" step="5" value="' + offset + '"></label>' +
+        '<label class="rhythm-inline-field"><span>自动生谱难度</span>' +
+          '<select id="setRhythmDifficulty">' +
+            '<option value="easy"' + (diff === "easy" ? " selected" : "") + '>简单 (Easy)</option>' +
+            '<option value="normal"' + (diff === "normal" ? " selected" : "") + '>普通 (Normal)</option>' +
+            '<option value="hard"' + (diff === "hard" ? " selected" : "") + '>困难 (Hard)</option>' +
+          "</select></label>" +
+        '<label class="rhythm-inline-field"><span>游玩舞台模式</span>' +
+          '<select id="setRhythmStageMode">' +
+            '<option value="desktop"' + (stageMode === "desktop" ? " selected" : "") + '>桌面层抬升</option>' +
+            '<option value="fullscreen"' + (stageMode === "fullscreen" ? " selected" : "") + '>独立全屏舞台窗</option>' +
+          "</select></label>" +
+        '<label class="rhythm-inline-field"><span>4K 绑定键位</span>' +
+          '<input type="text" id="setRhythmKeys4k" class="input" value="' + esc(keys4k) + '" placeholder="D,F,J,K"></label>' +
+        '<label class="rhythm-inline-field"><span>全局游玩热键</span>' +
+          '<input type="text" id="setRhythmHotkey" class="input" value="' + esc(hotkey) + '" placeholder="Alt+R 或 off"></label>' +
+      "</div>" +
+    "</div>";
+  }
 
   function widgetsSectionHtml() {
     var s = S.settings || {};
@@ -302,30 +353,41 @@
     } else {
       html += '<div class="shelf-list">' + widgets.map(function (w) {
         var caps = Array.isArray(w.capabilities) ? w.capabilities : [];
+        var kind = String(w.kind || "widget").toLowerCase();
+        var kindLabel = WIDGET_KIND_LABELS[kind] || "桌面小组件";
+        var isEngine = kind === "engine";
+        var rhythm = s.rhythm || {};
         var scaleVal = Number(w.scale) || 100;
         var scaleId = "widgetScale-" + String(w.id || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+        var stateLabel = isEngine
+          ? (w.running ? "游玩中" : (w.enabled ? "已启用" : "已停用（零开销）"))
+          : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用"));
+        var actionsHtml = isEngine
+          ? '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
+              (w.enabled ? "停用" : "启用") + "</button>"
+          : '<label class="shelf-anim-label" for="' + esc(scaleId) + '"><span>缩放</span>' +
+              '<select id="' + esc(scaleId) + '" data-widget-scale="' + esc(w.id) + '">' +
+                WIDGET_SCALE_OPTIONS.map(function (sc) {
+                  return '<option value="' + sc + '"' + (scaleVal === sc ? " selected" : "") + ">" + sc + "%</option>";
+                }).join("") +
+              "</select></label>" +
+            '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
+              (w.enabled ? "停用" : "启用") + "</button>" +
+            '<button type="button" class="btn tiny ' + (w.pinned ? "primary" : "ghost") + '" data-widget-pin="' + esc(w.id) + '" data-pinned="' + (w.pinned ? "1" : "0") + '">' +
+              (w.pinned ? "取消置顶" : "置顶显示") + "</button>" +
+            '<button type="button" class="btn tiny ghost" data-widget-reload="' + esc(w.id) + '">重载</button>' +
+            '<button type="button" class="btn tiny ghost" data-widget-reset="' + esc(w.id) + '">重置位置</button>';
+
         return '<div class="shelf-card' + (w.running ? " pinned" : "") + '">' +
           '<div class="shelf-card-head">' +
             '<div class="shelf-card-title">' +
               '<b>' + esc(w.name || w.id) + "</b>" +
+              '<span class="shelf-badge">' + esc(kindLabel) + "</span>" +
               '<span class="shelf-badge">v' + esc(w.version || "1.0.0") + "</span>" +
-              '<span class="shelf-badge ' + (w.running ? "pin" : "") + '">' + (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用")) + "</span>" +
-              '<span class="shelf-badge">' + (w.width || 0) + "×" + (w.height || 0) + "</span>" +
+              '<span class="shelf-badge ' + (w.running || (isEngine && w.enabled) ? "pin" : "") + '">' + stateLabel + "</span>" +
+              (!isEngine ? ('<span class="shelf-badge">' + (w.width || 0) + "×" + (w.height || 0) + "</span>") : "") +
             "</div>" +
-            '<div class="shelf-card-actions">' +
-              '<label class="shelf-anim-label" for="' + esc(scaleId) + '"><span>缩放</span>' +
-                '<select id="' + esc(scaleId) + '" data-widget-scale="' + esc(w.id) + '">' +
-                  WIDGET_SCALE_OPTIONS.map(function (sc) {
-                    return '<option value="' + sc + '"' + (scaleVal === sc ? " selected" : "") + ">" + sc + "%</option>";
-                  }).join("") +
-                "</select></label>" +
-              '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
-                (w.enabled ? "停用" : "启用") + "</button>" +
-              '<button type="button" class="btn tiny ' + (w.pinned ? "primary" : "ghost") + '" data-widget-pin="' + esc(w.id) + '" data-pinned="' + (w.pinned ? "1" : "0") + '">' +
-                (w.pinned ? "取消置顶" : "置顶显示") + "</button>" +
-              '<button type="button" class="btn tiny ghost" data-widget-reload="' + esc(w.id) + '">重载</button>' +
-              '<button type="button" class="btn tiny ghost" data-widget-reset="' + esc(w.id) + '">重置位置</button>' +
-            "</div>" +
+            '<div class="shelf-card-actions">' + actionsHtml + "</div>" +
           "</div>" +
           (w.description ? '<div class="shelf-card-meta">' + esc(w.description) + "</div>" : "") +
           '<div class="widget-caps">' +
@@ -335,6 +397,7 @@
               return '<span class="shelf-badge">' + esc(WIDGET_CAP_LABELS[key] || c) + "</span>";
             }).join("") +
           "</div>" +
+          (isEngine && w.enabled && w.id === "rhythm-engine" ? rhythmEngineControlsHtml(rhythm) : "") +
         "</div>";
       }).join("") + "</div>";
     }
@@ -403,12 +466,27 @@
         send({ cmd: "widgets", action: "setScale", id: ev.target.dataset.widgetScale, scale: parseInt(ev.target.value, 10) });
       };
     }
+
+    var rOffset = $("setRhythmOffset");
+    if (rOffset) {
+      rOffset.oninput = function () {
+        var lbl = $("setRhythmOffsetValue");
+        if (lbl) lbl.textContent = rOffset.value + " ms";
+      };
+      rOffset.onchange = function () {
+        send({ cmd: "setting", key: "rhythmOffsetMs", value: parseInt(rOffset.value, 10) });
+      };
+    }
+    bindVal("setRhythmDifficulty", "rhythmDifficulty");
+    bindVal("setRhythmStageMode", "rhythmStageMode");
+    bindVal("setRhythmKeys4k", "rhythmKeys4k");
+    bindVal("setRhythmHotkey", "rhythmHotkey");
   }
 
   function renderDesktop() {
     var s = S.settings || {};
     var focused = document.activeElement;
-    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput")
+    var focusId = focused && (focused.id === "setDesktopIconsHotkey" || focused.id === "iconSnapshotName" || focused.id === "lxUrlInput" || focused.id === "shelfNewGroupName" || focused.id === "shelfRenameInput" || focused.id === "setRhythmKeys4k" || focused.id === "setRhythmHotkey")
       ? focused.id : null;
     var caret = 0;
     if (focusId) { try { caret = focused.selectionStart || 0; } catch (error) { caret = 0; } }
@@ -505,6 +583,17 @@
     }
     if (target.dataset.widgetReload) { send({ cmd: "widgets", action: "reload", id: target.dataset.widgetReload }); return true; }
     if (target.dataset.widgetReset) { send({ cmd: "widgets", action: "resetPosition", id: target.dataset.widgetReset }); return true; }
+    if (target.dataset.rhythmAction) {
+      var rAct = target.dataset.rhythmAction;
+      if (rAct === "togglePlay") {
+        send({ cmd: "rhythm", action: "togglePlay" });
+      } else if (rAct === "openConfig") {
+        ui.view = "desktop";
+        ui.desktopSubTab = "widgets";
+        PW.renderAll();
+      }
+      return true;
+    }
     if (target.dataset.islandAction) {
       send({ cmd: "island", action: target.dataset.islandAction });
       log("ui: island " + target.dataset.islandAction);

@@ -56,6 +56,17 @@ namespace PenguinWall
         public int TtsSleepMinutes;
     }
 
+    internal sealed class IslandRhythmSnapshot
+    {
+        public bool Enabled;
+        public bool Active;
+        public bool Capable;
+        public int Combo;
+        public int Score;
+        public double Acc = 100.0;
+        public string TrackTitle = "";
+    }
+
     internal sealed class IslandQuickGroup
     {
         public string Id = "";
@@ -156,6 +167,9 @@ namespace PenguinWall
         private readonly Button _btnReaderTtsNext;
         private readonly Button _btnReaderTtsSleep;
         private readonly Button _btnReaderOpenTab;
+        private readonly Border _rhythmBar;
+        private readonly TextBlock _rhythmBarText;
+        private readonly Button _btnRhythmToggle;
 
         private readonly TextBlock _stashHeaderText;
         private readonly Border _dragAllPill;
@@ -185,6 +199,7 @@ namespace PenguinWall
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private IslandVideoSnapshot _video = new IslandVideoSnapshot();
         private IslandReaderSnapshot _reader = new IslandReaderSnapshot();
+        private IslandRhythmSnapshot _rhythm = new IslandRhythmSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private List<string> _quickItems = new List<string>();
         private List<string> _stash = new List<string>();
@@ -241,6 +256,7 @@ namespace PenguinWall
         public event Action ReaderTtsPrevRequested;
         public event Action ReaderTtsNextRequested;
         public event Action ReaderTtsSleepCycleRequested;
+        public event Action RhythmToggleRequested;
         public event Action ToggleIconsRequested;
 #pragma warning disable 0067
         public event Action<string> OpenShelfGroupRequested;
@@ -944,6 +960,43 @@ namespace PenguinWall
             _readerBar.Child = readerBarGrid;
             row2Bars.Children.Add(_readerBar);
 
+            _rhythmBar = new Border
+            {
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1.2),
+                Padding = new Thickness(10, 5, 8, 5),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            Grid rhythmBarGrid = new Grid();
+            rhythmBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            rhythmBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            _rhythmBarText = new TextBlock
+            {
+                Text = "当前壁纸支持音游",
+                FontSize = 11.6,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            Grid.SetColumn(_rhythmBarText, 0);
+            rhythmBarGrid.Children.Add(_rhythmBarText);
+
+            _btnRhythmToggle = MakeChipButton("进入音游", "进入或退出音游游玩模式", delegate
+            {
+                if (RhythmToggleRequested != null) RhythmToggleRequested();
+            });
+            _btnRhythmToggle.Height = 22;
+            _btnRhythmToggle.Padding = new Thickness(9, 0, 9, 0);
+            Grid.SetColumn(_btnRhythmToggle, 1);
+            rhythmBarGrid.Children.Add(_btnRhythmToggle);
+
+            _rhythmBar.Child = rhythmBarGrid;
+            row2Bars.Children.Add(_rhythmBar);
+
             Grid.SetRow(row2Bars, 2);
             expLayout.Children.Add(row2Bars);
 
@@ -1634,6 +1687,34 @@ namespace PenguinWall
                     : "定时";
                 StyleChipButton(_btnReaderTtsToggle, _reader.TtsPlaying);
                 StyleChipButton(_btnReaderTtsSleep, _reader.TtsSleepMinutes > 0);
+            }
+            RefreshCompactLabels();
+        }
+
+        public void UpdateRhythm(IslandRhythmSnapshot rhythm)
+        {
+            _rhythm = rhythm ?? new IslandRhythmSnapshot();
+            bool showBar = _rhythm.Enabled && (_rhythm.Active || _rhythm.Capable);
+            _rhythmBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
+            if (showBar)
+            {
+                if (_rhythm.Active)
+                {
+                    _rhythmBarText.Text = string.Format(
+                        CultureInfo.InvariantCulture,
+                        "音游游玩中 · Combo {0} · {1} 分",
+                        _rhythm.Combo, _rhythm.Score);
+                    _btnRhythmToggle.Content = "退出音游";
+                    StyleChipButton(_btnRhythmToggle, true);
+                }
+                else
+                {
+                    _rhythmBarText.Text = string.IsNullOrEmpty(_rhythm.TrackTitle)
+                        ? "当前壁纸支持音游模式"
+                        : ("音游就绪 · " + _rhythm.TrackTitle);
+                    _btnRhythmToggle.Content = "进入音游";
+                    StyleChipButton(_btnRhythmToggle, false);
+                }
             }
             RefreshCompactLabels();
         }
@@ -2357,6 +2438,9 @@ namespace PenguinWall
             StyleChipButton(_btnReaderTtsNext, false);
             StyleChipButton(_btnReaderTtsSleep, _reader != null && _reader.TtsSleepMinutes > 0);
             StyleChipButton(_btnReaderOpenTab, false);
+            _rhythmBar.Background = new SolidColorBrush(Color.FromArgb(56, _accent.R, _accent.G, _accent.B));
+            _rhythmBar.BorderBrush = ShelfTheme.CreateNeonBorderBrush(_accent, 0.78);
+            StyleChipButton(_btnRhythmToggle, _rhythm != null && _rhythm.Active);
             UpdatePinVisual();
             UpdateDropZoneHighlight(_dragOverActive);
             ShelfTheme.ApplyGlassScrollStyle(_quickScroll, _accent);

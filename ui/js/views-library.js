@@ -13,9 +13,11 @@
       ? '<img src="' + item.thumb + '" alt="">'
       : placeholder(item.title, item.kind);
 
+    var hasRhythm = Array.isArray(item.capabilities) && item.capabilities.indexOf("rhythm") >= 0;
     return '<article class="card' + (item.id === ui.selectedId ? " selected" : "") + '" data-card="' + esc(item.id) + '">' +
       '<div class="thumb">' + thumb +
         '<span class="tag">' + esc(item.kindLabel) + "</span>" +
+        (hasRhythm ? '<span class="tag rhythm-tag">音游</span>' : "") +
         (isCurrent ? '<span class="using">正在使用</span>' : "") +
         '<div class="hover"><span class="hover-pill">' + (isCurrent ? "当前桌面壁纸" : "双击应用到桌面") + "</span></div>" +
       "</div>" +
@@ -309,9 +311,25 @@
         rows.push(fact("编码", "读取中…"));
       }
     }
+    var hasRhythmCap = Array.isArray(item.capabilities) && item.capabilities.indexOf("rhythm") >= 0;
+    if (hasRhythmCap) {
+      var rm = item.rhythm || {};
+      var rKeys = Array.isArray(rm.defaultKeys) && rm.defaultKeys.length ? rm.defaultKeys.join(",") : "D,F,J,K";
+      var rLanes = rm.lanes || 4;
+      rows.push(fact("交互模式", rLanes + "K 下落轨道 · " + rKeys));
+    }
     rows.push('<dt>位置</dt><dd class="loc"><span class="mono" title="' + esc(item.folder) + '">' +
       esc(midEllipsis(item.folder, 40)) + "</span>" +
       '<button class="btn tiny ghost" data-open="' + esc(item.folder) + '" title="在文件夹中显示">在文件夹中显示</button></dd>');
+    if (hasRhythmCap) {
+      var rSet = (S.settings && S.settings.rhythm) || {};
+      var canPlayNow = (item.id === S.current && !!rSet.enabled);
+      rows.push('<dt>音游</dt><dd>' +
+        (canPlayNow
+          ? '<button type="button" class="btn tiny primary" data-rhythm-action="togglePlay">' + (rSet.active ? "退出音游游玩" : "进入音游游玩") + "</button>"
+          : '<button type="button" class="btn tiny" data-rhythm-action="openConfig">前往「桌面 → 组件」开启音游引擎</button>') +
+        "</dd>");
+    }
     $("pvFacts").innerHTML = rows.join("");
 
     renderMediaControls(item);

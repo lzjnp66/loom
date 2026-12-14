@@ -1,0 +1,11 @@
+{
+  "id": "rhythm-engine",
+  "kind": "engine",
+  "name": "音游引擎底座",
+  "version": "1.0.0",
+  "author": "Penguin Wall",
+  "description": "为支持 rhythm 能力的交互壁纸提供毫秒级时钟插值、四级自动生谱、游玩态输入转发与成绩存档。",
+  "entry": "",
+  "defaultEnabled": false,
+  "capabilities": ["rhythm", "music", "audio", "lyric"]
+}

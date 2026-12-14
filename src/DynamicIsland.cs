@@ -34,6 +34,7 @@ namespace PenguinWall
         private IslandMusicSnapshot _music = new IslandMusicSnapshot();
         private IslandVideoSnapshot _video = new IslandVideoSnapshot();
         private IslandReaderSnapshot _reader = new IslandReaderSnapshot();
+        private IslandRhythmSnapshot _rhythm = new IslandRhythmSnapshot();
         private List<IslandQuickGroup> _groups = new List<IslandQuickGroup>();
         private IslandNotificationMonitor _notifyMonitor;
         private IslandNotification _activeNotification;
@@ -69,6 +70,7 @@ namespace PenguinWall
         public event Action RequestReaderTtsPrev;
         public event Action RequestReaderTtsNext;
         public event Action RequestReaderTtsSleepCycle;
+        public event Action RequestRhythmToggle;
         public event Action RequestToggleDesktopIcons;
         public event Action<string> RequestOpenShelfGroup;
         public event Action<Rect> RequestOpenShelfHub;
@@ -334,6 +336,12 @@ namespace PenguinWall
             _reader.Enabled = keepEnabled;
             _reader.BossHidden = keepBoss;
             if (Enabled && _window != null) _window.UpdateReader(_reader);
+        }
+
+        public void SetRhythmSnapshot(IslandRhythmSnapshot rhythm)
+        {
+            _rhythm = rhythm ?? new IslandRhythmSnapshot();
+            if (Enabled && _window != null) _window.UpdateRhythm(_rhythm);
         }
 
         public void OnVideoProgress(double positionMs, double durationMs, bool playing)
@@ -821,6 +829,7 @@ namespace PenguinWall
                 _window.ReaderTtsPrevRequested += delegate { if (RequestReaderTtsPrev != null) RequestReaderTtsPrev(); };
                 _window.ReaderTtsNextRequested += delegate { if (RequestReaderTtsNext != null) RequestReaderTtsNext(); };
                 _window.ReaderTtsSleepCycleRequested += delegate { if (RequestReaderTtsSleepCycle != null) RequestReaderTtsSleepCycle(); };
+                _window.RhythmToggleRequested += delegate { if (RequestRhythmToggle != null) RequestRhythmToggle(); };
                 _window.ToggleIconsRequested += delegate { if (RequestToggleDesktopIcons != null) RequestToggleDesktopIcons(); };
                 _window.OpenShelfGroupRequested += delegate(string gid) { if (RequestOpenShelfGroup != null) RequestOpenShelfGroup(gid); };
                 _window.OpenShelfHubRequested += delegate(Rect anchor) { if (RequestOpenShelfHub != null) RequestOpenShelfHub(anchor); };
@@ -978,6 +987,7 @@ namespace PenguinWall
             _window.UpdateMusic(_music);
             _window.UpdateVideo(_video);
             _window.UpdateReader(_reader);
+            _window.UpdateRhythm(_rhythm);
             _window.SetAllowNotifyInFullscreen(NotifyInFullscreen);
             SyncMode();
         }

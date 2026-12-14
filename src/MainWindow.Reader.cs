@@ -663,6 +663,13 @@ namespace PenguinWall
             {
                 _readerBoss.ExitRestore();
                 if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(false);
+                if (_engine.Rhythm != null) _engine.Rhythm.OnBossHide(false);
+                if (_engine.EventBus != null)
+                {
+                    Dictionary<string, object> bp = new Dictionary<string, object>();
+                    bp["hidden"] = false;
+                    _engine.EventBus.Publish(PluginEventBus.TopicBossHide, bp);
+                }
                 if (_engine.DesktopWidgets != null) _engine.DesktopWidgets.SetWidgetBossHidden("reader", false);
             }
             ReaderFloatWindow win = EnsureReaderFloatWindow();
@@ -713,6 +720,13 @@ namespace PenguinWall
                 if (_readerFloat != null) _readerFloat.HideForBoss();
                 if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(true);
                 if (_engine.DesktopWidgets != null) _engine.DesktopWidgets.SetWidgetBossHidden("reader", true);
+                if (_engine.Rhythm != null) _engine.Rhythm.OnBossHide(true);
+                if (_engine.EventBus != null)
+                {
+                    Dictionary<string, object> bp = new Dictionary<string, object>();
+                    bp["hidden"] = true;
+                    _engine.EventBus.Publish(PluginEventBus.TopicBossHide, bp);
+                }
 
                 if (hadTts)
                 {
@@ -736,6 +750,13 @@ namespace PenguinWall
                 if (!restore.Changed) return;
 
                 if (_engine.DynamicIsland != null) _engine.DynamicIsland.SetReaderBossHidden(false);
+                if (_engine.Rhythm != null) _engine.Rhythm.OnBossHide(false);
+                if (_engine.EventBus != null)
+                {
+                    Dictionary<string, object> bp = new Dictionary<string, object>();
+                    bp["hidden"] = false;
+                    _engine.EventBus.Publish(PluginEventBus.TopicBossHide, bp);
+                }
                 if (restore.RestoreReaderWidget && _engine.DesktopWidgets != null)
                 {
                     _engine.DesktopWidgets.SetWidgetBossHidden("reader", false);

@@ -95,6 +95,9 @@ namespace PenguinWall
         /// <summary>ini reader_tts_http（默认空）：可选自定义 HTTP TTS URL 模板。</summary>
         public string ReaderTtsHttp = "";
 
+        /// <summary>ini rhythm_enabled（默认关）：§3.7 音游引擎底座开关。</summary>
+        public bool RhythmEnabled;
+
         /// <summary>§3.6 WebView2 过盾代抓回环桥地址与每次启动随机 Token（仅 reader_enabled=1 时注入边车）。</summary>
         public string WebViewFetchUrl = "";
         public string WebViewFetchToken = "";
@@ -1095,6 +1098,7 @@ namespace PenguinWall
                              + (VideoSniff ? "" : " --no-video-sniff")
                              + (VideoAiAssist ? "" : " --no-video-ai-assist")
                              + (ReaderEnabled ? "" : " --no-reader")
+                             + (RhythmEnabled ? " --rhythm-enabled" : "")
                              + (string.IsNullOrEmpty(ReaderTtsHttp) ? "" : " --reader-tts-http " + Quote(ReaderTtsHttp))
                              + (string.IsNullOrEmpty(VideoDanmakuApi) ? "" : " --video-danmaku-api " + Quote(VideoDanmakuApi));
             info.UseShellExecute = false;

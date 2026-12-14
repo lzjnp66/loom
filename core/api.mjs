@@ -20,7 +20,7 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true, reader = null, readerEnabled = true }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true, reader = null, readerEnabled = true, rhythm = null }) {
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -1781,6 +1781,83 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             if (error && Array.isArray(error.attempts)) failed.attempts = error.attempts;
             send(res, 502, failed);
           }
+          return;
+        }
+
+        // ---- §3.7 音游引擎：谱面生成与成绩存档 ----------------------------------
+        case '/v1/rhythm/status': {
+          send(res, 200, { ok: true, enabled: !!(rhythm && rhythm.isEnabled()) });
+          return;
+        }
+
+        case '/v1/rhythm/enable': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm) { send(res, 503, { ok: false, disabled: true, error: '音游引擎未挂载' }); return; }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          const enabled = rhythm.setEnabled(!!body.enabled);
+          send(res, 200, { ok: true, enabled });
+          return;
+        }
+
+        case '/v1/rhythm/chart': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const body = await readJson(req, 512 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          const chart = rhythm.getOrGenerateChart(body);
+          send(res, 200, { ok: true, chart });
+          return;
+        }
+
+        case '/v1/rhythm/chart/save': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const body = await readJson(req, 2 * 1024 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = rhythm.saveCustomChart(body);
+            send(res, 200, result);
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/rhythm/score': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '需要 POST' }); return; }
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体必须是 JSON' }); return; }
+          try {
+            const result = rhythm.saveScore(body);
+            send(res, 200, { ok: true, ...result });
+          } catch (error) {
+            send(res, 400, { ok: false, error: String((error && error.message) || error) });
+          }
+          return;
+        }
+
+        case '/v1/rhythm/scores': {
+          if (!rhythm || !rhythm.isEnabled()) {
+            send(res, 503, { ok: false, disabled: true, error: '音游引擎未启用（rhythm_enabled=0）' });
+            return;
+          }
+          const scores = rhythm.listScores({
+            trackKey: url.searchParams.get('trackKey') || '',
+            modeId: url.searchParams.get('modeId') || '',
+            limit: Number(url.searchParams.get('limit')) || 50,
+          });
+          send(res, 200, { ok: true, scores });
           return;
         }
 

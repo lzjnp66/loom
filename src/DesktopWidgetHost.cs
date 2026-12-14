@@ -50,6 +50,10 @@ namespace PenguinWall
         public event Action<double> RequestSeek;
         public event Action<string> RequestReaderAction;
 
+        public Func<string, bool> ExternalEnabledCheck;
+        public Func<string, bool> ExternalRunningCheck;
+        public Func<string, bool, string> ExternalToggleHandler;
+
         public DesktopWidgetHost(Dispatcher dispatcher, string widgetsDir, string storePath)
         {
             _dispatcher = dispatcher;
@@ -356,6 +360,13 @@ namespace PenguinWall
                 message = "未找到指定的桌面组件";
                 return false;
             }
+            if (!string.Equals(m.Kind, "widget", StringComparison.OrdinalIgnoreCase) && ExternalToggleHandler != null)
+            {
+                message = ExternalToggleHandler(m.Id, enabled) ?? ((enabled ? "已开启" : "已关闭") + "「" + m.Name + "」");
+                Log.Write("widgets: external toggle " + m.Id + " -> " + (enabled ? "1" : "0"));
+                RaiseChanged();
+                return true;
+            }
             WidgetInstanceState st = EnsureState(m);
             st.Enabled = enabled;
             SaveState();
@@ -485,11 +496,18 @@ namespace PenguinWall
             {
                 WidgetManifest m = _manifests[i];
                 WidgetInstanceState st = EnsureState(m);
+                bool isWidgetKind = string.Equals(m.Kind, "widget", StringComparison.OrdinalIgnoreCase);
                 DesktopWidgetWindow win = null;
-                bool running = Enabled && _windows.TryGetValue(m.Id, out win);
+                bool running = isWidgetKind
+                    ? (Enabled && _windows.TryGetValue(m.Id, out win))
+                    : (ExternalRunningCheck != null && ExternalRunningCheck(m.Id));
+                bool itemEnabled = isWidgetKind
+                    ? st.Enabled
+                    : (ExternalEnabledCheck != null ? ExternalEnabledCheck(m.Id) : st.Enabled);
 
                 Dictionary<string, object> item = new Dictionary<string, object>();
                 item["id"] = m.Id;
+                item["kind"] = m.Kind;
                 item["name"] = m.Name;
                 item["version"] = m.Version;
                 item["author"] = m.Author;
@@ -501,7 +519,7 @@ namespace PenguinWall
                 caps.Sort(StringComparer.OrdinalIgnoreCase);
                 item["capabilities"] = caps.ToArray();
 
-                item["enabled"] = st.Enabled;
+                item["enabled"] = itemEnabled;
                 item["running"] = running;
                 item["scale"] = st.Scale;
                 item["pinned"] = st.Pinned;
@@ -572,6 +590,7 @@ namespace PenguinWall
                 new Dictionary<string, WidgetManifest>(StringComparer.OrdinalIgnoreCase);
             foreach (WidgetManifest m in _manifests)
             {
+                if (!string.Equals(m.Kind, "widget", StringComparison.OrdinalIgnoreCase)) continue;
                 WidgetInstanceState st = EnsureState(m);
                 if (st.Enabled) activeWanted[m.Id] = m;
             }

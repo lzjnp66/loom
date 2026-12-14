@@ -49,6 +49,7 @@ namespace PenguinWall
             _engine.DynamicIsland.RequestReaderTtsPrev += delegate { HandleIslandReaderTtsPrev(); };
             _engine.DynamicIsland.RequestReaderTtsNext += delegate { HandleIslandReaderTtsNext(); };
             _engine.DynamicIsland.RequestReaderTtsSleepCycle += delegate { HandleIslandReaderTtsSleepCycle(); };
+            _engine.DynamicIsland.RequestRhythmToggle += delegate { ToggleRhythmPlay("island"); };
             _engine.DynamicIsland.RequestToggleDesktopIcons += delegate { ToggleDesktopIcons("island"); };
             _engine.DynamicIsland.RequestOpenShelfGroup += delegate(string gid)
             {

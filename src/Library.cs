@@ -31,6 +31,8 @@ namespace PenguinWall
         public string Origin;      // 本地 / WE 工程 / WE 工坊
         public long SizeBytes;
         public string Thumb;       // data: URI, filled in lazily
+        public string[] Capabilities;
+        public Dictionary<string, object> RhythmMeta;
 
         public string KindLabel
         {
@@ -166,6 +168,17 @@ namespace PenguinWall
         {
             if (item == null) return;
             if (seen.ContainsKey(item.Id)) return;
+            if (item.Kind == WallpaperKind.Web)
+            {
+                WallpaperProperties meta = WallpaperProperties.LoadMeta(item);
+                if (meta.Capabilities.Count > 0)
+                {
+                    List<string> caps = new List<string>(meta.Capabilities);
+                    caps.Sort(StringComparer.OrdinalIgnoreCase);
+                    item.Capabilities = caps.ToArray();
+                }
+                if (meta.Rhythm != null) item.RhythmMeta = meta.Rhythm.ToPayload();
+            }
             seen[item.Id] = true;
             items.Add(item);
         }

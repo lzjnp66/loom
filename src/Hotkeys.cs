@@ -23,6 +23,8 @@ namespace PenguinWall
         public const int IdReaderIslandToggle = 17;
         public const int IdVideoCastToggle = 18;
         public const int IdVideoDanmakuToggle = 19;
+        public const int IdRhythmToggle = 21;
+        public const int IdPetToggle = 22;
 
         private const uint MOD_ALT = 0x0001;
         private const uint MOD_CONTROL = 0x0002;
@@ -49,6 +51,8 @@ namespace PenguinWall
         private bool _videoCastRegistered;
         private string _videoDanmakuSpec = "off";
         private bool _videoDanmakuRegistered;
+        private string _rhythmToggleSpec = "off";
+        private bool _rhythmToggleRegistered;
 
         public Hotkeys(bool enabled, string origin)
         {
@@ -64,6 +68,7 @@ namespace PenguinWall
         public string ReaderIslandHotkey { get { return _readerIslandSpec; } }
         public string VideoCastHotkey { get { return _videoCastSpec; } }
         public string VideoDanmakuHotkey { get { return _videoDanmakuSpec; } }
+        public string RhythmToggleHotkey { get { return _rhythmToggleSpec; } }
 
         /// <summary>Registration needs an HWND to post WM_HOTKEY to: call once the panel exists.</summary>
         public void Attach(IntPtr hwnd)
@@ -84,6 +89,7 @@ namespace PenguinWall
             ApplyCustomComboHotkey(IdReaderIslandToggle, _readerIslandSpec, "reader-island-toggle", ref _readerIslandRegistered);
             ApplyCustomComboHotkey(IdVideoCastToggle, _videoCastSpec, "video-cast", ref _videoCastRegistered);
             ApplyCustomComboHotkey(IdVideoDanmakuToggle, _videoDanmakuSpec, "video-danmaku", ref _videoDanmakuRegistered);
+            ApplyCustomComboHotkey(IdRhythmToggle, _rhythmToggleSpec, "rhythm-toggle", ref _rhythmToggleRegistered);
         }
 
         public void SetEnabled(bool enabled)
@@ -160,6 +166,11 @@ namespace PenguinWall
         public bool SetReaderIslandHotkey(string spec)
         {
             return SetCustomComboHotkey(IdReaderIslandToggle, spec, "reader_island_hotkey", "reader-island-toggle", ref _readerIslandSpec, ref _readerIslandRegistered);
+        }
+
+        public bool SetRhythmToggleHotkey(string spec)
+        {
+            return SetCustomComboHotkey(IdRhythmToggle, spec, "rhythm_hotkey", "rhythm-toggle", ref _rhythmToggleSpec, ref _rhythmToggleRegistered);
         }
 
         private bool SetCustomComboHotkey(int id, string spec, string configName, string label, ref string fieldSpec, ref bool fieldRegistered)
@@ -259,6 +270,8 @@ namespace PenguinWall
             if (id == IdReaderIslandToggle) return "reader-island-toggle";
             if (id == IdVideoCastToggle) return "video-cast-toggle";
             if (id == IdVideoDanmakuToggle) return "video-danmaku-toggle";
+            if (id == IdRhythmToggle) return "rhythm-toggle";
+            if (id == IdPetToggle) return "pet-toggle";
             return "hotkey " + id;
         }
 
@@ -395,6 +408,12 @@ namespace PenguinWall
                 try { UnregisterHotKey(_hwnd, IdReaderIslandToggle); }
                 catch (Exception) { }
                 _readerIslandRegistered = false;
+            }
+            if (_rhythmToggleRegistered && _hwnd != IntPtr.Zero)
+            {
+                try { UnregisterHotKey(_hwnd, IdRhythmToggle); }
+                catch (Exception) { }
+                _rhythmToggleRegistered = false;
             }
             _hwnd = IntPtr.Zero;
         }

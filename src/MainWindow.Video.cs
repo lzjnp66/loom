@@ -1070,6 +1070,9 @@ namespace PenguinWall
                 case Hotkeys.IdVideoDanmakuToggle:
                     ToggleVideoDanmaku("hotkey");
                     break;
+                case Hotkeys.IdRhythmToggle:
+                    ToggleRhythmPlay("hotkey");
+                    break;
             }
         }
 

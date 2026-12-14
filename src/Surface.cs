@@ -350,6 +350,13 @@ namespace PenguinWall
             _content.SetProperty(key, value);
         }
 
+        /// <summary>§3.7: forwards a rhythm-engine payload to the loaded wallpaper source.</summary>
+        public void PostRhythmMessage(System.Collections.Generic.Dictionary<string, object> payload)
+        {
+            if (_content == null || Suspended) return;
+            _content.PostRhythmMessage(payload);
+        }
+
         /// <summary>Asks a page for a DevTools screenshot of itself.</summary>
         public void CaptureLyric(string path)
         {

@@ -164,6 +164,50 @@ namespace PenguinWall
                 Path.Combine(CoreSidecar.Folder(), "desktop-widgets.json"));
             DesktopWidgets.Changed += delegate { RaiseChanged(); };
             DesktopWidgets.LockChangedFromWidget += delegate(bool locked) { SetDesktopWidgetsLocked(locked); };
+
+            EventBus = new PluginEventBus();
+            Rhythm = new RhythmEngine(dispatcher, config, EventBus);
+            Rhythm.GetCore = delegate { return Core; };
+            Rhythm.GetCurrentWallpaper = delegate { return Current; };
+            Rhythm.GetCurrentProperties = delegate { return _properties; };
+            Rhythm.GetPrimarySurface = delegate { return PrimarySurface; };
+            Rhythm.GetAudio = delegate { return Audio; };
+            Rhythm.GetUiMotion = delegate { return UiMotion; };
+            Rhythm.GetPropValues = delegate { return _propValues; };
+            Rhythm.IsIconsVisible = delegate { return DesktopIcons != null && DesktopIcons.IconsVisible; };
+            Rhythm.IsShelfActive = delegate { return DesktopShelf != null && DesktopShelf.Enabled; };
+            Rhythm.SetIconsVisible = delegate(bool visible, string origin)
+            {
+                if (DesktopIcons == null || !DesktopIcons.Available) return false;
+                if (DesktopIcons.IconsVisible == visible) return true;
+                return DesktopIcons.Toggle(origin);
+            };
+            Rhythm.SetTempClockHz = SetTemporaryClockHz;
+            Rhythm.ClearTempClockHz = ClearTemporaryClockHz;
+            Rhythm.RefreshWallpaperIfCapable = delegate { ApplyAll(); };
+            Rhythm.SyncCoreFlag = delegate(bool on)
+            {
+                if (Core != null) Core.RhythmEnabled = on;
+            };
+
+            DesktopWidgets.ExternalEnabledCheck = delegate(string id)
+            {
+                if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase))
+                    return Rhythm != null && Rhythm.Enabled;
+                return false;
+            };
+            DesktopWidgets.ExternalRunningCheck = delegate(string id)
+            {
+                if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase))
+                    return Rhythm != null && Rhythm.Active;
+                return false;
+            };
+            DesktopWidgets.ExternalToggleHandler = delegate(string id, bool on)
+            {
+                if (string.Equals(id, "rhythm-engine", StringComparison.OrdinalIgnoreCase) && Rhythm != null)
+                    return Rhythm.SetEnabled(on);
+                return null;
+            };
         }
 
         /// <summary>
@@ -219,6 +263,7 @@ namespace PenguinWall
             if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
             if (DynamicIsland != null && DynamicIsland.Enabled) DynamicIsland.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (DesktopWidgets != null && DesktopWidgets.Enabled) DesktopWidgets.OnMusicTick(positionMs, playing, durationMs, Audio);
+            if (Rhythm != null && Rhythm.Active) Rhythm.OnMusicTick(positionMs, playing, durationMs, Audio);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -294,9 +339,36 @@ namespace PenguinWall
         public DesktopShelf DesktopShelf { get; private set; }
         public DynamicIsland DynamicIsland { get; private set; }
         public DesktopWidgetHost DesktopWidgets { get; private set; }
+        public PluginEventBus EventBus { get; private set; }
+        public RhythmEngine Rhythm { get; private set; }
         public bool VideoCastActive { get; private set; }
         public string VideoCastScreenDevice { get; private set; }
         public VideoCastWallpaper ActiveVideoCast { get { return _videoCastSource; } }
+
+        public Surface PrimarySurface
+        {
+            get
+            {
+                foreach (Surface s in _surfaces)
+                {
+                    if (s.IsPrimary) return s;
+                }
+                return _surfaces.Count > 0 ? _surfaces[0] : null;
+            }
+        }
+
+        public void SetTemporaryClockHz(int hz)
+        {
+            hz = NormalizeClockHz(hz);
+            Music.SetClockHz(hz);
+            foreach (Surface surface in _surfaces) surface.SetClockHz(hz);
+        }
+
+        public void ClearTemporaryClockHz()
+        {
+            Music.SetClockHz(ClockHz);
+            foreach (Surface surface in _surfaces) surface.SetClockHz(ClockHz);
+        }
 
         public WallpaperItem Current
         {
@@ -576,6 +648,7 @@ namespace PenguinWall
                 if (rCache > 20) rCache = 20;
                 Core.ReaderCacheChapters = rCache;
                 Core.ReaderTtsHttp = (Config.Get("reader_tts_http", "") ?? "").Trim();
+                Core.RhythmEnabled = Rhythm != null && Rhythm.Enabled;
                 Core.CoreProxy = (Config.Get("core_proxy", "system") ?? "system").Trim();
                 SyncReaderBridgeForCore();
                 Core.Start();
@@ -1037,6 +1110,11 @@ namespace PenguinWall
         {
             WallpaperItem item = Current;
             LoadProperties(item);
+            bool hasRhythmCap = _properties != null && _properties.HasCapability("rhythm");
+            if (Rhythm != null && Rhythm.Active && !hasRhythmCap)
+            {
+                Rhythm.ExitPlayMode("wallpaper-changed");
+            }
             bool wantDesktopLyrics = ShouldInjectDesktopLyrics();
             _desktopLyricsInjected = wantDesktopLyrics;
             foreach (Surface surface in _surfaces)
@@ -1057,6 +1135,12 @@ namespace PenguinWall
                     {
                         return !UserPaused && !_suspended && Native.NotificationState() != Native.QUNS_NOT_PRESENT;
                     };
+                    if (Rhythm != null && Rhythm.Enabled && hasRhythmCap)
+                    {
+                        web.RhythmBridgeEnabled = true;
+                        web.RhythmMessage = Rhythm.OnPageMessage;
+                        web.RhythmPageReady = Rhythm.OnPageReady;
+                    }
                 }
                 surface.Load(source);
             }
@@ -2661,6 +2745,8 @@ namespace PenguinWall
             }
             if (DesktopWidgets != null)
                 DesktopWidgets.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
+            if (Rhythm != null)
+                Rhythm.OnFullscreenOrLock(state == Native.QUNS_NOT_PRESENT || state == Native.QUNS_RUNNING_D3D_FULL_SCREEN);
 
             bool nextSuspended = globalSuspend || (_surfaces.Count > 0 && suspendedCount == _surfaces.Count);
             string nextReason = globalSuspend ? globalReason : (nextSuspended ? "被窗口遮住" : "none");
@@ -2828,6 +2914,7 @@ namespace PenguinWall
             if (DesktopShelf != null) DesktopShelf.Dispose();
             if (DynamicIsland != null) DynamicIsland.Dispose();
             if (DesktopWidgets != null) DesktopWidgets.Dispose();
+            if (Rhythm != null) Rhythm.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();

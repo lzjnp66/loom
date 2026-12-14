@@ -211,6 +211,7 @@ namespace PenguinWall
             settings["desktopShelf"] = _engine.DesktopShelf.PanelPayload();
             settings["dynamicIsland"] = _engine.DynamicIsland.PanelPayload();
             settings["desktopWidgets"] = _engine.DesktopWidgets.PanelPayload();
+            settings["rhythm"] = _engine.Rhythm != null ? _engine.Rhythm.PanelPayload() : new Dictionary<string, object>();
             settings["wallpaperAudioEnabled"] = _engine.WallpaperAudioEnabled;
             settings["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
             settings["videoThumbs"] = _engine.VideoThumbsEnabled;
@@ -278,6 +279,8 @@ namespace PenguinWall
                 o["speed"] = pb.Speed;
                 o["audioOn"] = pb.AudioOn;
                 o["volume"] = pb.Volume;
+                o["capabilities"] = item.Capabilities ?? new string[0];
+                if (item.RhythmMeta != null) o["rhythm"] = item.RhythmMeta;
                 items.Add(o);
             }
 

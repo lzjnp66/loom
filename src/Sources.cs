@@ -149,6 +149,11 @@ namespace PenguinWall
         {
         }
 
+        /// <summary>§3.7: forwards a rhythm-engine message into the wallpaper page.</summary>
+        public virtual void PostRhythmMessage(Dictionary<string, object> payload)
+        {
+        }
+
         public virtual void Dispose()
         {
         }
@@ -812,6 +817,9 @@ namespace PenguinWall
         public bool FreezeWatchdog = true;
         public bool SyncLayoutOnReady = true;
         public Func<bool> CanWatchdog;
+        public bool RhythmBridgeEnabled;
+        public Action<string, Dictionary<string, object>> RhythmMessage;
+        public Action RhythmPageReady;
 
         /// <summary>This page was generated to show one video/image file (Lyrics.MediaPage). Only
         /// then is a media error in the page worth reporting to the engine.</summary>
@@ -913,6 +921,12 @@ namespace PenguinWall
                 await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(Bridge);
                 if (_disposed) return;
 
+                if (RhythmBridgeEnabled)
+                {
+                    await _view.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(RhythmBridgeScript);
+                    if (_disposed) return;
+                }
+
                 // The lyric renderer, for pages that do not carry it themselves. Deferred via
                 // WrapLyricExtraScript until DOMContentLoaded/document.body exists so scripts that
                 // mount synchronously onto document.body do not throw before the DOM is created.
@@ -970,6 +984,11 @@ namespace PenguinWall
             _pageReady = true;
             ApplyMediaAudioAndSpeed();
             SendProps();
+            if (RhythmBridgeEnabled && RhythmPageReady != null)
+            {
+                try { RhythmPageReady(); }
+                catch (Exception ex) { Log.Write("rhythm: page ready hook failed: " + ex.Message); }
+            }
             if (_visible && SyncLayoutOnReady)
             {
                 string diag = WebViewSuspendHelper.SyncLayoutAndBounds(_view, _bounds.Width, _bounds.Height, true);
@@ -1263,6 +1282,20 @@ namespace PenguinWall
             }
         }
 
+        public override void PostRhythmMessage(Dictionary<string, object> payload)
+        {
+            if (!_ready || _disposed || !_pageReady || payload == null) return;
+            try
+            {
+                if (_view.CoreWebView2 != null)
+                    _view.CoreWebView2.PostWebMessageAsJson(_json.Serialize(payload));
+            }
+            catch (Exception ex)
+            {
+                Log.Write("rhythm: post message failed: " + ex.Message);
+            }
+        }
+
         // ---------------------------------------------------------------- page messages
 
         /// <summary>
@@ -1344,6 +1377,28 @@ namespace PenguinWall
                     // First sample only through the gate: --no-audio keeps the pre-M22
                     // "lyrics only" behaviour even for a page that asks to subscribe.
                     if (_pageReady && Audio != null && Audio.WantsClock) PostClock();
+                }
+                return;
+            }
+            if (RhythmBridgeEnabled
+                && (text.IndexOf("\"rhythm-judge\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-result\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-exit\"", StringComparison.Ordinal) >= 0))
+            {
+                try
+                {
+                    Dictionary<string, object> rm = _json.Deserialize<Dictionary<string, object>>(text);
+                    object rawType;
+                    if (rm != null && rm.TryGetValue("type", out rawType) && rawType != null)
+                    {
+                        string rtype = Convert.ToString(rawType, CultureInfo.InvariantCulture);
+                        Action<string, Dictionary<string, object>> rhandler = RhythmMessage;
+                        if (rhandler != null) rhandler(rtype, rm);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("rhythm: bad page message: " + ex.Message);
                 }
                 return;
             }
@@ -2212,6 +2267,80 @@ namespace PenguinWall
   } catch (e) { }
   addEventListener('load', schedule);
   setInterval(schedule, 1500);
+})();";
+
+        private const string RhythmBridgeScript = @"
+(function () {
+  if (window.penguinRhythm) return;
+  var state = { active: false, stageMode: 'desktop', offsetMs: 0, keys: ['D','F','J','K'] };
+  var chart = null;
+  var lastClock = null;
+  var lastClockPerf = 0;
+  var stateListeners = [];
+  var chartListeners = [];
+  var clockListeners = [];
+  var inputListeners = [];
+
+  function fire(list, arg) {
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](arg); } catch (e) { }
+    }
+  }
+
+  function post(type, extra) {
+    try {
+      if (!window.chrome || !window.chrome.webview) return;
+      var msg = {};
+      if (extra && typeof extra === 'object') {
+        for (var k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) msg[k] = extra[k];
+      }
+      msg.type = type;
+      window.chrome.webview.postMessage(JSON.stringify(msg));
+    } catch (e) { }
+  }
+
+  var api = {
+    get state() { return state; },
+    get chart() { return chart; },
+    get lastClock() { return lastClock; },
+    get offsetMs() { return (state && typeof state.offsetMs === 'number') ? state.offsetMs : 0; },
+    onState: function (fn) { if (typeof fn === 'function') { stateListeners.push(fn); try { fn(state); } catch (e) { } } return fn; },
+    onChart: function (fn) { if (typeof fn === 'function') { chartListeners.push(fn); if (chart) { try { fn(chart); } catch (e) { } } } return fn; },
+    onClock: function (fn) { if (typeof fn === 'function') clockListeners.push(fn); return fn; },
+    onInput: function (fn) { if (typeof fn === 'function') inputListeners.push(fn); return fn; },
+    getNowMs: function () {
+      if (!lastClock) return 0;
+      var base = Number(lastClock.positionMs) || 0;
+      var elapsed = lastClock.playing ? Math.max(0, performance.now() - lastClockPerf) : 0;
+      var off = (state && typeof state.offsetMs === 'number') ? state.offsetMs : 0;
+      return base + elapsed + off;
+    },
+    reportJudge: function (data) { post('rhythm-judge', data); },
+    reportResult: function (data) { post('rhythm-result', data); },
+    requestExit: function () { post('rhythm-exit', {}); }
+  };
+
+  window.penguinRhythm = api;
+
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.addEventListener('message', function (e) {
+      var m = e.data;
+      if (!m || !m.type) return;
+      if (m.type === 'rhythm-state') {
+        state = m;
+        fire(stateListeners, m);
+      } else if (m.type === 'rhythm-chart') {
+        chart = m;
+        fire(chartListeners, m);
+      } else if (m.type === 'rhythm-clock') {
+        lastClock = m;
+        lastClockPerf = performance.now();
+        fire(clockListeners, m);
+      } else if (m.type === 'rhythm-input') {
+        fire(inputListeners, m);
+      }
+    });
+  }
 })();";
     }
 

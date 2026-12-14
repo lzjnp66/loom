@@ -12,6 +12,7 @@ namespace PenguinWall
     internal sealed class WidgetManifest
     {
         public string Id = "";
+        public string Kind = "widget";
         public string Name = "";
         public string Version = "1.0.0";
         public string Author = "";
@@ -87,8 +88,16 @@ namespace PenguinWall
 
         private static readonly HashSet<string> AllowedCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "music", "musiccontrol", "mood", "motion", "audio", "clock", "reader", "readercontrol"
+            "music", "musiccontrol", "mood", "motion", "audio", "clock", "reader", "readercontrol",
+            "rhythm", "lyric", "pet", "aichat", "voiceslot"
         };
+
+        public static string NormalizeKind(string raw)
+        {
+            string s = (raw ?? "").Trim().ToLowerInvariant();
+            if (s == "engine" || s == "pet") return s;
+            return "widget";
+        }
 
         public static int ClampOpacity(int value)
         {
@@ -287,21 +296,45 @@ namespace PenguinWall
                     }
                     if (!seenIds.Add(id)) continue;
 
-                    string entryRel = (Str(root, "entry") ?? "index.html").Trim().Replace('\\', '/');
-                    string entryFull;
-                    if (!DesktopWidgetPolicy.IsSafeEntryPath(dir, entryRel, out entryFull))
+                    string kind = DesktopWidgetPolicy.NormalizeKind(Str(root, "kind"));
+                    string rawEntry = Str(root, "entry");
+                    string entryRel = rawEntry == null
+                        ? (kind == "engine" ? "" : "index.html")
+                        : rawEntry.Trim().Replace('\\', '/');
+                    string entryFull = "";
+                    if (kind == "engine")
                     {
-                        Log.Write("widgets: skip unsafe entry '" + entryRel + "' in " + dirName);
-                        continue;
+                        if (entryRel.Length > 0)
+                        {
+                            if (!DesktopWidgetPolicy.IsSafeEntryPath(dir, entryRel, out entryFull))
+                            {
+                                Log.Write("widgets: skip unsafe entry '" + entryRel + "' in " + dirName);
+                                continue;
+                            }
+                            if (!File.Exists(entryFull))
+                            {
+                                Log.Write("widgets: skip missing entry '" + entryRel + "' in " + dirName);
+                                continue;
+                            }
+                        }
                     }
-                    if (!File.Exists(entryFull))
+                    else
                     {
-                        Log.Write("widgets: skip missing entry '" + entryRel + "' in " + dirName);
-                        continue;
+                        if (!DesktopWidgetPolicy.IsSafeEntryPath(dir, entryRel, out entryFull))
+                        {
+                            Log.Write("widgets: skip unsafe entry '" + entryRel + "' in " + dirName);
+                            continue;
+                        }
+                        if (!File.Exists(entryFull))
+                        {
+                            Log.Write("widgets: skip missing entry '" + entryRel + "' in " + dirName);
+                            continue;
+                        }
                     }
 
                     WidgetManifest m = new WidgetManifest();
                     m.Id = id;
+                    m.Kind = kind;
                     m.Name = (Str(root, "name") ?? id).Trim();
                     if (m.Name.Length == 0) m.Name = id;
                     m.Version = (Str(root, "version") ?? "1.0.0").Trim();
@@ -355,7 +388,8 @@ namespace PenguinWall
             try
             {
                 maxTicks = Math.Max(maxTicks, File.GetLastWriteTimeUtc(manifestPath).Ticks);
-                maxTicks = Math.Max(maxTicks, File.GetLastWriteTimeUtc(entryFull).Ticks);
+                if (!string.IsNullOrEmpty(entryFull) && File.Exists(entryFull))
+                    maxTicks = Math.Max(maxTicks, File.GetLastWriteTimeUtc(entryFull).Ticks);
                 foreach (string ext in new string[] { "*.css", "*.js", "*.html", "*.htm" })
                 {
                     string[] files = Directory.GetFiles(folderPath, ext, SearchOption.TopDirectoryOnly);
