@@ -139,14 +139,17 @@ export function filterM3u8Ads(text, baseUrl, adFilter = {}) {
   const kept = [];
   let removedCount = 0;
   let removedDurationSec = 0;
+  let removedSinceLastKept = false;
 
   for (const seg of segments) {
     if (seg.patternHit || removedGroups.has(seg.group)) {
       removedCount++;
       removedDurationSec += seg.duration;
+      if (kept.length > 0) removedSinceLastKept = true;
       continue;
     }
-    kept.push(seg);
+    kept.push({ seg, afterRemoval: removedSinceLastKept });
+    removedSinceLastKept = false;
   }
 
   // 全部被过滤时退回原始列表，防止误杀导致无法播放
@@ -155,10 +158,10 @@ export function filterM3u8Ads(text, baseUrl, adFilter = {}) {
   }
 
   const outLines = [...headerLines];
-  let lastGroup = kept[0].group;
+  let lastGroup = kept[0].seg.group;
   for (let i = 0; i < kept.length; i++) {
-    const seg = kept[i];
-    if (i > 0 && seg.group !== lastGroup) {
+    const { seg, afterRemoval } = kept[i];
+    if (i > 0 && (seg.group !== lastGroup || afterRemoval)) {
       outLines.push('#EXT-X-DISCONTINUITY');
     }
     lastGroup = seg.group;
@@ -429,7 +432,19 @@ export function createVideoProxy({ log = null, lookup = null, transport = null, 
       res.end();
       return;
     }
-    req.on('close', () => { try { upstream.stream.destroy(); } catch { /* ignore */ } });
+    const abortUpstream = () => { try { upstream.stream.destroy(); } catch { /* ignore */ } };
+    if (typeof res.on === 'function') {
+      res.on('close', () => { if (!res.writableEnded) abortUpstream(); });
+    } else if (typeof req.on === 'function') {
+      req.on('close', abortUpstream);
+    }
+    const failDownstream = () => {
+      try { if (!res.writableEnded && typeof res.destroy === 'function') res.destroy(); else if (!res.writableEnded) res.end(); } catch { /* ignore */ }
+    };
+    if (typeof upstream.stream.on === 'function') {
+      upstream.stream.on('error', failDownstream);
+      upstream.stream.on('aborted', failDownstream);
+    }
     upstream.stream.pipe(res);
   }
 
@@ -604,6 +619,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
       if (lookup) opts.lookup = lookup;
 
       const req = reqFn(urlObj, opts, (stream) => {
+        if (typeof req.setTimeout === 'function') req.setTimeout(0);
         if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
           stream.resume();
           followRedirect(stream.headers.location).then(resolve, reject);
@@ -637,6 +653,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
         headers: fwdHeaders,
         agent: false,
       }, (stream) => {
+        if (typeof req.setTimeout === 'function') req.setTimeout(0);
         if (stream.statusCode >= 300 && stream.statusCode < 400 && stream.headers.location) {
           stream.resume();
           followRedirect(stream.headers.location).then(resolve, reject);
@@ -665,11 +682,17 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
     let innerReq = null;
     let rawSocket = null;
     let tlsSocket = null;
+    let resStream = null;
 
     const cleanupSockets = () => {
       try { if (tlsSocket) tlsSocket.destroy(); } catch { /* ignore */ }
       try { if (rawSocket) rawSocket.destroy(); } catch { /* ignore */ }
       try { if (proxyReq) proxyReq.destroy(); } catch { /* ignore */ }
+    };
+
+    const onPostSettledError = (err) => {
+      try { if (resStream) resStream.destroy(err); } catch { /* ignore */ }
+      cleanupSockets();
     };
 
     const fail = (err) => {
@@ -699,7 +722,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
 
     proxyReq.on('connect', (proxyRes, socket, head) => {
       rawSocket = socket;
-      socket.on('error', (err) => { if (!settled) fail(err); });
+      socket.on('error', (err) => { if (!settled) fail(err); else onPostSettledError(err); });
       if (proxyRes.statusCode !== 200) {
         fail(new Error('代理 CONNECT 失败：HTTP ' + proxyRes.statusCode));
         return;
@@ -712,7 +735,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
         fail(err);
         return;
       }
-      tlsSocket.on('error', (err) => { if (!settled) fail(err); });
+      tlsSocket.on('error', (err) => { if (!settled) fail(err); else onPostSettledError(err); });
 
       try {
         innerReq = httpsRequest(urlObj, {
@@ -730,6 +753,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
             followRedirect(loc).then(resolve, reject);
             return;
           }
+          resStream = stream;
           settled = true;
           clearTimeout(connectTimer);
           stream.once('close', cleanupSockets);
@@ -740,7 +764,7 @@ function openStreamWithRedirects(urlObj, { method, headers, allowedHosts, source
             stream,
           });
         });
-        innerReq.on('error', (err) => { if (!settled) fail(err); });
+        innerReq.on('error', (err) => { if (!settled) fail(err); else onPostSettledError(err); });
         innerReq.end();
       } catch (err) {
         fail(err);

@@ -33,6 +33,8 @@ test('C# 5 syntax, line limits, and WebView2 fullscreen host invariants', () => 
     ['ui/js/views-reader.js', 850],
     ['ui/js/views-reader-page.js', 850],
     ['ui/js/views-video-player.js', 850],
+    ['ui/js/views-video-overlay.js', 850],
+    ['ui/app.js', 850],
   ];
   for (const [rel, maxLines] of lineLimits) {
     const lines = read(rel).split(/\r?\n/).length;
@@ -230,4 +232,148 @@ test('BUG-020: views-video-player handles fullscreen safely and video.css styles
   assert.ok(videoCss.includes('.vid-player-card:fullscreen'));
   assert.ok(videoCss.includes('.vid-player-card::backdrop'));
   assert.ok(/\.vid-player-card:fullscreen\s+\.vid-stage\s*\{[^}]*max-height:\s*none/s.test(videoCss));
+});
+
+test('BUG-020/021: ScheduleSaveBounds no longer exits fullscreen and state pushes keep mounted video DOM', () => {
+  const mainCs = read('src/MainWindow.cs');
+  const scheduleMatch = /private void ScheduleSaveBounds\(\)[\s\S]*?\n        \}/.exec(mainCs);
+  assert.ok(scheduleMatch, 'ScheduleSaveBounds block must exist');
+  assert.ok(scheduleMatch[0].includes('if (_isWebFullScreen) return;'), 'ScheduleSaveBounds must bail out in fullscreen');
+  assert.ok(!scheduleMatch[0].includes('ExitWebFullScreenIfNeeded'), '_boundsTimer.Tick must NOT exit fullscreen');
+
+  const onClosingMatch = /private void OnClosing\([\s\S]*?\n        \}/.exec(mainCs);
+  assert.ok(onClosingMatch && onClosingMatch[0].includes('ExitWebFullScreenIfNeeded()'), 'OnClosing must still exit fullscreen');
+
+  const mainVideoCs = read('src/MainWindow.Video.cs');
+  assert.ok(mainVideoCs.includes('if (_boundsTimer != null) _boundsTimer.Stop();'));
+  assert.ok(mainVideoCs.includes('double.IsNaN(_preFullscreenBounds.Left)'));
+  assert.ok(mainVideoCs.includes('video: fullscreen toggle failed:'));
+
+  const appJs = read('ui/app.js');
+  assert.ok(appJs.includes('function isActiveVideoMounted()'));
+  assert.ok(appJs.includes('renderAll(true)'));
+
+  const coreIdx = read('core/index.mjs');
+  assert.ok(coreIdx.includes('server.requestTimeout = 0;'));
+});
+
+test('BUG-022: HLS resilience config, buffer-hole jump, stall watchdog, and error recovery', () => {
+  let capturedCfg = null;
+  let startLoadCalls = [];
+  let recoverMediaCalls = 0;
+  let renderCalls = 0;
+  let watchCallback = null;
+  let nowMs = 10000;
+  const RealDate = Date;
+  class FakeDate extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [nowMs])); }
+    static now() { return nowMs; }
+  }
+  const handlers = {};
+  class FakeHls {
+    constructor(cfg) { capturedCfg = cfg; }
+    static isSupported() { return true; }
+    on(ev, fn) { handlers[ev] = fn; }
+    loadSource() {}
+    attachMedia() {}
+    startLoad(pos) { startLoadCalls.push(pos); }
+    recoverMediaError() { recoverMediaCalls++; }
+    swapAudioCodec() {}
+    destroy() {}
+  }
+  FakeHls.Events = { MANIFEST_PARSED: 'hlsManifestParsed', ERROR: 'hlsError' };
+  FakeHls.ErrorTypes = { MEDIA_ERROR: 'mediaError', NETWORK_ERROR: 'networkError' };
+
+  const vidListeners = {};
+  const fakeVid = {
+    paused: false,
+    ended: false,
+    readyState: 4,
+    currentTime: 100,
+    duration: 1200,
+    volume: 0.8,
+    muted: false,
+    playbackRate: 1,
+    buffered: {
+      length: 2,
+      start: (i) => (i === 0 ? 90 : 101.2),
+      end: (i) => (i === 0 ? 100 : 150),
+    },
+    pause() {},
+    play() { return Promise.resolve(); },
+    removeAttribute() {},
+    load() {},
+    addEventListener(ev, fn) { vidListeners[ev] = fn; },
+    removeEventListener(ev, fn) { if (vidListeners[ev] === fn) delete vidListeners[ev]; },
+  };
+
+  const sandbox = {
+    Math, Number, String, Boolean, Array, Object, JSON, Date: FakeDate, RegExp, Error, Promise,
+    parseInt, parseFloat, isNaN, isFinite, encodeURIComponent, URLSearchParams,
+    setInterval(fn) { watchCallback = fn; return 42; },
+    clearInterval() { watchCallback = null; },
+    window: null,
+    Hls: FakeHls,
+    addEventListener() {},
+    document: {
+      activeElement: null,
+      fullscreenElement: null,
+      documentElement: { classList: { contains: () => false, toggle() {} } },
+      getElementById: (id) => (id === 'vidVideo' ? fakeVid : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    chrome: { webview: { addEventListener() {}, postMessage() {} } },
+  };
+  sandbox.window = sandbox;
+
+  vm.runInNewContext(read('ui/js/core.js'), sandbox);
+  sandbox.PW.$ = (id) => (id === 'vidVideo' ? fakeVid : null);
+  sandbox.PW.esc = (s) => String(s || '');
+  sandbox.PW.toast = () => {};
+  sandbox.PW.log = () => {};
+  sandbox.PW.renderVideo = () => { renderCalls++; };
+
+  vm.runInNewContext(read('ui/js/views-video-overlay.js'), sandbox);
+  vm.runInNewContext(read('ui/js/views-video-player.js'), sandbox);
+
+  const PW = sandbox.PW;
+  PW.S.core = { ready: true, baseUrl: 'http://127.0.0.1:4680', token: 'tok' };
+  PW.ui.video.detail = { sourceId: 's1', detailId: 'd1', name: '测试', lines: ['默认'], episodes: [[{ name: '1', url: 'u' }]] };
+  PW.ui.video.proxyUrl = 'http://127.0.0.1:4680/v1/video/hls?sid=s1';
+  PW.ui.video.isHls = true;
+
+  PW.videoMountPlayer();
+  assert.ok(capturedCfg && capturedCfg.backBufferLength === 60);
+  assert.ok(capturedCfg.maxBufferHole >= 1);
+  assert.equal(typeof watchCallback, 'function');
+
+  // 1. buffer hole jump when stall watchdog fires
+  nowMs += 5000;
+  watchCallback();
+  assert.ok(fakeVid.currentTime > 101.2 && fakeVid.currentTime < 101.5, 'should jump past buffer hole');
+
+  // 2. prolonged stall with no buffered range ahead triggers startLoad then recoverMediaError
+  fakeVid.buffered = { length: 0, start: () => 0, end: () => 0 };
+  nowMs += 5000;
+  watchCallback(); // prolonged stall #1 -> startLoad
+  assert.ok(startLoadCalls.length >= 1, 'watchdog should trigger startLoad on first recovery');
+  nowMs += 5000;
+  watchCallback(); // prolonged stall #2 -> recoverMediaError
+  assert.ok(recoverMediaCalls >= 1, 'watchdog should trigger recoverMediaError on second recovery');
+
+  // 3. transient fragLoadTimeOut recovers via startLoad without setting playerError
+  const prevStartLoads = startLoadCalls.length;
+  handlers.hlsError('hlsError', { fatal: true, type: 'networkError', details: 'fragLoadTimeOut' });
+  assert.equal(startLoadCalls.length, prevStartLoads + 1);
+  assert.equal(PW.ui.video.playerError, '');
+
+  // 4. manifestParsingError still surfaces readable Chinese error immediately
+  handlers.hlsError('hlsError', { fatal: true, type: 'networkError', details: 'manifestParsingError' });
+  assert.match(PW.ui.video.playerError, /清单解析失败/);
+  assert.ok(renderCalls >= 1);
+
+  PW.videoDetachStallWatchdog();
+  assert.equal(watchCallback, null);
 });

@@ -26,7 +26,11 @@
     else PW.renderSettings();
   }
 
-  function renderAll() {
+  function isActiveVideoMounted() {
+    return ui.view === "video" && !!(ui.video && ui.video.subTab === "detail" && ui.video.proxyUrl && !(S.settings && S.settings.videoEnabled === false) && $("vidVideo"));
+  }
+
+  function renderAll(preserveVideo) {
     applyMoodAccent();
     applyWindowTransparency();
     updateAmbientBackdrop();
@@ -34,7 +38,7 @@
     renderHeader();
     renderRail();
     renderWindowState(!!S.status.maximized);
-    renderContent();
+    if (!(preserveVideo && isActiveVideoMounted())) renderContent();
     PW.renderSide();
     PW.renderMiniPlayer();
   }
@@ -63,7 +67,7 @@
     if (!ui.selectedId && S.current) ui.selectedId = S.current;
     if (ui.selectedId && !itemById(ui.selectedId)) ui.selectedId = S.current;
 
-    renderAll();
+    renderAll(true);
     applyMotion();   // M34：uiMotion 随 state 到达（按钮点击/重启恢复都走这里）
     $("content").scrollTop = scrollTop;
     if (!hadItems && S.items.length) log("ui: library loaded " + S.items.length + " item(s)");
@@ -94,7 +98,7 @@
     if (!ui.selectedId && S.current) ui.selectedId = S.current;
     if (ui.selectedId && !itemById(ui.selectedId)) ui.selectedId = S.current;
 
-    renderAll();
+    renderAll(true);
     if (patch.settings) applyMotion();
     if (content) content.scrollTop = scrollTop;
   }

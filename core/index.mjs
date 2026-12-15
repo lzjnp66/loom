@@ -152,6 +152,8 @@ const server = http.createServer((req, res) => {
     console.error('request failed: ' + ((error && error.stack) || error));
   });
 });
+server.requestTimeout = 0;
+server.keepAliveTimeout = 60000;
 
 server.on('error', (error) => {
   console.error('cannot listen: ' + ((error && error.message) || error));

@@ -414,8 +414,7 @@ namespace PenguinWall
 
         /// <summary>Remembers the panel size between runs - dragging resizes fire a lot of
         /// events, so it waits for them to stop before touching the ini.</summary>
-        private void ScheduleSaveBounds()
-        {
+        private void ScheduleSaveBounds() { if (_isWebFullScreen) return;
             if (_boundsTimer == null)
             {
                 _boundsTimer = new System.Windows.Threading.DispatcherTimer(
@@ -424,7 +423,7 @@ namespace PenguinWall
                 _boundsTimer.Tick += delegate
                 {
                     _boundsTimer.Stop();
-                    ExitWebFullScreenIfNeeded(); SaveBounds();
+                    SaveBounds();
                 };
             }
             _boundsTimer.Stop();

@@ -189,3 +189,79 @@ test('createVideoProxy：会话头隔离、302 跳转拦截、m3u8 越界分片�
   assert.equal(res302.statusCode, 403);
   assert.equal(res302.json().blockedHost, 'blocked.evil.org');
 });
+
+test('filterM3u8Ads 为同组 patterns 广告剔除切点插入 #EXT-X-DISCONTINUITY', () => {
+  const m3u8 = [
+    '#EXTM3U',
+    '#EXT-X-TARGETDURATION:6',
+    '#EXTINF:6.0,',
+    'https://cdn.example.com/v/seg1.ts',
+    '#EXTINF:5.0,',
+    'https://cdn.example.com/promo/ad1.ts',
+    '#EXTINF:6.0,',
+    'https://cdn.example.com/v/seg2.ts',
+    '#EXT-X-ENDLIST',
+  ].join('\n');
+
+  const res = filterM3u8Ads(m3u8, 'https://cdn.example.com/v/index.m3u8', {
+    discontinuity: false,
+    patterns: ['/promo/'],
+  });
+  assert.equal(res.removedCount, 1);
+  assert.ok(res.text.includes('#EXT-X-DISCONTINUITY'), 'removed segment gap should insert discontinuity');
+});
+
+test('createVideoProxy：收到响应头后清除建连超时，并在上游中断/下游关闭时清理流', async () => {
+  const setTimeouts = [];
+  let destroyedCount = 0;
+  let fakeUpstream = null;
+
+  const proxy = createVideoProxy({
+    proxyUrl: '',
+    requestClients: {
+      httpRequest: (_url, _opts, cb) => {
+        const callback = typeof _opts === 'function' ? _opts : cb;
+        const req = new EventEmitter();
+        req.setTimeout = (ms) => { setTimeouts.push(ms); };
+        req.destroy = () => {};
+        req.end = () => {
+          fakeUpstream = new EventEmitter();
+          fakeUpstream.statusCode = 200;
+          fakeUpstream.headers = { 'content-type': 'video/mp4', 'content-length': '1000' };
+          fakeUpstream.resume = () => {};
+          fakeUpstream.destroy = () => { destroyedCount++; };
+          fakeUpstream.pipe = (dest) => { fakeUpstream._piped = dest; };
+          callback(fakeUpstream);
+        };
+        return req;
+      },
+    },
+  });
+
+  const sess = proxy.createSession({
+    sourceId: 'src-live',
+    url: 'http://media.example.com/movie.mp4',
+    allowedHosts: ['media.example.com'],
+  });
+
+  const downRes = Object.assign(new EventEmitter(), {
+    statusCode: 0,
+    headers: {},
+    writableEnded: false,
+    destroyed: false,
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    writeHead(s) { this.statusCode = s; },
+    end() { this.writableEnded = true; },
+    destroy() { this.destroyed = true; },
+  });
+
+  await proxy.handle(makeMockReq('GET'), downRes, new URL('http://127.0.0.1' + sess.proxyPath), 'tok');
+  assert.deepEqual(setTimeouts, [15000, 0], 'connect timeout must be cleared once response headers arrive');
+
+  fakeUpstream.emit('error', new Error('ECONNRESET'));
+  assert.equal(downRes.destroyed, true, 'upstream error should destroy downstream response');
+
+  downRes.writableEnded = false;
+  downRes.emit('close');
+  assert.equal(destroyedCount, 1, 'downstream close before end should destroy upstream stream');
+});

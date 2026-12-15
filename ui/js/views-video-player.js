@@ -113,14 +113,11 @@
 
   function videoDestroyPlayer() {
     videoSaveProgressNow(true);
-    if (hlsInstance) {
-      try { hlsInstance.destroy(); } catch (e) { }
-      hlsInstance = null;
-    }
+    if (PW.videoDetachStallWatchdog) PW.videoDetachStallWatchdog();
+    if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) { } hlsInstance = null; }
     if (boundVideoEl) {
       try {
-        boundVideoEl.pause();
-        boundVideoEl.removeAttribute("src");
+        boundVideoEl.pause(); boundVideoEl.removeAttribute("src");
         if (boundVideoEl.load) boundVideoEl.load();
       } catch (e) { }
       boundVideoEl = null;
@@ -128,13 +125,8 @@
     boundProxyUrl = "";
     var st = vs();
     if (st.sniffing) send({ cmd: "video", action: "cancelSniff" });
-    st.playing = false;
-    st.paused = true;
-    st.sniffing = false;
-    st.sniffInteractive = false;
-    st.sniffReqId = "";
-    st.sessionId = "";
-    st.proxyUrl = "";
+    st.playing = false; st.paused = true; st.sniffing = false; st.sniffInteractive = false;
+    st.sniffReqId = ""; st.sessionId = ""; st.proxyUrl = "";
     if (PW.videoOverlayReset) PW.videoOverlayReset();
   }
 
@@ -405,42 +397,47 @@
       return;
     }
 
-    if (hlsInstance) {
-      try { hlsInstance.destroy(); } catch (e) { }
-      hlsInstance = null;
-    }
-
-    boundVideoEl = vid;
-    boundProxyUrl = st.proxyUrl;
+    if (PW.videoDetachStallWatchdog) PW.videoDetachStallWatchdog();
+    if (hlsInstance) { try { hlsInstance.destroy(); } catch (e) { } hlsInstance = null; }
+    boundVideoEl = vid; boundProxyUrl = st.proxyUrl;
     attachVideoEvents(vid);
 
     if (st.isHls && typeof window.Hls === "function" && window.Hls.isSupported()) {
-      var hls = new window.Hls({ enableWorker: false, lowLatencyMode: false });
+      var hlsCfg = PW.videoHlsConfig ? PW.videoHlsConfig() : { enableWorker: false, lowLatencyMode: false, backBufferLength: 60, maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferHole: 1.5, nudgeOffset: 0.25, nudgeMaxRetry: 8 };
+      var hls = new window.Hls(hlsCfg);
       hlsInstance = hls;
-      var recoveredMedia = false;
+      var mediaRetries = 0, lastMediaRecoverAt = 0, netRetries = 0, lastNetRecoverAt = 0;
       hls.on(window.Hls.Events.MANIFEST_PARSED, function () {
         applyPendingSeek(vid);
-        try {
-          var p = vid.play();
-          if (p && typeof p.catch === "function") p.catch(function () { });
-        } catch (e) { }
+        try { var p = vid.play(); if (p && typeof p.catch === "function") p.catch(function () { }); } catch (e) { }
       });
       hls.on(window.Hls.Events.ERROR, function (_ev, data) {
-        if (!data || !data.fatal) return;
+        if (!data) return;
+        if (!data.fatal) {
+          if (data.details === "bufferStalledError" && PW.videoTryJumpBufferHole) PW.videoTryJumpBufferHole(vid);
+          return;
+        }
         if (data.response && data.response.code === 403 && data.response.text) {
           try {
             var parsed = JSON.parse(data.response.text);
-            st.blockedHost = parsed.blockedHost || "";
-            st.playerError = parsed.error || "白名单拦截了播放请求";
-            hls.destroy();
-            hlsInstance = null;
+            st.blockedHost = parsed.blockedHost || ""; st.playerError = parsed.error || "白名单拦截了播放请求";
+            hls.destroy(); hlsInstance = null;
             if (PW.renderVideo) PW.renderVideo();
             return;
           } catch (e) { }
         }
-        if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
-          recoveredMedia = true;
-          hls.recoverMediaError();
+        var now = Date.now(), errTypes = window.Hls.ErrorTypes || {};
+        if (data.type === errTypes.MEDIA_ERROR && mediaRetries < 4 && now - lastMediaRecoverAt >= 4000) {
+          mediaRetries++; lastMediaRecoverAt = now;
+          if (mediaRetries >= 2 && typeof hls.swapAudioCodec === "function") { try { hls.swapAudioCodec(); } catch (e) { } }
+          if (typeof hls.recoverMediaError === "function") hls.recoverMediaError();
+          return;
+        }
+        var httpCode = data.response && data.response.code;
+        var isBadManifest = data.details === "manifestParsingError" || data.details === "manifestIncompatibleCodecsError" || httpCode === 403 || httpCode === 404;
+        if (data.type === errTypes.NETWORK_ERROR && !isBadManifest && netRetries < 4 && now - lastNetRecoverAt >= 2000) {
+          netRetries++; lastNetRecoverAt = now;
+          if (typeof hls.startLoad === "function") hls.startLoad();
           return;
         }
         st.playerError = data.details === "manifestParsingError"
@@ -450,10 +447,12 @@
       });
       hls.loadSource(st.proxyUrl);
       hls.attachMedia(vid);
+      if (PW.videoAttachStallWatchdog) PW.videoAttachStallWatchdog(vid, function () { return hlsInstance; });
       return;
     }
 
     vid.src = st.proxyUrl;
+    if (PW.videoAttachStallWatchdog) PW.videoAttachStallWatchdog(vid, function () { return null; });
     try {
       var p2 = vid.play();
       if (p2 && typeof p2.catch === "function") p2.catch(function () { });
@@ -776,7 +775,7 @@
         var pri = st.screens.find(function (x) { return x.primary; }) || st.screens[0];
         st.castScreen = pri ? (pri.deviceName || "") : "";
       }
-      if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo) PW.renderVideo();
+      if (ui.view === "video" && st.subTab === "detail" && PW.renderVideo && !(st.proxyUrl && (!st.detachedMode || st.detachedMode === "none") && $("vidVideo"))) PW.renderVideo();
       return true;
     }
     if (msg.type === "videoLinkState") {

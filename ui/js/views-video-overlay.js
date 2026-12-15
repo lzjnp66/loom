@@ -607,18 +607,146 @@
     return false;
   }
 
+  var stallWatchTimer = 0;
+  var stallWatchTarget = null;
+  var stallWatchHandlers = null;
+
+  function videoHlsConfig() {
+    return {
+      enableWorker: false,
+      lowLatencyMode: false,
+      backBufferLength: 60,
+      maxBufferLength: 30,
+      maxMaxBufferLength: 60,
+      maxBufferHole: 1.5,
+      nudgeOffset: 0.25,
+      nudgeMaxRetry: 8,
+      fragLoadingTimeOut: 20000,
+      fragLoadingMaxRetry: 6,
+      fragLoadingRetryDelay: 1000,
+      levelLoadingTimeOut: 15000,
+      levelLoadingMaxRetry: 4,
+    };
+  }
+
+  function videoTryJumpBufferHole(vid) {
+    if (!vid || !vid.buffered || !vid.buffered.length) return false;
+    var cur = Number(vid.currentTime) || 0;
+    for (var i = 0; i < vid.buffered.length; i++) {
+      var start = vid.buffered.start(i);
+      if (start > cur + 0.05 && start - cur <= 6) {
+        try {
+          vid.currentTime = start + 0.05;
+          var p = vid.play ? vid.play() : null;
+          if (p && typeof p.catch === "function") p.catch(function () { });
+          return true;
+        } catch (e) { }
+      }
+    }
+    return false;
+  }
+
+  function videoDetachStallWatchdog() {
+    if (stallWatchTimer) {
+      clearInterval(stallWatchTimer);
+      stallWatchTimer = 0;
+    }
+    if (stallWatchTarget && stallWatchHandlers && typeof stallWatchTarget.removeEventListener === "function") {
+      for (var k in stallWatchHandlers) {
+        if (Object.prototype.hasOwnProperty.call(stallWatchHandlers, k)) {
+          stallWatchTarget.removeEventListener(k, stallWatchHandlers[k]);
+        }
+      }
+    }
+    stallWatchTarget = null;
+    stallWatchHandlers = null;
+  }
+
+  function videoAttachStallWatchdog(vid, getHls) {
+    videoDetachStallWatchdog();
+    if (!vid || typeof setInterval !== "function") return;
+    var lastTime = Number(vid.currentTime) || 0;
+    var lastAdvanceAt = Date.now();
+    var lastRecoverAt = 0;
+    var recoverCount = 0;
+    var markAdvance = function () {
+      var cur = Number(vid.currentTime) || 0;
+      if (Math.abs(cur - lastTime) >= 0.05) {
+        lastTime = cur;
+        lastAdvanceAt = Date.now();
+        if (recoverCount > 0 && Date.now() - lastRecoverAt >= 1500) recoverCount = 0;
+      }
+    };
+    var markWaiting = function () {
+      lastTime = Number(vid.currentTime) || 0;
+    };
+    if (typeof vid.addEventListener === "function") {
+      stallWatchTarget = vid;
+      stallWatchHandlers = { timeupdate: markAdvance, playing: markAdvance, seeked: markAdvance, waiting: markWaiting, stalled: markWaiting };
+      for (var ev in stallWatchHandlers) {
+        if (Object.prototype.hasOwnProperty.call(stallWatchHandlers, ev)) {
+          vid.addEventListener(ev, stallWatchHandlers[ev]);
+        }
+      }
+    }
+    stallWatchTimer = setInterval(function () {
+      if (vid.paused || vid.ended || (vid.readyState === 0 && !(vs().proxyUrl))) {
+        lastAdvanceAt = Date.now();
+        return;
+      }
+      var cur = Number(vid.currentTime) || 0;
+      if (Math.abs(cur - lastTime) >= 0.05) {
+        lastTime = cur;
+        lastAdvanceAt = Date.now();
+        if (recoverCount > 0 && Date.now() - lastRecoverAt >= 1500) recoverCount = 0;
+        return;
+      }
+      var now = Date.now();
+      if (now - lastAdvanceAt < 4500 || now - lastRecoverAt < 4000 || recoverCount >= 5) return;
+      lastRecoverAt = now;
+      if (videoTryJumpBufferHole(vid)) {
+        lastTime = Number(vid.currentTime) || 0;
+        return;
+      }
+      recoverCount++;
+      var hls = typeof getHls === "function" ? getHls() : null;
+      var dur = isFinite(vid.duration) ? vid.duration : 0;
+      var nextT = (dur > 1 && cur + 0.35 < dur) ? (cur + 0.3) : cur;
+      if (hls) {
+        if (recoverCount % 2 === 1) {
+          if (nextT > cur) { try { vid.currentTime = nextT; } catch (e) { } }
+          if (typeof hls.startLoad === "function") { try { hls.startLoad(nextT); } catch (e) { } }
+        } else {
+          if (recoverCount >= 4 && typeof hls.swapAudioCodec === "function") { try { hls.swapAudioCodec(); } catch (e) { } }
+          if (typeof hls.recoverMediaError === "function") { try { hls.recoverMediaError(); } catch (e) { } }
+        }
+      } else if (dur > 1 && cur + 0.25 < dur) {
+        try { vid.currentTime = cur + 0.15; } catch (e) { }
+      }
+      lastTime = Number(vid.currentTime) || 0;
+      try {
+        var p = vid.play ? vid.play() : null;
+        if (p && typeof p.catch === "function") p.catch(function () { });
+      } catch (e) { }
+    }, 1500);
+  }
+
   PW.handleVideoOverlayChange = handleVideoOverlayChange;
   PW.handleVideoOverlayClick = handleVideoOverlayClick;
   PW.handleVideoOverlayInput = handleVideoOverlayInput;
   PW.parseSubtitleText = parseSubtitleText;
   PW.videoApplySkipMeta = videoApplySkipMeta;
+  PW.videoAttachStallWatchdog = videoAttachStallWatchdog;
   PW.videoCheckSkipOnTime = videoCheckSkipOnTime;
   PW.videoDanmakuReset = videoDanmakuReset;
   PW.videoDanmakuSeek = videoDanmakuSeek;
   PW.videoDanmakuSyncState = videoDanmakuSyncState;
+  PW.videoDetachStallWatchdog = videoDetachStallWatchdog;
+  PW.videoHlsConfig = videoHlsConfig;
   PW.videoLoadDanmaku = videoLoadDanmaku;
   PW.videoLoadSourceSubtitles = videoLoadSourceSubtitles;
   PW.videoOverlayReset = videoOverlayReset;
   PW.videoOverlayToolbarHtml = videoOverlayToolbarHtml;
   PW.videoRenderSubtitle = videoRenderSubtitle;
+  PW.videoTryJumpBufferHole = videoTryJumpBufferHole;
 })();

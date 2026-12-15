@@ -11,8 +11,9 @@
 | 编号 | 模块 | 现象描述 | 预期行为 | 发现日期 | 状态 |
 |---|---|---|---|---|---|
 | **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🔴 待修复 |
-| **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏或画面/布局不对） | 点击全屏后播放器正常铺满屏幕（含宿主窗口全屏切换与退出全屏恢复） | 2026-12-14 | 🔴 待修复 |
+| **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏、画面/布局不对，或进入全屏后自动秒退出全屏） | 点击全屏后播放器稳定铺满屏幕（含宿主窗口全屏切换、不自动退出，按 `Esc` 或按钮可正常退出） | 2026-12-14 | 🔴 待修复 |
 | **BUG-021** | §3.5 影视播放器 / 全屏 | 点击影视「全屏」进入全屏时软件直接闪退 | 点击全屏后稳定进入全屏播放且不闪退，按 `Esc` 或按钮可正常退出 | 2026-12-14 | 🔴 待修复 |
+| **BUG-022** | §3.5 影视播放器 / 代理 | 影视播放几分钟会卡死，需稍微拖一下进度条才可以接着播 | 长时间连续播放流畅不断流；遇短网络抖动、广告剔除切点或分片间隙自动恢复，无需人工拖进度条 | 2026-12-15 | 🔴 待修复 |
 
 ---
 
@@ -24,17 +25,26 @@
 - **排查线索**：
   - `ui/js/views-reader-page.js` `tocDrawerHtml()` 渲染了 `<input class="rd-input" id="rdTocSearch" ...>`，需排查 `input` 事件绑定、每次输入是否触发整页重绘导致失焦/重置 `value`，以及全局快捷键或抽屉焦点/样式拦截问题。
 
-### BUG-020 · 看影视剧时点击全屏不对
-- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / WPF WebView2 宿主窗口）
-- **现象**：观看影视剧时点击全屏按钮，全屏效果不对（未能正确全屏或显示异常）。
-- **排查线索**：
-  - `ui/js/views-video-player.js` 中 `act === "fullscreen"` 仅调用了 DOM 的 `card.requestFullscreen()` / `document.exitFullscreen()`，需核查控制面板 WebView2 宿主是否处理了 `ContainsFullScreenElementChanged` 窗口全屏切换，以及全屏态下播放器容器 CSS（`#vidPlayerCard` / `#vidStage` / `<video>` 宽高与控制栏布局）。
+### BUG-020 · 看影视剧时点击全屏不对 / 自动秒退出全屏
+- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / `ui/app.js` / `src/MainWindow.cs` / `src/MainWindow.Video.cs`）
+- **现象**：观看影视剧时点击全屏按钮，全屏效果不对，且进入全屏约 400ms 后自动秒退出全屏。
+- **根因**：
+  - `src/MainWindow.cs` `ScheduleSaveBounds()` 的 400ms `_boundsTimer.Tick` 内误调用了 `ExitWebFullScreenIfNeeded()`，进入全屏改变窗口尺寸后触发 `SizeChanged` → `ScheduleSaveBounds()` → 400ms 后立刻强退全屏。
+  - `ui/app.js` `applyState()` / `applyStatePatch()` 收到后台状态推送时无条件重建 `renderContent()`（重置 `#vidPlayerCard` / `<video id="vidVideo">` DOM，导致退出全屏并打断播放）。
+- **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
 
 ### BUG-021 · 影视全屏时软件闪退
 - **模块**：§3.5 影视播放器 / WPF WebView2 全屏切换（`src/MainWindow.Video.cs`、`src/MainWindow.cs`、`ui/js/views-video-player.js`）
 - **现象**：观看影视剧点击「全屏」时，软件直接闪退。
-- **排查线索**：
-  - 需核查 `MainWindow.Video.cs` `OnContainsFullScreenElementChanged` 进入全屏时的宿主窗口操作（`WindowState`、`WindowChrome.ResizeBorderThickness`、`AllowsTransparency` / `WebView2CompositionControl`、`Native.SetWindowPos`、`ApplyWindowShape("fullscreen")`、`Activate()`）是否抛出未捕获异常或引发 WPF/WebView2 重入崩溃，以及 `penguin-wall.log` / 事件查看器崩溃堆栈。
+- **修复进展**：`OnContainsFullScreenElementChanged` 与 `RestoreFromWebFullScreen` 已补充全链路 `try/catch` 兜底、进入全屏前停掉 `_boundsTimer`，并对 `_preFullscreenBounds` 做 `NaN`/`Infinity` 防护；待真桌面实测验证后归档。
+
+### BUG-022 · 影视播放几分钟卡死、拖一下进度条恢复
+- **模块**：§3.5 影视代理与播放内核（`core/index.mjs`、`core/video-proxy.mjs`、`ui/js/views-video-overlay.js`、`ui/js/views-video-player.js`、`src/VideoSurfacePage.cs`）
+- **现象**：影视剧正常播放几分钟后会突然卡死不动，手动稍微拖动一下进度条即可接着播。
+- **根因**：
+  1. `core/index.mjs` 未放开 Node 18+ 默认 `server.requestTimeout = 300000`（5 分钟强制断开长连接）；且 `core/video-proxy.mjs` 在收到响应头后未 `req.setTimeout(0)`，上游暂停读取超过 15 秒会被断开，且缺失 `upstream.stream` 的 `error`/`aborted` 下游清理、`filterM3u8Ads` 内联 `patterns` 剔除片段也未插入 `#EXT-X-DISCONTINUITY`。
+  2. 前端 `Hls.js` 未设置点播缓冲与容洞参数（`backBufferLength` / `maxBufferHole` / `nudgeMaxRetry`），且 `NETWORK_ERROR` / `bufferStalledError` 与长期 `waiting` 卡死缺少跳洞/重拉/看门狗自愈。
+- **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
 
 ---
 
