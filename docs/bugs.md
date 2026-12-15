@@ -26,12 +26,12 @@
   - `ui/js/views-reader-page.js` `tocDrawerHtml()` 渲染了 `<input class="rd-input" id="rdTocSearch" ...>`，需排查 `input` 事件绑定、每次输入是否触发整页重绘导致失焦/重置 `value`，以及全局快捷键或抽屉焦点/样式拦截问题。
 
 ### BUG-020 · 看影视剧时点击全屏不对 / 自动秒退出全屏
-- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / `ui/app.js` / `src/MainWindow.cs` / `src/MainWindow.Video.cs`）
-- **现象**：观看影视剧时点击全屏按钮，全屏效果不对，且进入全屏约 400ms 后自动秒退出全屏。
+- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / `ui/js/views-video-overlay.js` / `ui/video.css` / `src/MainWindow.cs` / `src/MainWindow.Video.cs`）
+- **现象**：观看影视剧时点击全屏按钮，全屏效果不对，且进入全屏后会自动秒退出全屏。
 - **根因**：
-  - `src/MainWindow.cs` `ScheduleSaveBounds()` 的 400ms `_boundsTimer.Tick` 内误调用了 `ExitWebFullScreenIfNeeded()`，进入全屏改变窗口尺寸后触发 `SizeChanged` → `ScheduleSaveBounds()` → 400ms 后立刻强退全屏。
-  - `ui/app.js` `applyState()` / `applyStatePatch()` 收到后台状态推送时无条件重建 `renderContent()`（重置 `#vidPlayerCard` / `<video id="vidVideo">` DOM，导致退出全屏并打断播放）。
-- **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
+  - `WebView2CompositionControl` + `AllowsTransparency` + `WindowChrome` 宿主在 `ContainsFullScreenElementChanged` 内调整窗口尺寸/边框后，Chromium 内部会判定失去聚焦或布局重排从而立即撤回 DOM `requestFullscreen()`，形成进入即秒退循环。
+  - 此前 `src/MainWindow.cs` `ScheduleSaveBounds()` 的 400ms 定时器及 `ui/app.js` 后台状态推送重建 `<video>` DOM 也会导致退出全屏。
+- **修复进展**：改由宿主主导全屏协议（前端发 `{ cmd: "video", action: "setFullscreen" }` 并切换 `.vid-host-fullscreen` 样式铺满视口，宿主置入全屏并在 `_hostFullScreenOwned` 期间屏蔽 WebView2 DOM 全屏反控、支持 `PreviewKeyDown` `Esc` 退出并回传 `videoFullscreenState`）；已补齐单测，待真桌面实测后归档。
 
 ### BUG-021 · 影视全屏时软件闪退
 - **模块**：§3.5 影视播放器 / WPF WebView2 全屏切换（`src/MainWindow.Video.cs`、`src/MainWindow.cs`、`ui/js/views-video-player.js`）

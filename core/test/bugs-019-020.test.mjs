@@ -34,6 +34,7 @@ test('C# 5 syntax, line limits, and WebView2 fullscreen host invariants', () => 
     ['ui/js/views-reader-page.js', 850],
     ['ui/js/views-video-player.js', 850],
     ['ui/js/views-video-overlay.js', 850],
+    ['ui/js/views-video.js', 850],
     ['ui/app.js', 850],
   ];
   for (const [rel, maxLines] of lineLimits) {
@@ -150,15 +151,14 @@ test('BUG-019: reader TOC search updates rdTocList without calling renderReader 
   assert.ok(/\.rd-input\s*\{[^}]*user-select:\s*text/s.test(readerCss), '.rd-input must allow user-select: text');
 });
 
-test('BUG-020: views-video-player handles fullscreen safely and video.css styles fullscreen stage', () => {
-  const docListeners = {};
+test('BUG-020: views-video-player uses host-driven fullscreen and video.css styles .vid-host-fullscreen stage', () => {
   const fsBtn = { textContent: '全屏' };
+  const docClasses = new Set();
+  const posted = [];
   let reqFsCalls = 0;
-  let exitFsCalls = 0;
   const fakeCard = {
     requestFullscreen: () => {
       reqFsCalls++;
-      sandbox.document.fullscreenElement = fakeCard;
       return Promise.resolve();
     },
   };
@@ -173,27 +173,20 @@ test('BUG-020: views-video-player handles fullscreen safely and video.css styles
     document: {
       activeElement: null,
       fullscreenElement: null,
-      exitFullscreen: () => {
-        exitFsCalls++;
-        sandbox.document.fullscreenElement = null;
-        return Promise.resolve();
-      },
-      documentElement: { classList: { toggle() {} } },
+      documentElement: { classList: { toggle(cls, force) { if (force) docClasses.add(cls); else docClasses.delete(cls); } } },
       getElementById: (id) => (id === 'vidPlayerCard' ? fakeCard : null),
       querySelector: (sel) => (sel === '[data-video-player="fullscreen"]' ? fsBtn : null),
       querySelectorAll: () => [],
-      addEventListener(type, fn) {
-        if (!docListeners[type]) docListeners[type] = [];
-        docListeners[type].push(fn);
-      },
+      addEventListener() {},
     },
-    chrome: { webview: { addEventListener() {}, postMessage() {} } },
+    chrome: { webview: { addEventListener() {}, postMessage(msg) { posted.push(JSON.parse(msg)); } } },
   };
   sandbox.window = sandbox;
 
   vm.runInNewContext(read('ui/js/core.js'), sandbox);
   const PW = sandbox.PW;
   PW.toast = () => {};
+  vm.runInNewContext(read('ui/js/views-video-overlay.js'), sandbox);
   vm.runInNewContext(read('ui/js/views-video-player.js'), sandbox);
 
   PW.ui.view = 'video';
@@ -203,15 +196,31 @@ test('BUG-020: views-video-player handles fullscreen safely and video.css styles
   const stageHtml = PW.videoPlayerStageHtml();
   assert.ok(stageHtml.includes('data-video-player="fullscreen">全屏</button>'));
 
+  // Clicking fullscreen uses host command setFullscreen rather than DOM requestFullscreen
   assert.equal(PW.handleVideoPlayerClick({ dataset: { videoPlayer: 'fullscreen' } }), true);
-  assert.equal(reqFsCalls, 1);
-  assert.ok(Array.isArray(docListeners.fullscreenchange) && docListeners.fullscreenchange.length > 0);
-  docListeners.fullscreenchange.forEach((fn) => fn());
+  assert.equal(reqFsCalls, 0, 'must NOT call DOM element.requestFullscreen()');
+  assert.equal(PW.ui.video.fullscreen, true);
+  assert.equal(docClasses.has('vid-host-fullscreen'), true);
   assert.equal(fsBtn.textContent, '退出全屏');
+  assert.deepEqual(posted[posted.length - 1], { cmd: 'video', action: 'setFullscreen', value: true });
 
+  // Escape exits fullscreen cleanly via host command
   assert.equal(PW.handleVideoKeydown({ key: 'Escape', preventDefault() {} }), true);
-  assert.equal(exitFsCalls, 1);
-  docListeners.fullscreenchange.forEach((fn) => fn());
+  assert.equal(PW.ui.video.fullscreen, false);
+  assert.equal(docClasses.has('vid-host-fullscreen'), false);
+  assert.equal(fsBtn.textContent, '全屏');
+  assert.deepEqual(posted[posted.length - 1], { cmd: 'video', action: 'setFullscreen', value: false });
+
+  // Receiving host videoFullscreenState syncs UI without echoing setFullscreen back
+  const beforeSyncLen = posted.length;
+  assert.equal(PW.handleVideoLinkMessage({ type: 'videoFullscreenState', active: true }), true);
+  assert.equal(PW.ui.video.fullscreen, true);
+  assert.equal(docClasses.has('vid-host-fullscreen'), true);
+  assert.equal(fsBtn.textContent, '退出全屏');
+  assert.equal(posted.length, beforeSyncLen, 'videoFullscreenState must not echo setFullscreen');
+  assert.equal(PW.handleVideoLinkMessage({ type: 'videoFullscreenState', active: false }), true);
+  assert.equal(PW.ui.video.fullscreen, false);
+  assert.equal(docClasses.has('vid-host-fullscreen'), false);
   assert.equal(fsBtn.textContent, '全屏');
 
   // Guard check when global document is absent in minimal vm sandboxes
@@ -229,12 +238,14 @@ test('BUG-020: views-video-player handles fullscreen safely and video.css styles
   assert.ok(noDocSandbox.PW.videoPlayerStageHtml().includes('data-video-player="fullscreen"'));
 
   const videoCss = read('ui/video.css');
+  assert.ok(videoCss.includes(':root.vid-host-fullscreen .vid-player-card'));
+  assert.ok(videoCss.includes(':root.vid-host-fullscreen .vid-player-card .vid-stage'));
   assert.ok(videoCss.includes('.vid-player-card:fullscreen'));
   assert.ok(videoCss.includes('.vid-player-card::backdrop'));
-  assert.ok(/\.vid-player-card:fullscreen\s+\.vid-stage\s*\{[^}]*max-height:\s*none/s.test(videoCss));
+  assert.ok(/\.vid-player-card:fullscreen\s+\.vid-stage[\s\S]*?\{[^}]*max-height:\s*none/s.test(videoCss));
 });
 
-test('BUG-020/021: ScheduleSaveBounds no longer exits fullscreen and state pushes keep mounted video DOM', () => {
+test('BUG-020/021: host fullscreen protocol guards _hostFullScreenOwned and state pushes keep mounted video DOM', () => {
   const mainCs = read('src/MainWindow.cs');
   const scheduleMatch = /private void ScheduleSaveBounds\(\)[\s\S]*?\n        \}/.exec(mainCs);
   assert.ok(scheduleMatch, 'ScheduleSaveBounds block must exist');
@@ -245,6 +256,11 @@ test('BUG-020/021: ScheduleSaveBounds no longer exits fullscreen and state pushe
   assert.ok(onClosingMatch && onClosingMatch[0].includes('ExitWebFullScreenIfNeeded()'), 'OnClosing must still exit fullscreen');
 
   const mainVideoCs = read('src/MainWindow.Video.cs');
+  assert.ok(mainVideoCs.includes('private bool _hostFullScreenOwned;'));
+  assert.ok(mainVideoCs.includes('case "setFullscreen":'));
+  assert.ok(mainVideoCs.includes('PreviewKeyDown += OnVideoPreviewKeyDown;'));
+  assert.ok(mainVideoCs.includes('if (_hostFullScreenOwned) return;'));
+  assert.ok(mainVideoCs.includes('msg["type"] = "videoFullscreenState";'));
   assert.ok(mainVideoCs.includes('if (_boundsTimer != null) _boundsTimer.Stop();'));
   assert.ok(mainVideoCs.includes('double.IsNaN(_preFullscreenBounds.Left)'));
   assert.ok(mainVideoCs.includes('video: fullscreen toggle failed:'));

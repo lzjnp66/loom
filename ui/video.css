@@ -286,8 +286,49 @@
 .vid-stage.aspect-16x9 video { object-fit: fill; }
 .vid-stage.aspect-4x3 video { width: 75%; height: 100%; object-fit: fill; }
 
+:root.win-transparent.win-frame.vid-host-fullscreen body,
+:root.vid-host-fullscreen body {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+:root.vid-host-fullscreen .titlebar,
+:root.vid-host-fullscreen .rail,
+:root.vid-host-fullscreen .header,
+:root.vid-host-fullscreen .side,
+:root.vid-host-fullscreen .mini-player,
+:root.vid-host-fullscreen .vid-shell > .sub-tabs,
+:root.vid-host-fullscreen .vid-detail-meta {
+  display: none !important;
+}
+
+:root.vid-host-fullscreen .shell,
+:root.win-transparent.win-frame.vid-host-fullscreen .shell {
+  padding: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  overflow: hidden !important;
+  background: #000 !important;
+}
+
+:root.vid-host-fullscreen .app,
+:root.vid-host-fullscreen .main,
+:root.vid-host-fullscreen .content,
+:root.vid-host-fullscreen .vid-shell {
+  padding: 0 !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  overflow: hidden !important;
+}
+
 .vid-player-card:fullscreen,
-:root.win-transparent.win-frame .vid-player-card:fullscreen {
+:root.win-transparent.win-frame .vid-player-card:fullscreen,
+:root.vid-host-fullscreen .vid-player-card,
+:root.win-transparent.win-frame.vid-host-fullscreen .vid-player-card {
   display: flex;
   flex-direction: column;
   width: 100vw;
@@ -298,7 +339,15 @@
   backdrop-filter: none;
 }
 
-.vid-player-card:fullscreen .vid-stage {
+:root.vid-host-fullscreen .vid-player-card,
+:root.win-transparent.win-frame.vid-host-fullscreen .vid-player-card {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+}
+
+.vid-player-card:fullscreen .vid-stage,
+:root.vid-host-fullscreen .vid-player-card .vid-stage {
   flex: 1 1 auto;
   min-height: 0;
   width: 100%;
@@ -311,12 +360,14 @@
   background: #000;
 }
 
-.vid-player-card:fullscreen .vid-controls {
+.vid-player-card:fullscreen .vid-controls,
+:root.vid-host-fullscreen .vid-player-card .vid-controls {
   flex: 0 0 auto;
   background: rgba(10, 14, 22, 0.88);
 }
 
-.vid-player-card:fullscreen .vid-v2-bar {
+.vid-player-card:fullscreen .vid-v2-bar,
+:root.vid-host-fullscreen .vid-player-card .vid-v2-bar {
   flex: 0 0 auto;
   max-height: 36vh;
   overflow-y: auto;

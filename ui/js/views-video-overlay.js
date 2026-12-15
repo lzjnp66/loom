@@ -731,10 +731,20 @@
     }, 1500);
   }
 
+  function videoApplyFullscreenUi(active) {
+    var on = !!active;
+    if (typeof document !== "undefined" && document.documentElement && document.documentElement.classList) {
+      document.documentElement.classList.toggle("vid-host-fullscreen", on);
+    }
+    var btn = typeof document !== "undefined" && document.querySelector ? document.querySelector('[data-video-player="fullscreen"]') : null;
+    if (btn) btn.textContent = on ? "退出全屏" : "全屏";
+  }
+
   PW.handleVideoOverlayChange = handleVideoOverlayChange;
   PW.handleVideoOverlayClick = handleVideoOverlayClick;
   PW.handleVideoOverlayInput = handleVideoOverlayInput;
   PW.parseSubtitleText = parseSubtitleText;
+  PW.videoApplyFullscreenUi = videoApplyFullscreenUi;
   PW.videoApplySkipMeta = videoApplySkipMeta;
   PW.videoAttachStallWatchdog = videoAttachStallWatchdog;
   PW.videoCheckSkipOnTime = videoCheckSkipOnTime;

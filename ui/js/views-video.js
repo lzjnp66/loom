@@ -535,6 +535,7 @@
     var st = vs();
 
     if (target.dataset.videoTab) {
+      if (st.fullscreen && target.dataset.videoTab !== "detail" && PW.videoSetFullscreen) PW.videoSetFullscreen(false);
       st.subTab = target.dataset.videoTab;
       renderVideo();
       return true;

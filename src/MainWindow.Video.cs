@@ -18,6 +18,7 @@ namespace PenguinWall
         private VideoPlaybackSpec _videoSpec;
         private bool _panelVideoPlaying;
         private bool _isWebFullScreen;
+        private bool _hostFullScreenOwned;
         private System.Windows.WindowState _preFullscreenState;
         private System.Windows.Rect _preFullscreenBounds;
         private System.Windows.Thickness _preFullscreenResizeBorder;
@@ -74,6 +75,16 @@ namespace PenguinWall
                 if (Dispatcher.CheckAccess()) Toast("桌面投放播放失败：" + err, "warn");
                 else Dispatcher.BeginInvoke(new Action(delegate { Toast("桌面投放播放失败：" + err, "warn"); }));
             };
+            PreviewKeyDown += OnVideoPreviewKeyDown;
+        }
+
+        private void OnVideoPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (_isWebFullScreen && e.Key == System.Windows.Input.Key.Escape)
+            {
+                ExitWebFullScreenIfNeeded();
+                e.Handled = true;
+            }
         }
 
         private void InitVideoHotkeys(Hotkeys hotkeys)
@@ -370,6 +381,10 @@ namespace PenguinWall
             {
                 case "getCoreInfo":
                     SendCoreInfo();
+                    return;
+
+                case "setFullscreen":
+                    SetWebFullScreen(Bool(message, "value"), true);
                     return;
 
                 case "openSourcesFolder":
@@ -1426,17 +1441,35 @@ namespace PenguinWall
             return QuoteCmdArg(streamUrl);
         }
 
+        private void SendVideoFullscreenState(bool active)
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "videoFullscreenState";
+            msg["active"] = active;
+            Send(msg);
+        }
+
         private void OnContainsFullScreenElementChanged(object sender, object e)
+        {
+            if (_hostFullScreenOwned) return;
+            Microsoft.Web.WebView2.Core.CoreWebView2 core = _web == null ? null : _web.CoreWebView2;
+            if (core == null) return;
+            SetWebFullScreen(core.ContainsFullScreenElement, false);
+        }
+
+        private void SetWebFullScreen(bool fs, bool fromHostCmd)
         {
             try
             {
-                Microsoft.Web.WebView2.Core.CoreWebView2 core = _web == null ? null : _web.CoreWebView2;
-                if (core == null) return;
-                bool fs = core.ContainsFullScreenElement;
-                if (fs == _isWebFullScreen) return;
-
                 if (fs)
                 {
+                    _hostFullScreenOwned = fromHostCmd;
+                    if (_isWebFullScreen)
+                    {
+                        SendVideoFullscreenState(true);
+                        return;
+                    }
                     if (_boundsTimer != null) _boundsTimer.Stop();
                     System.Windows.Shell.WindowChrome chrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
                     _preFullscreenState = WindowState;
@@ -1465,9 +1498,19 @@ namespace PenguinWall
                     Width = Math.Max(320, br.X - tl.X);
                     Height = Math.Max(240, br.Y - tl.Y);
                     if (hwnd != IntPtr.Zero)
-                        Native.SetWindowPos(hwnd, IntPtr.Zero, b.Left, b.Top, b.Width, b.Height, Native.SWP_NOZORDER | Native.SWP_FRAMECHANGED);
+                    {
+                        Native.SetWindowPos(hwnd, Native.HWND_TOP, b.Left, b.Top, b.Width, b.Height, Native.SWP_FRAMECHANGED | Native.SWP_SHOWWINDOW);
+                        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(delegate
+                        {
+                            if (_isWebFullScreen && hwnd != IntPtr.Zero)
+                                Native.SetWindowPos(hwnd, Native.HWND_TOP, b.Left, b.Top, b.Width, b.Height, Native.SWP_FRAMECHANGED | Native.SWP_SHOWWINDOW);
+                        }));
+                    }
                     ApplyWindowShape("fullscreen");
                     Activate();
+                    if (_webElement != null) _webElement.Focus();
+                    Log.Write("video: fullscreen enter (" + (fromHostCmd ? "host" : "dom") + ") " + b.Width + "x" + b.Height);
+                    SendVideoFullscreenState(true);
                 }
                 else
                 {
@@ -1482,6 +1525,7 @@ namespace PenguinWall
 
         private void RestoreFromWebFullScreen()
         {
+            _hostFullScreenOwned = false;
             if (!_isWebFullScreen) return;
             _isWebFullScreen = false;
             try
@@ -1501,6 +1545,8 @@ namespace PenguinWall
                     ? System.Windows.WindowState.Normal
                     : _preFullscreenState;
                 ApplyWindowShape("exit-fullscreen");
+                Log.Write("video: fullscreen exit");
+                SendVideoFullscreenState(false);
             }
             catch (Exception ex)
             {
@@ -1511,12 +1557,16 @@ namespace PenguinWall
         private void ExitWebFullScreenIfNeeded()
         {
             if (!_isWebFullScreen) return;
-            try
+            bool wasHostOwned = _hostFullScreenOwned;
+            if (!wasHostOwned)
             {
-                if (_web != null && _web.CoreWebView2 != null)
-                    _web.CoreWebView2.ExecuteScriptAsync("if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();");
+                try
+                {
+                    if (_web != null && _web.CoreWebView2 != null)
+                        _web.CoreWebView2.ExecuteScriptAsync("if(document.fullscreenElement&&document.exitFullscreen)document.exitFullscreen();");
+                }
+                catch (Exception) { }
             }
-            catch (Exception) { }
             RestoreFromWebFullScreen();
         }
     }

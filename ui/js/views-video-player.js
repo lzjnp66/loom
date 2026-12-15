@@ -124,10 +124,26 @@
     }
     boundProxyUrl = "";
     var st = vs();
+    if (st.fullscreen) setVideoFullscreen(false);
     if (st.sniffing) send({ cmd: "video", action: "cancelSniff" });
     st.playing = false; st.paused = true; st.sniffing = false; st.sniffInteractive = false;
     st.sniffReqId = ""; st.sessionId = ""; st.proxyUrl = "";
     if (PW.videoOverlayReset) PW.videoOverlayReset();
+  }
+
+  function setVideoFullscreen(active, skipSend) {
+    var st = vs(), on = !!active;
+    st.fullscreen = on;
+    if (PW.videoApplyFullscreenUi) PW.videoApplyFullscreenUi(on);
+    else if (typeof document !== "undefined") {
+      if (document.documentElement && document.documentElement.classList) document.documentElement.classList.toggle("vid-host-fullscreen", on);
+      var btn = document.querySelector ? document.querySelector('[data-video-player="fullscreen"]') : null;
+      if (btn) btn.textContent = on ? "退出全屏" : "全屏";
+    }
+    if (!on && typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
+      try { var ep = document.exitFullscreen(); if (ep && typeof ep.catch === "function") ep.catch(function () { }); } catch (e) { }
+    }
+    if (!skipSend) send({ cmd: "video", action: "setFullscreen", value: on });
   }
 
   function videoSaveProgressNow(force) {
@@ -535,7 +551,7 @@
             '<select class="vid-select" id="vidRate" title="倍速">' + rates.map(function (r) { return '<option value="' + r + '"' + (Number(st.rate) === r ? " selected" : "") + ">" + r + "x</option>"; }).join("") + "</select>" +
             '<select class="vid-select" id="vidAspect" title="画面比例">' + aspects.map(function (a) { return '<option value="' + a[0] + '"' + ((st.aspect || "contain") === a[0] ? " selected" : "") + ">" + a[1] + "</option>"; }).join("") + "</select>" +
             '<label class="vid-chip" style="display:inline-flex;align-items:center;gap:5px;"><input type="checkbox" id="vidAutoNext"' + (st.autoNext !== false ? " checked" : "") + ">连播</label>" +
-            '<button class="btn tiny ghost" data-video-player="fullscreen">' + (typeof document !== "undefined" && document.fullscreenElement ? "退出全屏" : "全屏") + "</button>" +
+            '<button class="btn tiny ghost" data-video-player="fullscreen">' + (st.fullscreen ? "退出全屏" : "全屏") + "</button>" +
           "</div></div></div>" + (PW.videoOverlayToolbarHtml ? PW.videoOverlayToolbarHtml() : "") + "</div>";
   }
 
@@ -573,6 +589,7 @@
     if (act === "mini") {
       if (st.detachedMode === "mini") { send({ cmd: "video", action: "closeMini" }); return true; }
       if (!st.proxyUrl) { toast("请先开始播放后再开启置顶小窗", "warn"); return true; }
+      if (st.fullscreen) setVideoFullscreen(false);
       var miniSpec = buildDetachedSpec(false);
       if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
       send({ cmd: "video", action: "openMini", spec: miniSpec });
@@ -581,6 +598,7 @@
     if (act === "cast") {
       if (st.detachedMode === "cast") { send({ cmd: "video", action: "stopCast" }); return true; }
       if (!st.proxyUrl) { toast("请先开始播放后再投放到桌面壁纸层", "warn"); return true; }
+      if (st.fullscreen) setVideoFullscreen(false);
       var castSpec = buildDetachedSpec(false);
       if (vid && !vid.paused) { try { vid.pause(); } catch (e) { } }
       send({ cmd: "video", action: "startCast", spec: castSpec });
@@ -644,15 +662,7 @@
       send({ cmd: "video", action: "openExternalPlayer", sessionId: st.sessionId });
       return true;
     }
-    if (act === "fullscreen") {
-      var card = $("vidPlayerCard") || $("vidStage");
-      if (!card) return true;
-      var fsPromise = (typeof document !== "undefined" && document.fullscreenElement)
-        ? (document.exitFullscreen ? document.exitFullscreen() : null)
-        : (card.requestFullscreen ? card.requestFullscreen() : null);
-      if (fsPromise && typeof fsPromise.catch === "function") fsPromise.catch(function () { });
-      return true;
-    }
+    if (act === "fullscreen") { setVideoFullscreen(!st.fullscreen); return true; }
     return false;
   }
 
@@ -714,9 +724,7 @@
   function handleVideoKeydown(event) {
     if (ui.view !== "video" || vs().subTab !== "detail" || !vs().detail) return false;
     if (event.key === "Escape") {
-      if (typeof document !== "undefined" && document.fullscreenElement && document.exitFullscreen) {
-        try { var ep = document.exitFullscreen(); if (ep && ep.catch) ep.catch(function () { }); } catch (e) { }
-      }
+      if (vs().fullscreen || (typeof document !== "undefined" && document.fullscreenElement)) setVideoFullscreen(false);
       return true;
     }
     var active = typeof document !== "undefined" ? document.activeElement : null;
@@ -747,12 +755,7 @@
       if (volEl) volEl.value = String(vs().volume);
       return true;
     }
-    if (event.key === "f" || event.key === "F") {
-      event.preventDefault();
-      var btn = document.querySelector('[data-video-player="fullscreen"]');
-      if (btn) handleVideoPlayerClick(btn);
-      return true;
-    }
+    if (event.key === "f" || event.key === "F") { event.preventDefault(); setVideoFullscreen(!vs().fullscreen); return true; }
     return false;
   }
 
@@ -769,6 +772,7 @@
   function handleVideoLinkMessage(msg) {
     if (!msg || !msg.type) return false;
     var st = vs();
+    if (msg.type === "videoFullscreenState") { setVideoFullscreen(!!msg.active, true); return true; }
     if (msg.type === "videoScreens") {
       st.screens = Array.isArray(msg.screens) ? msg.screens : [];
       if (!st.castScreen && st.screens.length) {
@@ -835,14 +839,9 @@
     return true;
   }
 
-  if (typeof document !== "undefined" && document.addEventListener) document.addEventListener("fullscreenchange", function () {
-    var btn = document.querySelector('[data-video-player="fullscreen"]');
-    if (btn) btn.textContent = document.fullscreenElement ? "退出全屏" : "全屏";
-  });
-
   PW.formatVideoSec = formatSec; PW.handleVideoKeydown = handleVideoKeydown; PW.handleVideoLinkMessage = handleVideoLinkMessage;
   PW.handleVideoPlayerChange = handleVideoPlayerChange; PW.handleVideoPlayerClick = handleVideoPlayerClick; PW.handleVideoPlayerInput = handleVideoPlayerInput;
   PW.handleVideoSniffPromoted = handleVideoSniffPromoted; PW.handleVideoSniffResult = handleVideoSniffResult; PW.videoApi = videoApi; PW.videoDestroyPlayer = videoDestroyPlayer;
   PW.videoMountPlayer = videoMountPlayer; PW.videoOnTrayHide = videoOnTrayHide; PW.videoPlayEpisode = videoPlayEpisode;
-  PW.videoPlayerStageHtml = videoPlayerStageHtml; PW.videoSaveProgressNow = videoSaveProgressNow; PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
+  PW.videoPlayerStageHtml = videoPlayerStageHtml; PW.videoSaveProgressNow = videoSaveProgressNow; PW.videoSetFullscreen = setVideoFullscreen; PW.videoSyncDetachedOverlays = videoSyncDetachedOverlays;
 })();
