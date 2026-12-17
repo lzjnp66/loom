@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：settings */
+/* Loom（织境）控制面板模块：settings */
 (function () {
   "use strict";
 

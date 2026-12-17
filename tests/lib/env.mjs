@@ -12,11 +12,11 @@ const norm = (v) => String(v).replace(/\\/g, '/').replace(/\/+$/, '');
 const env = (name, fallback) => (process.env[name] ? norm(process.env[name]) : fallback);
 
 // ---- 部署目录：build.cmd 发布出来的可运行副本。只跑这份，不跑 bin\（HANDOFF H1）。
-export const deploy = env('PENGUIN_DEPLOY', 'E:/penguin-wall2');
+export const deploy = env('LOOM_DEPLOY', env('PENGUIN_DEPLOY', 'E:/loom'));
 export const app = deploy;
-export const exe = deploy + '/penguin-wall.exe';
-export const iniPath = deploy + '/penguin-wall.ini';
-export const mainLog = deploy + '/penguin-wall.log';
+export const exe = deploy + '/Loom.exe';
+export const iniPath = deploy + '/loom.ini';
+export const mainLog = deploy + '/loom.log';
 export const dataDir = deploy + '/data';
 export const lxRoot = deploy + '/lx';
 export const lyricRoot = deploy + '/lyric';

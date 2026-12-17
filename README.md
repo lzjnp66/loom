@@ -1,10 +1,10 @@
-# 企鹅壁纸 2 · Penguin Wall
+# Loom · 织境
 
 把图片、视频、网页壁纸贴到 **Windows 桌面图标层下面**，支持直接读取 Wallpaper Engine 工坊库，内置多平台音乐播放、逐字歌词桌面动画、零 Token 情绪模板与 AI 歌词动画工作台，以及 Win11 非注入任务栏透明和桌面图标轻整理。
 
 ![控制面板](docs/img/panel-v2.png)
 
-> **下载安装**：前往 [GitHub Releases](https://github.com/lzjnp66/penguinwall/releases) 下载最新压缩包，解压到**普通文件夹**（如 `D:\penguin-wall2\`）后直接双击 `penguin-wall.exe` 即可运行，无需安装器或管理员权限。
+> **下载安装**：前往 [GitHub Releases](https://github.com/lzjnp66/penguinwall/releases) 下载最新压缩包，解压到**普通文件夹**（如 `D:\loom\`）后直接双击 `Loom.exe` 即可运行，无需安装器或管理员权限。
 > ⚠️ 请勿解压在安全软件/浏览器的「低完整性」隔离下载目录中，否则 Windows 会拦截桌面 `WorkerW` 挂载。
 
 ---
@@ -29,7 +29,7 @@
 | 操作系统 | Windows 10 / 11 x64 |
 | .NET Framework | 4.8（Win10 1803+ / Win11 自带） |
 | WebView2 Runtime | Win11 自带；Win10 若未安装，请安装 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
-| **Node.js (`node.exe`)** | **音乐播放、歌词获取与 AI 工作台必需**（需 Node 22+；程序优先使用自带 `runtime\node.exe`——**完整版压缩包已内置，无需另行安装**；精简包会自动读取 `PATH` 或 `penguin-wall.ini` 的 `core_node`，不装仍可正常使用壁纸与桌面功能） |
+| **Node.js (`node.exe`)** | **音乐播放、歌词获取与 AI 工作台必需**（需 Node 22+；程序优先使用自带 `runtime\node.exe`——**完整版压缩包已内置，无需另行安装**；精简包会自动读取 `PATH` 或 `loom.ini` 的 `core_node`，不装仍可正常使用壁纸与桌面功能） |
 | **FFmpeg / FFprobe** | **完全可选**（自动读取 `PATH` 或 `ffmpeg_path`/`ffprobe_path`；未安装时跳过离线节拍分析与后台抽帧，**不影响壁纸播放、视频硬件解码与音乐播放**） |
 
 ---
@@ -37,7 +37,7 @@
 ## 常用命令行参数
 
 ```text
-penguin-wall.exe --window                    预览窗口模式（不接管桌面）
+Loom.exe --window                    预览窗口模式（不接管桌面）
                  --paused                    启动即暂停渲染
                  --tray                      启动后静默最小化到托盘
                  --file <路径>               直接指定一张壁纸
@@ -62,7 +62,7 @@ penguin-wall.exe --window                    预览窗口模式（不接管桌�
   node tests\m39\run.mjs
   node tests\m40\run.mjs
   ```
-  > 编译产物会部署到 `E:\penguin-wall2\penguin-wall.exe`（`bin\` 目录用于构建暂存，运行时请启动部署副本）。
+  > 编译产物会部署到 `E:\loom\Loom.exe`（`bin\` 目录用于构建暂存，运行时请启动部署副本）。
 
 ---
 

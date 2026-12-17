@@ -177,8 +177,8 @@ namespace PenguinWall
         public LyricOverlayWindow(WF.Screen screen)
         {
             _screen = screen;
-            _hostTag = "PenguinWallLyricOverlayHost-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-            Title = "PenguinWallLyricOverlay";
+            _hostTag = "LoomLyricOverlayHost-" + Guid.NewGuid().ToString("N").Substring(0, 8);
+            Title = "LoomLyricOverlay";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             Topmost = true;

@@ -95,7 +95,7 @@ export function restoreShieldOrphans() {
     if (entry.kind === 'llm' && Array.isArray(entry.baks) && fs.existsSync(DATA)) {
       // 被杀那轮迁移产生的 ini.bak（含明文密钥副本）：不删，挪进 leftovers 留人工核对。
       for (const name of fs.readdirSync(DATA)) {
-        if (!/^penguin-wall\.ini\.bak-/.test(name) || entry.baks.indexOf(name) >= 0) continue;
+        if (!/^(?:loom|penguin-wall)\.ini\.bak-/.test(name) || entry.baks.indexOf(name) >= 0) continue;
         fs.mkdirSync(LEFTOVERS, { recursive: true });
         const aside = path.join(LEFTOVERS, name + '.' + Date.now() + '.leftover');
         renameRetry(path.join(DATA, name), aside, 3);
@@ -205,7 +205,7 @@ const LLM_FILES = ['llm.json', 'llm-keys.dat'];
  */
 export function shieldLlm() {
   const baks = fs.existsSync(DATA)
-    ? fs.readdirSync(DATA).filter((name) => /^penguin-wall\.ini\.bak-/.test(name)) : [];
+    ? fs.readdirSync(DATA).filter((name) => /^(?:loom|penguin-wall)\.ini\.bak-/.test(name)) : [];
   const parked = LLM_FILES.map((name) => park(DATA + '/' + name, 'llm', { baks }));
   return {
     restore() {
@@ -214,7 +214,7 @@ export function shieldLlm() {
       // 本轮迁移新产生的 ini.bak 是测试产物（含密钥副本），收走；用户原有的一个不动。
       if (fs.existsSync(DATA)) {
         for (const name of fs.readdirSync(DATA)) {
-          if (/^penguin-wall\.ini\.bak-/.test(name) && baks.indexOf(name) < 0) {
+          if (/^(?:loom|penguin-wall)\.ini\.bak-/.test(name) && baks.indexOf(name) < 0) {
             try { fs.rmSync(DATA + '/' + name, { force: true }); } catch (error) { }
           }
         }
@@ -250,7 +250,7 @@ export function shieldDb() {
  */
 export function shieldDataBaks(asideDir) {
   fs.mkdirSync(asideDir, { recursive: true });
-  const bakName = (n) => /^penguin-wall\.ini\.bak-/.test(n);
+  const bakName = (n) => /^(?:loom|penguin-wall)\.ini\.bak-/.test(n);
   for (const name of fs.readdirSync(asideDir)) {
     if (!bakName(name)) continue;   // .leftover 之类不认
     const from = path.join(asideDir, name);

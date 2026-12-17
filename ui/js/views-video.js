@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-video（§3.5 V1 发现/聚合搜索/详情选集/换源/收藏历史/源管理） */
+/* Loom（织境）控制面板模块：views-video（§3.5 V1 发现/聚合搜索/详情选集/换源/收藏历史/源管理） */
 (function () {
   "use strict";
 
@@ -228,7 +228,7 @@
     var enabledSources = st.sources.filter(function (s) { return s.enabled; });
     if (!enabledSources.length) {
       return '<div class="empty-state"><h3>还没有启用的影视源</h3>' +
-        "<p>软件不内置任何第三方影视源。你可以导入本地企鹅影视源 JSON、添加订阅链接，或加载 example.com 示例模板查看格式。</p>" +
+        "<p>软件不内置任何第三方影视源。你可以导入本地 Loom 影视源 JSON、添加订阅链接，或加载 example.com 示例模板查看格式。</p>" +
         '<div class="vid-ctrl-group" style="justify-content:center;margin-top:10px;">' +
           '<button class="btn primary" data-video-tab="sources">去管理 / 导入影视源</button>' +
         "</div></div>";
@@ -482,7 +482,7 @@
     var st = vs();
     st.dialogMode = mode;
     if (mode === "import") {
-      dlg.innerHTML = '<h3>导入企鹅影视源 JSON</h3>' +
+      dlg.innerHTML = '<h3>导入 Loom 影视源 JSON</h3>' +
         '<p class="vid-card-sub">支持单条对象或批量数组（schema: penguin.video.source/1）。</p>' +
         '<textarea class="vid-textarea" id="vidImportArea" placeholder="在此粘贴影视源 JSON…">' + esc(st.importText || "") + "</textarea>" +
         '<div class="vid-ctrl-row" style="margin-top:12px;">' +

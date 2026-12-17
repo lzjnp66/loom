@@ -230,7 +230,7 @@ namespace PenguinWall
                 string backup = null;
                 try
                 {
-                    backup = Path.Combine(CoreSidecar.Folder(), "penguin-wall.ini.bak-"
+                    backup = Path.Combine(CoreSidecar.Folder(), "loom.ini.bak-"
                         + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
                     if (System.IO.File.Exists(_ini.Path))
                     {
@@ -249,7 +249,7 @@ namespace PenguinWall
                     {
                         keySaved = _vault.Set(LegacyId, key);
                         if (keySaved)
-                            Log.Write("llm: moved the key from penguin-wall.ini into data\\llm-keys.dat");
+                            Log.Write("llm: moved the key from loom.ini into data\\llm-keys.dat");
                     }
                     if (!keySaved)
                     {
@@ -260,10 +260,10 @@ namespace PenguinWall
                         _profiles.Remove(profile.Id);
                         _active = null;
                         MigrationError = "旧的 AI 设置没迁移成：密钥库 data\\llm-keys.dat 写不进去"
-                            + "（磁盘满 / 文件被占用 / 权限，原因见日志）。penguin-wall.ini 里的 llm_key 已原样保留，"
+                            + "（磁盘满 / 文件被占用 / 权限，原因见日志）。loom.ini 里的 llm_key 已原样保留，"
                             + "修好后重启会自动再试。";
                         Log.Write("llm: migration paused - the key vault could not be written;"
-                                  + " penguin-wall.ini keeps llm_key untouched, will retry on next start");
+                                  + " loom.ini keeps llm_key untouched, will retry on next start");
                         // The backup is a copy of the still-intact ini: redundant, and it holds
                         // the plain key. Drop it; the ini itself is the rollback copy now.
                         try { if (backup != null && System.IO.File.Exists(backup)) System.IO.File.Delete(backup); }

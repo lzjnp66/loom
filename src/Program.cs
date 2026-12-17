@@ -13,7 +13,7 @@ namespace PenguinWall
         {
             Options options = Options.Parse(args);
             Log.Open(options.LogPath);
-            Log.Write("penguin-wall2 start pid=" + System.Diagnostics.Process.GetCurrentProcess().Id
+            Log.Write("Loom start pid=" + System.Diagnostics.Process.GetCurrentProcess().Id
                       + " args=" + string.Join(" ", args)
                       + " integrity=" + Native.IntegrityLevel().ToString("X"));
 
@@ -58,14 +58,14 @@ namespace PenguinWall
             if (Relocate.IsLowIntegrity())
             {
                 string deployed = Relocate.FindDeployedCopy();
-                Log.Write("penguin-wall2: low integrity, deployed copy = " + (deployed ?? "none"));
+                Log.Write("Loom: low integrity, deployed copy = " + (deployed ?? "none"));
                 if (!options.NoDialog)
                     Dialogs.ShowMessage(
                         null,
                         "这一份程序带“低完整性”标签：Windows 会拒绝把壁纸贴到桌面上，面板也写不了自己的文件。\r\n\r\n" +
                         "请直接双击这个文件运行：\r\n" +
-                        (deployed ?? "E:\\penguin-wall2\\penguin-wall.exe") + "\r\n\r\n" +
-                        "（源码目录 E:\\deepseekworkspace 带这个标签，编译产物不要在那里直接运行；" +
+                        (deployed ?? "E:\\loom\\Loom.exe") + "\r\n\r\n" +
+                        "（源码目录 E:\\workspace 带这个标签，编译产物不要在那里直接运行；" +
                         "build.cmd 编译后会自动部署一份到上面的位置。）",
                         "Loom · 织境", MessageBoxImage.Warning);
                 return 0;
@@ -82,7 +82,7 @@ namespace PenguinWall
                         Dialogs.ShowMessage(
                             null,
                             "Loom · 织境 已经在运行了。\r\n\r\n" +
-                            "控制面板在任务栏右下角的托盘里，双击那个企鹅图标就能打开。",
+                            "控制面板在任务栏右下角的托盘里，双击托盘里的 Loom 图标就能打开。",
                             "Loom · 织境", MessageBoxImage.Information);
                     }
                     return 0;
@@ -92,7 +92,21 @@ namespace PenguinWall
                 application.ShutdownMode = ShutdownMode.OnExplicitShutdown;
 
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
-                Settings config = Settings.Load(Path.Combine(baseDir, "penguin-wall.ini"));
+                string iniPath = Path.Combine(baseDir, "loom.ini");
+                string legacyIniPath = Path.Combine(baseDir, "penguin-wall.ini");
+                if (!File.Exists(iniPath) && File.Exists(legacyIniPath))
+                {
+                    try
+                    {
+                        File.Copy(legacyIniPath, iniPath, false);
+                        Log.Write("Loom: migrated penguin-wall.ini -> loom.ini");
+                    }
+                    catch (Exception)
+                    {
+                        iniPath = legacyIniPath;
+                    }
+                }
+                Settings config = Settings.Load(iniPath);
 
                 Engine engine = new Engine(application.Dispatcher, config, options);
                 MainWindow window = new MainWindow(engine, options);

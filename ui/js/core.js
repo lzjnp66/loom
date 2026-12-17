@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：core */
+/* Loom（织境）控制面板模块：core */
 (function () {
   "use strict";
 

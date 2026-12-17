@@ -17,7 +17,7 @@ namespace PenguinWall
             string hlsScriptTag = BuildInlineHlsScriptTag();
             StringBuilder sb = new StringBuilder();
             sb.Append("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n");
-            sb.Append("<title>").Append(isMini ? "企鹅影视小窗" : "企鹅影视桌面投放").Append("</title>\n");
+            sb.Append("<title>").Append(isMini ? "Loom 影视小窗" : "Loom 影视桌面投放").Append("</title>\n");
             sb.Append("<style>\n");
             sb.Append("*{box-sizing:border-box;}\n");
             sb.Append("html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#05070b;color:#eef4fb;font-family:'Microsoft YaHei UI','Segoe UI',sans-serif;user-select:none;}\n");
@@ -63,7 +63,7 @@ namespace PenguinWall
             if (isMini)
             {
                 sb.Append("  <div class=\"hud hud-top\" id=\"vidMiniTop\">\n");
-                sb.Append("    <div class=\"drag-zone\" id=\"dragZone\" title=\"按住拖动小窗\"><span class=\"title\" id=\"lblTitle\">企鹅影视小窗</span><span class=\"ep\" id=\"lblEp\"></span></div>\n");
+                sb.Append("    <div class=\"drag-zone\" id=\"dragZone\" title=\"按住拖动小窗\"><span class=\"title\" id=\"lblTitle\">Loom 影视小窗</span><span class=\"ep\" id=\"lblEp\"></span></div>\n");
                 sb.Append("    <div class=\"hud-actions\">\n");
                 sb.Append("      <button class=\"btn\" id=\"btnSwitchCast\" data-act=\"switchCast\" title=\"一键投放到桌面壁纸层\">投到桌面</button>\n");
                 sb.Append("      <button class=\"btn primary\" data-act=\"returnPanel\" title=\"回到控制面板继续播放\">回面板</button>\n");
@@ -190,7 +190,7 @@ namespace PenguinWall
             sb.Append("    curSpec=spec||{}; pendingSeek=Number(curSpec.currentTime)||0;\n");
             sb.Append("    if(IS_MINI){\n");
             sb.Append("      var lt=document.getElementById('lblTitle'), le=document.getElementById('lblEp'), bc=document.getElementById('btnSwitchCast');\n");
-            sb.Append("      if(lt) lt.textContent=curSpec.title||'企鹅影视小窗';\n");
+            sb.Append("      if(lt) lt.textContent=curSpec.title||'Loom 影视小窗';\n");
             sb.Append("      if(le) le.textContent=curSpec.episodeName||'';\n");
             sb.Append("      if(bc) bc.hidden=(curSpec.castAllowed===false);\n");
             sb.Append("    }\n");

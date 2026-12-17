@@ -194,6 +194,8 @@ export function audioSettings({ args = {}, dbFile = '' } = {}) {
   const candidates = [];
   if (args.ini && typeof args.ini === 'string') candidates.push(args.ini);
   if (dbFile) {
+    candidates.push(path.join(path.dirname(dbFile), 'loom.ini'));
+    candidates.push(path.join(path.dirname(path.dirname(dbFile)), 'loom.ini'));
     candidates.push(path.join(path.dirname(dbFile), 'penguin-wall.ini'));
     candidates.push(path.join(path.dirname(path.dirname(dbFile)), 'penguin-wall.ini'));
   }

@@ -393,3 +393,34 @@ test('BUG-022: HLS resilience config, buffer-hole jump, stall watchdog, and erro
   PW.videoDetachStallWatchdog();
   assert.equal(watchCallback, null);
 });
+
+test('Loom rebrand invariants: Loom.exe, E:\\loom, loom.ini/log, RunValue=Loom, and DPAPI entropy preserved', () => {
+  const buildCmd = read('build.cmd');
+  assert.ok(buildCmd.includes('PENGUIN_DEPLOY=E:\\loom'), 'build.cmd default deploy must target E:\\loom');
+  assert.ok(buildCmd.includes('/out:"%ROOT%bin\\Loom.exe"'), 'build.cmd must compile Loom.exe');
+  assert.ok(buildCmd.includes('DEPLOYED -^> %DEPLOY%\\Loom.exe'));
+
+  const packPath = path.resolve(ROOT, '..', 'pack.py');
+  if (fs.existsSync(packPath)) {
+    const packPy = fs.readFileSync(packPath, 'utf8');
+    assert.ok(packPy.includes("SRC = 'E:/loom'"));
+    assert.ok(packPy.includes("'Loom.exe'"));
+    assert.ok(packPy.includes('Loom-%s.zip'));
+  }
+
+  const progCs = read('src/Program.cs');
+  assert.ok(progCs.includes('"loom.ini"') && progCs.includes('"penguin-wall.ini"'));
+  assert.ok(progCs.includes('migrated penguin-wall.ini -> loom.ini'));
+
+  const logCs = read('src/Log.cs');
+  assert.ok(logCs.includes('"loom.log"'));
+
+  const settingsCs = read('src/Settings.cs');
+  assert.ok(settingsCs.includes('RunValue = "Loom";'));
+  assert.ok(settingsCs.includes('LegacyRunValue = "PenguinWall";'));
+
+  const secretVault = read('src/SecretVault.cs');
+  const musicVault = read('src/MusicAccountVault.cs');
+  assert.ok(secretVault.includes('penguin-wall'), 'DPAPI vault entropy must stay untouched');
+  assert.ok(musicVault.includes('penguin-wall'), 'MusicAccountVault DPAPI entropy must stay untouched');
+});

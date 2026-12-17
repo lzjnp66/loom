@@ -17,7 +17,7 @@ namespace PenguinWall
         public static void Open(string path)
         {
             _path = string.IsNullOrEmpty(path)
-                ? System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "penguin-wall.log")
+                ? System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "loom.log")
                 : path;
             try
             {

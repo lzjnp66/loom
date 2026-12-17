@@ -271,7 +271,7 @@ namespace PenguinWall
         public DynamicIslandWindow()
         {
             ShelfTheme.ConfigureCrispWindow(this);
-            Title = "PenguinWallDynamicIsland";
+            Title = "LoomDynamicIsland";
             Width = DynamicIslandPolicy.StageWidth;
             Height = DynamicIslandPolicy.StageHeight;
             WindowStyle = WindowStyle.None;
@@ -362,7 +362,7 @@ namespace PenguinWall
             _sliverShell.BorderThickness = new Thickness(1, 0, 1, 1);
             _sliverShell.Cursor = Cursors.Hand;
             _sliverShell.AllowDrop = true;
-            _sliverShell.ToolTip = "点击或悬停展开企鹅灵动岛";
+            _sliverShell.ToolTip = "点击或悬停展开 Loom 灵动岛";
 
             _sliverAccentBar = new Border();
             _sliverAccentBar.Width = 64;
@@ -597,7 +597,7 @@ namespace PenguinWall
             };
             _expandedTitleText = new TextBlock
             {
-                Text = "企鹅灵动岛 · 就绪",
+                Text = "Loom 灵动岛 · 就绪",
                 FontSize = 15,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Brushes.White,
@@ -1624,7 +1624,7 @@ namespace PenguinWall
             if (_video != null && _video.Active) return;
             _expandedTitleText.Text = _music.HasTrack && !string.IsNullOrEmpty(_music.Title)
                 ? _music.Title
-                : "企鹅灵动岛 · 就绪";
+                : "Loom 灵动岛 · 就绪";
             _expandedSubtitleText.Text = _music.HasTrack
                 ? (string.IsNullOrEmpty(_music.Subtitle) ? (_music.Playing ? "正在播放" : "已暂停") : _music.Subtitle)
                 : (_stash.Count > 0 ? "中转搁板暂存 " + _stash.Count + " 项 · 拖出即可使用" : "未播放歌曲 · 可拖入任意文件临时中转");

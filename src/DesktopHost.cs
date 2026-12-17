@@ -281,7 +281,7 @@ namespace PenguinWall
                 if (level == 0x1000)
                     return "桌面拒绝了挂载（错误 5 / 拒绝访问）。程序运行在低完整性级别，"
                          + "多半是因为它放在带 Low 完整性标签的文件夹里——把它整个移到普通目录"
-                         + "（例如 E:\\penguin-wall2）再运行。";
+                         + "（例如 E:\\loom）再运行。";
                 return "桌面拒绝了挂载（错误 5 / 拒绝访问）。explorer 可能刚重启，稍等会自动重试。";
             }
             return "桌面拒绝了挂载（SetParent 错误 " + err + "）";

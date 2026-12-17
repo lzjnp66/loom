@@ -98,7 +98,8 @@ namespace PenguinWall
         // ---------------------------------------------------------------- autostart
 
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-        private const string RunValue = "PenguinWall";
+        private const string RunValue = "Loom";
+        private const string LegacyRunValue = "PenguinWall";
 
         private static string CurrentEntryExePath()
         {
@@ -146,7 +147,7 @@ namespace PenguinWall
                 using (RegistryKey k = Registry.CurrentUser.OpenSubKey(RunKey))
                 {
                     if (k == null) return "off";
-                    string v = k.GetValue(RunValue) as string;
+                    string v = (k.GetValue(RunValue) as string) ?? (k.GetValue(LegacyRunValue) as string);
                     registeredPath = ParseAutostartExePath(v);
                     return EvaluateAutostartStatus(v, CurrentEntryExePath(), File.Exists);
                 }
@@ -190,6 +191,7 @@ namespace PenguinWall
                         }
                         string cmd = "\"" + exe + "\" --tray --silent-if-running";
                         k.SetValue(RunValue, cmd, RegistryValueKind.String);
+                        k.DeleteValue(LegacyRunValue, false);
                         string check = k.GetValue(RunValue) as string;
                         if (!string.Equals(check, cmd, StringComparison.Ordinal))
                         {
@@ -208,7 +210,8 @@ namespace PenguinWall
                         if (k != null)
                         {
                             k.DeleteValue(RunValue, false);
-                            if (k.GetValue(RunValue) != null)
+                            k.DeleteValue(LegacyRunValue, false);
+                            if (k.GetValue(RunValue) != null || k.GetValue(LegacyRunValue) != null)
                             {
                                 error = "注册表项未能删除";
                                 Log.Write("autostart: failed " + error);

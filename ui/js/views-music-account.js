@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：music-account（§3.4.5 网易云音乐 + QQ 音乐官方账号扫码登录与只读曲库） */
+/* Loom（织境）控制面板模块：music-account（§3.4.5 网易云音乐 + QQ 音乐官方账号扫码登录与只读曲库） */
 (function () {
   "use strict";
 

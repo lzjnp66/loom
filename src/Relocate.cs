@@ -23,7 +23,8 @@ namespace PenguinWall
             string[] candidates =
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "PenguinWall", "penguin-wall.exe"),
+                    "Loom", "Loom.exe"),
+                @"E:\loom\Loom.exe",
                 @"E:\penguin-wall2\penguin-wall.exe"
             };
             string self = Path.GetFullPath(System.Reflection.Assembly.GetEntryAssembly().Location);

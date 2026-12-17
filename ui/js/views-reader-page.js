@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-reader-page（§3.6 R1 正文阅读器、排版主题、翻页、目录、换源） */
+/* Loom（织境）控制面板模块：views-reader-page（§3.6 R1 正文阅读器、排版主题、翻页、目录、换源） */
 (function () {
   "use strict";
 

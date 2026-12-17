@@ -173,8 +173,8 @@ namespace PenguinWall
 
             using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
             {
-                dialog.Title = "导入企鹅音游自定义谱面 (.pwrhythm.json)";
-                dialog.Filter = "企鹅音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                dialog.Title = "导入 Loom 音游自定义谱面 (.pwrhythm.json)";
+                dialog.Filter = "Loom 音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
                 if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
 
                 string picked = dialog.FileName;
@@ -284,8 +284,8 @@ namespace PenguinWall
 
                     using (WF.SaveFileDialog dialog = new WF.SaveFileDialog())
                     {
-                        dialog.Title = "导出企鹅音游谱面 (.pwrhythm.json)";
-                        dialog.Filter = "企鹅音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
+                        dialog.Title = "导出 Loom 音游谱面 (.pwrhythm.json)";
+                        dialog.Filter = "Loom 音游谱面 (*.pwrhythm.json)|*.pwrhythm.json|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
                         dialog.DefaultExt = "pwrhythm.json";
                         dialog.AddExtension = true;
                         dialog.FileName = suggestedTitle + ".pwrhythm.json";

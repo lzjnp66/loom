@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-reader（§3.6 R1 书架/发现/聚合搜索/书源管理/Legado转换/净化规则） */
+/* Loom（织境）控制面板模块：views-reader（§3.6 R1 书架/发现/聚合搜索/书源管理/Legado转换/净化规则） */
 (function () {
   "use strict";
 
@@ -358,7 +358,7 @@
     var enabled = st.sources.filter(function (s) { return s.enabled; });
     if (!enabled.length) {
       return '<div class="empty-state"><h3>还没有启用的书源</h3>' +
-        "<p>软件零内置第三方书源。你可以导入企鹅书源 JSON、一键转换 Legado 书源，或加载 example.com 示例模板。</p>" +
+        "<p>软件零内置第三方书源。你可以导入 Loom 书源 JSON、一键转换 Legado 书源，或加载 example.com 示例模板。</p>" +
         '<button class="btn primary" data-rd-tab="sources">去管理 / 导入书源</button></div>';
     }
     var sel = '<select class="rd-select" id="rdExploreSource">' + enabled.map(function (s) {
@@ -431,7 +431,7 @@
   function sourcesHtml() {
     var st = rd();
     var bar = '<div class="rd-head-bar"><div class="rd-ctrl-group">' +
-      '<button class="btn tiny primary" data-rd-act="openImport">导入企鹅 / Legado JSON…</button>' +
+      '<button class="btn tiny primary" data-rd-act="openImport">导入 Loom / Legado JSON…</button>' +
       '<button class="btn tiny ghost" data-rd-act="importFile">导入本地 .json…</button>' +
       '<button class="btn tiny ghost" data-rd-act="openSub">添加订阅 URL</button>' +
       '<button class="btn tiny ghost" data-rd-act="loadSample">示例模板</button>' +
@@ -458,7 +458,7 @@
               '<button class="btn tiny danger" data-rd-act="delSrc" data-rd-id="' + esc(s.id) + '">删除</button>' +
             "</div></div></div>";
       }).join("") + "</div>"
-      : '<div class="empty-state"><p>暂无书源，可导入企鹅书源 JSON 或 Legado 开源阅读书源 JSON。</p></div>';
+      : '<div class="empty-state"><p>暂无书源，可导入 Loom 书源 JSON 或 Legado 开源阅读书源 JSON。</p></div>';
     var subs = st.subscriptions.length
       ? '<div class="section"><h3>远程订阅</h3><div class="rd-src-list">' + st.subscriptions.map(function (sub) {
         return '<div class="rd-src-card"><div class="rd-src-head"><b>' + esc(sub.name || sub.url) + "</b>" +
@@ -524,7 +524,7 @@
     st.dialogMode = mode;
     if (mode === "import") {
       var pv = st.importPreview;
-      dlg.innerHTML = '<h3>导入书源（企鹅 JSON / Legado 开源阅读 JSON）</h3>' +
+      dlg.innerHTML = '<h3>导入书源（Loom JSON / Legado 开源阅读 JSON）</h3>' +
         '<p class="rd-card-sub">自动转换常见 Legado 规则；含复杂 Rhino/XPath 规则将标出并保留原文；导入前请确认预填白名单域名。</p>' +
         '<textarea class="rd-textarea" id="rdImportArea" placeholder="在此粘贴单条或数组 JSON…">' + esc(st.importText || "") + "</textarea>" +
         (pv ? '<div class="rd-report-box"><div><b>转换报告：</b>' + esc(pv.summary || "") + "</div>" +

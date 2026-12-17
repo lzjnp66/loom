@@ -95,9 +95,9 @@ namespace PenguinWall
             _webViewSuspend = webViewSuspend;
             _scale = state != null ? DesktopWidgetPolicy.ClampScale(state.Scale) : 100;
             _pinned = state != null && state.Pinned;
-            _hostTag = "PenguinWallWidgetHost-" + manifest.Id + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            _hostTag = "LoomWidgetHost-" + manifest.Id + "-" + Guid.NewGuid().ToString("N").Substring(0, 6);
 
-            Title = "PenguinWallWidget-" + manifest.Id;
+            Title = "LoomWidget-" + manifest.Id;
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;

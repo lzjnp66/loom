@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-reader-studio（§3.6 R4 书源/漫画源写源工作台：规则编辑器 / 分步调试日志器 / Legado 复杂规则 AI 一键改写） */
+/* Loom（织境）控制面板模块：views-reader-studio（§3.6 R4 书源/漫画源写源工作台：规则编辑器 / 分步调试日志器 / Legado 复杂规则 AI 一键改写） */
 (function () {
   "use strict";
 

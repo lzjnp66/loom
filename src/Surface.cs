@@ -61,7 +61,7 @@ namespace PenguinWall
             surface._progman = progman;
             surface._bounds = b;
 
-            HwndSourceParameters p = new HwndSourceParameters("PenguinWallSurface" + screen.DeviceName.Replace("\\", ""));
+            HwndSourceParameters p = new HwndSourceParameters("LoomSurface" + screen.DeviceName.Replace("\\", ""));
             p.WindowStyle = Native.WS_POPUP | Native.WS_VISIBLE;
             p.ExtendedWindowStyle = Native.WS_EX_NOACTIVATE | Native.WS_EX_TOOLWINDOW;
             p.PositionX = b.X;

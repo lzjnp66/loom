@@ -1,4 +1,4 @@
-# 企鹅壁纸 2 · 已知 Bug 追踪台账
+# Loom（织境）· 已知 Bug 追踪台账
 
 > 本文档**专门记录与跟踪软件缺陷（Bug）**，与新功能路线图 [upgrade-plan.md](upgrade-plan.md) 职责分离：
 > - **新功能 / 深化需求** → 走 `docs/upgrade-plan.md`

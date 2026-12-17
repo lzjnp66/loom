@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-video-overlay（§3.5 V2 外挂字幕 / 双通道弹幕 / 片头片尾跳过） */
+/* Loom（织境）控制面板模块：views-video-overlay（§3.5 V2 外挂字幕 / 双通道弹幕 / 片头片尾跳过） */
 (function () {
   "use strict";
 

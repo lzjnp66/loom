@@ -25,7 +25,7 @@ namespace PenguinWall
             StringBuilder sb = new StringBuilder();
             string accentCss = "va" + "r(--rf-accent)";
             sb.Append("<!DOCTYPE html>\n<html lang=\"zh-CN\">\n<head>\n<meta charset=\"utf-8\">\n");
-            sb.Append("<title>企鹅摸鱼阅读浮窗</title>\n");
+            sb.Append("<title>Loom 摸鱼阅读浮窗</title>\n");
             sb.Append("<style>\n");
             sb.Append("*{box-sizing:border-box;}\n");
             sb.Append(":root{--rf-accent:#5CE1E6;}\n");
@@ -59,7 +59,7 @@ namespace PenguinWall
             sb.Append("<div class=\"shell\" id=\"shell\">\n");
             sb.Append("  <div class=\"topbar\">\n");
             sb.Append("    <div class=\"drag-zone\" id=\"dragZone\" title=\"按住拖动浮窗\">\n");
-            sb.Append("      <div class=\"book-title\" id=\"lblBook\">企鹅摸鱼阅读浮窗</div>\n");
+            sb.Append("      <div class=\"book-title\" id=\"lblBook\">Loom 摸鱼阅读浮窗</div>\n");
             sb.Append("      <div class=\"ch-title\" id=\"lblCh\">等待阅读内容同步</div>\n");
             sb.Append("    </div>\n");
             sb.Append("    <div class=\"ctrls\">\n");
@@ -94,7 +94,7 @@ namespace PenguinWall
             sb.Append("    if(typeof d.opacity==='number'&&rngOp) rngOp.value=String(d.opacity);\n");
             sb.Append("    if(typeof d.pureText==='boolean'){ document.body.classList.toggle('pure-text', d.pureText); if(btnPure) btnPure.classList.toggle('on', d.pureText); }\n");
             sb.Append("    if(!d.active){\n");
-            sb.Append("      lblBook.textContent='企鹅摸鱼阅读浮窗'; lblCh.textContent='等待阅读内容同步'; lblProg.textContent='就绪';\n");
+            sb.Append("      lblBook.textContent='Loom 摸鱼阅读浮窗'; lblCh.textContent='等待阅读内容同步'; lblProg.textContent='就绪';\n");
             sb.Append("      bodyEl.innerHTML='<div class=\"empty\">在控制面板「阅读」栏打开任意小说即可同步至此摸鱼阅读</div>';\n");
             sb.Append("      return;\n");
             sb.Append("    }\n");
@@ -145,7 +145,7 @@ namespace PenguinWall
         public static string WriteTempPage()
         {
             string tempDir = Path.GetTempPath();
-            string path = Path.Combine(tempDir, "penguin-wall-reader-float.html");
+            string path = Path.Combine(tempDir, "loom-reader-float.html");
             File.WriteAllText(path, BuildHtml(), new UTF8Encoding(false));
             return path;
         }
@@ -198,9 +198,9 @@ namespace PenguinWall
         {
             _config = config;
             _skipWebView = skipWebView;
-            _hostTag = "PenguinWallReaderFloat-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            _hostTag = "LoomReaderFloat-" + Guid.NewGuid().ToString("N").Substring(0, 6);
 
-            Title = "企鹅摸鱼阅读浮窗";
+            Title = "Loom 摸鱼阅读浮窗";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;

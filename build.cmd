@@ -5,8 +5,9 @@ set FW=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
 set CSC=%FW%\csc.exe
 rem Where the runnable copy lives. The source folder is low integrity here, so the binary
 rem must be started from a normal folder - build publishes it there.
-rem Override with: set PENGUIN_DEPLOY=D:\my-folder  (before running build.cmd)
-if not defined PENGUIN_DEPLOY set PENGUIN_DEPLOY=E:\penguin-wall2
+rem Override with: set LOOM_DEPLOY=D:\my-folder  (before running build.cmd)
+if defined LOOM_DEPLOY set PENGUIN_DEPLOY=%LOOM_DEPLOY%
+if not defined PENGUIN_DEPLOY set PENGUIN_DEPLOY=E:\loom
 set DEPLOY=%PENGUIN_DEPLOY%
 
 if not exist "%ROOT%bin" mkdir "%ROOT%bin"
@@ -16,7 +17,7 @@ if not exist "%ROOT%lib\PenguinTaskbarTap.dll" call "%ROOT%src\tap\build-tap.cmd
 "%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 ^
  /win32manifest:"%ROOT%src\app.manifest" ^
  /win32icon:"%ROOT%assets\loom.ico" ^
- /out:"%ROOT%bin\penguin-wall.exe" ^
+ /out:"%ROOT%bin\Loom.exe" ^
  /r:"%FW%\System.dll" ^
  /r:"%FW%\System.Core.dll" ^
  /r:"%FW%\System.Drawing.dll" ^
@@ -80,13 +81,13 @@ if exist "%ROOT%core" (
   xcopy /y /q /e "%ROOT%core\*" "%ROOT%bin\core\" >nul
 )
 
-echo BUILD OK -^> %ROOT%bin\penguin-wall.exe
+echo BUILD OK -^> %ROOT%bin\Loom.exe
 
 if not exist "%DEPLOY%" mkdir "%DEPLOY%"
-copy /y "%ROOT%bin\penguin-wall.exe" "%DEPLOY%\" >nul
+copy /y "%ROOT%bin\Loom.exe" "%DEPLOY%\" >nul
 if errorlevel 1 (
-  echo DEPLOY FAILED: %DEPLOY%\penguin-wall.exe is in use.
-  echo Right click the penguin in the tray, choose Quit, then run build.cmd again.
+  echo DEPLOY FAILED: %DEPLOY%\Loom.exe is in use.
+  echo Right click Loom in the tray, choose Quit, then run build.cmd again.
   echo The copy in bin\ is fine - only this folder could not be updated.
   exit /b 1
 )
@@ -104,4 +105,4 @@ if exist "%ROOT%bin\docs" xcopy /y /q /e "%ROOT%bin\docs\*" "%DEPLOY%\docs\" >nu
 if exist "%DEPLOY%\docs\upgrade-plan-v3-archived.md" del /q "%DEPLOY%\docs\upgrade-plan-v3-archived.md" >nul
 if exist "%DEPLOY%\docs\plan-v3-archived.md" del /q "%DEPLOY%\docs\plan-v3-archived.md" >nul
 if exist "%DEPLOY%\docs\M25-plan.md" del /q "%DEPLOY%\docs\M25-plan.md" >nul
-echo DEPLOYED -^> %DEPLOY%\penguin-wall.exe   (run this one, not the copy in bin\)
+echo DEPLOYED -^> %DEPLOY%\Loom.exe   (run this one, not the copy in bin\)

@@ -60,7 +60,7 @@ namespace PenguinWall
             _tempFile = VideoSurfacePage.WriteTempPage("mini");
             _uri = new Uri(_tempFile, UriKind.Absolute);
 
-            Title = "企鹅影视小窗";
+            Title = "Loom 影视小窗";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.CanResize;
             Topmost = true;

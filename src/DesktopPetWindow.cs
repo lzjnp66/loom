@@ -102,9 +102,9 @@ namespace PenguinWall
             _motion = motion;
             _webViewSuspend = webViewSuspend;
             _accentHex = string.IsNullOrEmpty(accentHex) ? "#5CE1E6" : accentHex;
-            _hostTag = "PenguinWallPetHost-" + Guid.NewGuid().ToString("N").Substring(0, 6);
+            _hostTag = "LoomPetHost-" + Guid.NewGuid().ToString("N").Substring(0, 6);
 
-            Title = "PenguinWallPet";
+            Title = "LoomPet";
             WindowStyle = WindowStyle.None;
             ResizeMode = ResizeMode.NoResize;
             AllowsTransparency = true;

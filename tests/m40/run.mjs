@@ -4,7 +4,7 @@
 //   E:\nodejs\node.exe tests/m40/run.mjs        （完整验收：S 静态 + D Edge 面板沙盒 + R 真程序与 --m40-selftest + Z 现场）
 //   E:\nodejs\node.exe tests/m40/run.mjs --dry  （只跑 S 静态定档）
 //
-// 铁律（H31）：任何启动 E:\penguin-wall2\penguin-wall.exe 的用例必须先挂 tests/lib/ini.mjs 挪盘盾；
+// 铁律（H31）：任何启动 E:\loom\Loom.exe 的用例必须先挂 tests/lib/ini.mjs 挪盘盾；
 // 跑前检查 tasklist，用户自己开着实例时不杀进程直接中止；绝不读取或打印 llm-keys.dat / ini.bak 明文。
 import fs from 'node:fs';
 import path from 'node:path';
@@ -62,13 +62,14 @@ const dry = process.argv.includes('--dry');
 
 function userInstanceRunning() {
   try {
-    const text = execSync('tasklist /FI "IMAGENAME eq penguin-wall.exe" /NH', { encoding: 'utf8' });
-    return /penguin-wall\.exe/i.test(text);
+    const a = execSync('tasklist /FI "IMAGENAME eq Loom.exe" /NH', { encoding: 'utf8' });
+    const b = execSync('tasklist /FI "IMAGENAME eq penguin-wall.exe" /NH', { encoding: 'utf8' });
+    return /Loom\.exe|penguin-wall\.exe/i.test(a + b);
   } catch (e) { return false; }
 }
 
 if (!dry && userInstanceRunning()) {
-  console.error('用户自己的 penguin-wall.exe 正在跑：请先托盘退出再跑本验收（绝不杀用户进程）。');
+  console.error('用户自己的 Loom.exe 正在跑：请先托盘退出再跑本验收（绝不杀用户进程）。');
   process.exit(2);
 }
 
@@ -106,7 +107,7 @@ function inventory(dir) {
 const lyricBefore = inventory(lyricRoot);
 const lxBefore = inventory(lxRoot);
 const baksBefore = fs.existsSync(dataDir)
-  ? fs.readdirSync(dataDir).filter((n) => /^penguin-wall\.ini\.bak-/.test(n)).sort() : [];
+  ? fs.readdirSync(dataDir).filter((n) => /^(?:loom|penguin-wall)\.ini\.bak-/.test(n)).sort() : [];
 console.log('scene: llm-keys.dat=' + keysBefore + 'B (stat only), ini/llm.json/core.db* 已哈希, tables='
   + userTablesBefore + ', lyric=' + Object.keys(lyricBefore).length + ' files, icon-layouts=' + iconLayoutsHashBefore);
 
@@ -218,8 +219,8 @@ function staticChecks() {
   const uiJsFiles = fs.existsSync(path.join(repoRoot, 'ui/js'))
     ? fs.readdirSync(path.join(repoRoot, 'ui/js')).filter((f) => f.endsWith('.js')).sort().map((f) => 'ui/js/' + f)
     : [];
-  for (const f of ['penguin-wall.exe', 'ui/app.js', 'ui/style.css', 'ui/index.html', ...uiJsFiles]) {
-    const repoPath = f === 'penguin-wall.exe' ? path.join(repoRoot, 'bin', f) : path.join(repoRoot, f);
+  for (const f of ['Loom.exe', 'ui/app.js', 'ui/style.css', 'ui/index.html', ...uiJsFiles]) {
+    const repoPath = f === 'Loom.exe' ? path.join(repoRoot, 'bin', f) : path.join(repoRoot, f);
     const depPath = path.join(deploy, f);
     check(sha(repoPath) === sha(depPath), 'S13 部署副本与仓库构建一致：' + f);
   }
@@ -317,8 +318,8 @@ async function uiSandboxChecks() {
       type: 'state',
       current: 'wall-1',
       paused: false,
-      items: [{ id: 'wall-1', title: '极光测试', kind: 'image', kindLabel: '图片', ext: 'JPG', origin: '本地', w: 1920, h: 1080, size: 1.2, folder: 'E:/penguin-wall2/wallpapers' }],
-      folders: [{ origin: '本地', path: 'E:/penguin-wall2/wallpapers' }],
+      items: [{ id: 'wall-1', title: '极光测试', kind: 'image', kindLabel: '图片', ext: 'JPG', origin: '本地', w: 1920, h: 1080, size: 1.2, folder: 'E:/loom/wallpapers' }],
+      folders: [{ origin: '本地', path: 'E:/loom/wallpapers' }],
       playlist: { enabled: false, shuffle: false, interval: 600, ids: [] },
       settings: {
         fps: 30, clockHz: 30, musicTickMs: 250, pauseFullscreen: true, pauseMaximized: false, autostart: false,
@@ -600,11 +601,11 @@ check((schemaAfter ? schemaAfter.tables : 0) === userTablesBefore
 check(JSON.stringify(inventory(lyricRoot)) === JSON.stringify(lyricBefore), 'Z6 用户 lyric\\ 目录原样未动');
 check(JSON.stringify(inventory(lxRoot)) === JSON.stringify(lxBefore), 'Z7 用户 lx\\ 原样未动');
 const baksAfter = fs.existsSync(dataDir)
-  ? fs.readdirSync(dataDir).filter((n) => /^penguin-wall\.ini\.bak-/.test(n)).sort() : [];
+  ? fs.readdirSync(dataDir).filter((n) => /^(?:loom|penguin-wall)\.ini\.bak-/.test(n)).sort() : [];
 check(JSON.stringify(baksAfter) === JSON.stringify(baksBefore), 'Z8 ini.bak-* 备份未丢未多');
 const manifest = read(path.join(repoRoot, 'tests/out/shield-parked/manifest.json'));
 check(!manifest || JSON.parse(manifest).entries.length === 0, 'Z9 挪盘盾 manifest 已清空');
-check(!userInstanceRunning(), 'Z10 无残留 penguin-wall.exe 进程');
+check(!userInstanceRunning(), 'Z10 无残留 Loom.exe 进程');
 check(sha(iconLayoutsPath) === iconLayoutsHashBefore, 'Z11 data\\icon-layouts.json 与测试前一致（未产生残留）', iconLayoutsHashBefore + ' -> ' + sha(iconLayoutsPath));
 
 console.log('\n' + (fatalError ? 'ABORTED: ' + fatalError : (failures === 0 ? 'ALL PASS' : failures + ' FAILURE(S)'))

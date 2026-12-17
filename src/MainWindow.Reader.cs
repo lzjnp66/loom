@@ -1023,7 +1023,7 @@ namespace PenguinWall
             {
                 using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
                 {
-                    dialog.Title = "选择企鹅书源 / Legado 书源 JSON";
+                    dialog.Title = "选择 Loom 书源 / Legado 书源 JSON";
                     dialog.Filter = "书源 JSON (*.json)|*.json|所有文件 (*.*)|*.*";
                     try
                     {

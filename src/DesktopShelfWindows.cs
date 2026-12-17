@@ -411,7 +411,7 @@ namespace PenguinWall
             _skipDesktopBind = skipDesktopBind;
 
             ShelfTheme.ConfigureCrispWindow(this);
-            Title = "PenguinWallShelfDock-" + (group != null ? group.Id : "");
+            Title = "LoomShelfDock-" + (group != null ? group.Id : "");
             Width = ShelfLayout.DockWidth;
             Height = ShelfLayout.DockHeight;
             WindowStyle = WindowStyle.None;
@@ -790,7 +790,7 @@ namespace PenguinWall
             _skipDesktopBind = skipDesktopBind;
 
             ShelfTheme.ConfigureCrispWindow(this);
-            Title = "PenguinWallShelfHub";
+            Title = "LoomShelfHub";
             Width = ShelfLayout.HubWindowSize;
             Height = ShelfLayout.HubWindowSize;
             WindowStyle = WindowStyle.None;
@@ -1108,7 +1108,7 @@ namespace PenguinWall
             _skipDesktopBind = skipDesktopBind;
 
             ShelfTheme.ConfigureCrispWindow(this);
-            Title = "PenguinWallShelfStage";
+            Title = "LoomShelfStage";
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
             Background = Brushes.Transparent;

@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-reader-media（§3.6 R2 漫画视图、本地 PDF 舞台、听书 TTS 与设置项） */
+/* Loom（织境）控制面板模块：views-reader-media（§3.6 R2 漫画视图、本地 PDF 舞台、听书 TTS 与设置项） */
 (function () {
   "use strict";
 

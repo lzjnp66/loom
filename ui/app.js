@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：app */
+/* Loom（织境）控制面板模块：app */
 (function () {
   "use strict";
 
@@ -810,7 +810,7 @@
   } else {
     // Opened outside the app (design check in a browser): show sample data.
     applyState(mockState());
-    document.title = "企鹅壁纸 · 预览";
+    document.title = "Loom · 织境 · 预览";
   }
 
   function mockState() {
@@ -823,7 +823,7 @@
       playlist: { enabled: true, shuffle: false, interval: 600, ids: ["C:\\demo\\极光雪原", "C:\\demo\\雨窗城市"] },
       settings: { fps: 30, pauseFullscreen: true, pauseMaximized: false, autostart: true },
       status: { attached: true, surfaces: 1, render: "运行中", error: "ok", title: "Gargantua 卡冈图雅黑洞", paused: false, fps: 30 },
-      folders: [{ path: "E:\\penguin-wall2\\wallpapers", origin: "本地" }, { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }]
+      folders: [{ path: "E:\\loom\\wallpapers", origin: "本地" }, { path: "D:\\steam\\steamapps\\workshop\\content\\431960", origin: "WE 工坊" }]
     };
   }
   PW.SIMPLE_CMDS = SIMPLE_CMDS; PW.applyProbe = applyProbe; PW.applyState = applyState; PW.applyStatePatch = applyStatePatch;

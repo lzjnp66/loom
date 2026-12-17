@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-video-player（§3.5 V1 播放内核与会话控制） */
+/* Loom（织境）控制面板模块：views-video-player（§3.5 V1 播放内核与会话控制） */
 (function () {
   "use strict";
 

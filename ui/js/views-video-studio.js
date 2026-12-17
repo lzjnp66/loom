@@ -1,4 +1,4 @@
-/* 企鹅壁纸 控制面板模块：views-video-studio（§3.5 V4 写源工作台：规则编辑器 / 分步调试日志器 / AI 写修源） */
+/* Loom（织境）控制面板模块：views-video-studio（§3.5 V4 写源工作台：规则编辑器 / 分步调试日志器 / AI 写修源） */
 (function () {
   "use strict";
 

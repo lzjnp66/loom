@@ -200,7 +200,7 @@ namespace PenguinWall
                 req.MaximumAutomaticRedirections = 5;
                 req.Timeout = 15000;
                 req.ReadWriteTimeout = 15000;
-                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PenguinWall/1.4";
+                req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Loom/2.2";
 
                 const int MaxBytes = 2 * 1024 * 1024;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())

@@ -581,7 +581,7 @@ namespace PenguinWall
             stack.Children.Add(Spacer(12));
             stack.Children.Add(Text(Suggestion(facts), 13, Muted, false));
             stack.Children.Add(Spacer(10));
-            stack.Children.Add(Text("日志里有完整原因：penguin-wall.log 里的 video: failed 一行。",
+            stack.Children.Add(Text("日志里有完整原因：loom.log 里的 video: failed 一行。",
                 12, Muted, false));
 
             Border card = new Border();

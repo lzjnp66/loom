@@ -473,7 +473,7 @@ namespace PenguinWall
             {
                 using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
                 {
-                    dialog.Title = "导入企鹅影视源 JSON";
+                    dialog.Title = "导入 Loom 影视源 JSON";
                     dialog.Filter = "影视源 JSON (*.json)|*.json|所有文件 (*.*)|*.*";
                     try
                     {
