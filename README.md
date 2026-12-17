@@ -4,7 +4,7 @@
 
 ![控制面板](docs/img/panel-v2.png)
 
-> **下载安装**：前往 [GitHub Releases](https://github.com/lzjnp66/penguinwall/releases) 下载最新压缩包，解压到**普通文件夹**（如 `D:\loom\`）后直接双击 `Loom.exe` 即可运行，无需安装器或管理员权限。
+> **下载安装**：前往 [GitHub Releases](https://github.com/lzjnp66/loom/releases) 下载最新压缩包，解压到**普通文件夹**（如 `D:\loom\`）后直接双击 `Loom.exe` 即可运行，无需安装器或管理员权限。
 > ⚠️ 请勿解压在安全软件/浏览器的「低完整性」隔离下载目录中，否则 Windows 会拦截桌面 `WorkerW` 挂载。
 
 ---
