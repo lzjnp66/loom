@@ -2,9 +2,12 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -78,14 +81,41 @@ namespace PenguinWall
             catch (Exception) { return null; }
         }
 
+        private const int SIIGBF_THUMBNAILONLY = 0x00000008;
+        private static readonly Guid IID_IShellItemImageFactory = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeSize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [ComImport]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        [Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b")]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(NativeSize size, int flags, out IntPtr phbm);
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHCreateItemFromParsingName(
+            [MarshalAs(UnmanagedType.LPWStr)] string pszPath,
+            IntPtr pbc,
+            [In] ref Guid riid,
+            [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
+
+        [DllImport("gdi32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool DeleteObject(IntPtr hObject);
+
         public static string ExtractVideoFrame(string videoPath, Settings config, int width)
         {
             if (string.IsNullOrEmpty(videoPath) || !File.Exists(videoPath)) return null;
             string cached = TryGetCachedVideoThumb(videoPath);
             if (cached != null) return cached;
-
-            string ffmpeg = FindFfmpeg(config);
-            if (ffmpeg == null) return null;
 
             string target = CachedVideoThumbPath(videoPath);
             if (string.IsNullOrEmpty(target)) return null;
@@ -94,6 +124,20 @@ namespace PenguinWall
             try
             {
                 Directory.CreateDirectory(VideoThumbCacheFolder);
+                if (TryExtractShellThumb(videoPath, tmp, width))
+                {
+                    if (File.Exists(target)) File.Delete(target);
+                    File.Move(tmp, target);
+                    Log.Write("thumb: shell " + Path.GetFileName(videoPath));
+                    return target;
+                }
+
+                string ffmpeg = FindFfmpeg(config);
+                if (ffmpeg == null)
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
+                    return null;
+                }
                 if (!RunFfmpegFrame(ffmpeg, videoPath, tmp, width, "00:00:01")
                     && !RunFfmpegFrame(ffmpeg, videoPath, tmp, width, "0"))
                 {
@@ -110,6 +154,71 @@ namespace PenguinWall
                 try { if (File.Exists(tmp)) File.Delete(tmp); } catch (Exception) { }
                 return null;
             }
+        }
+
+        private static bool TryExtractShellThumb(string videoPath, string outPath, int width)
+        {
+            int targetW = width > 0 ? width : 448;
+            bool ok = false;
+            Thread worker = new Thread((ThreadStart)delegate
+            {
+                IShellItemImageFactory factory = null;
+                IntPtr hBitmap = IntPtr.Zero;
+                try
+                {
+                    if (File.Exists(outPath)) File.Delete(outPath);
+                    string fullPath = Path.GetFullPath(videoPath);
+                    Guid iid = IID_IShellItemImageFactory;
+                    int hr = SHCreateItemFromParsingName(fullPath, IntPtr.Zero, ref iid, out factory);
+                    if (hr != 0 || factory == null) return;
+
+                    NativeSize size = new NativeSize();
+                    size.cx = targetW;
+                    size.cy = targetW;
+                    hr = factory.GetImage(size, SIIGBF_THUMBNAILONLY, out hBitmap);
+                    if (hr != 0 || hBitmap == IntPtr.Zero) return;
+
+                    BitmapSource bmp = Imaging.CreateBitmapSourceFromHBitmap(
+                        hBitmap,
+                        IntPtr.Zero,
+                        Int32Rect.Empty,
+                        BitmapSizeOptions.FromEmptyOptions());
+                    bmp.Freeze();
+
+                    JpegBitmapEncoder encoder = new JpegBitmapEncoder();
+                    encoder.QualityLevel = 82;
+                    encoder.Frames.Add(BitmapFrame.Create(bmp));
+                    using (FileStream fs = new FileStream(outPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        encoder.Save(fs);
+                    }
+                    FileInfo info = new FileInfo(outPath);
+                    ok = info.Exists && info.Length > 0;
+                }
+                catch (Exception ex)
+                {
+                    Log.Write("thumb: shell fallback " + Path.GetFileName(videoPath) + " -> " + ex.Message);
+                    ok = false;
+                }
+                finally
+                {
+                    if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                    if (factory != null)
+                    {
+                        try { Marshal.ReleaseComObject(factory); }
+                        catch (Exception) { }
+                    }
+                }
+            });
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.IsBackground = true;
+            worker.Start();
+            if (!worker.Join(6000))
+            {
+                Log.Write("thumb: shell timeout " + Path.GetFileName(videoPath));
+                return false;
+            }
+            return ok;
         }
 
         private static bool RunFfmpegFrame(string ffmpeg, string videoPath, string outPath, int width, string seek)

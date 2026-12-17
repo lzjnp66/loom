@@ -46,6 +46,7 @@ namespace PenguinWall
         private Process _process;
         private string _node;
         private string _ffmpeg;
+        private string _audioTool;
         private string _doh;
         private string _script;
         private string _token;
@@ -258,11 +259,13 @@ namespace PenguinWall
                 return;
             }
             _ffmpeg = FindTool(_config.Get("ffmpeg_path", null), "ffmpeg.exe");
+            _audioTool = FindTool(_config.Get("audio_tool_path", null), "loom-audio.exe");
             // Optional DNS-over-HTTPS endpoint: the local resolver black-holes some music hosts.
             _doh = _config.Get("dns_doh", null);
             _status = "starting";
             string nodeKind = IsBundledPath(_node) ? " (bundled)" : " (system)";
             Log.Write("core: node=" + _node + nodeKind + " script=" + _script + " db=" + DatabaseFile
+                      + " audioTool=" + (_audioTool ?? "not found")
                       + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
             _thread.Start();
         }
@@ -1093,6 +1096,7 @@ namespace PenguinWall
                              + " --video-dir " + Quote(VideoSourcesFolder)
                              + " --books-dir " + Quote(BookSourcesFolder)
                              + " --reader-cache-chapters " + ReaderCacheChapters.ToString(CultureInfo.InvariantCulture)
+                             + (_audioTool == null ? "" : " --audio-tool " + Quote(_audioTool))
                              + (_ffmpeg == null ? "" : " --ffmpeg " + Quote(_ffmpeg))
                              + (_doh == null ? "" : " --doh " + Quote(_doh))
                              + (NoAudio ? " --no-audio" : "")
@@ -1376,6 +1380,7 @@ namespace PenguinWall
             string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string[] bundledPaths = new string[]
             {
+                Path.Combine(baseDir, exeName),
                 Path.Combine(baseDir, "runtime", exeName),
                 Path.Combine(baseDir, "runtime", "node", exeName),
                 Path.Combine(baseDir, "runtime", "ffmpeg", exeName),

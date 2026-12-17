@@ -28,6 +28,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { autoStyleForRow } from './autostyle.mjs';
+import { downloadAudioToTemp, isRemoteUrl } from './audio-fetch.mjs';
 
 export const ANALYSIS_VERSION = 1;
 export const BAND_COUNT = 8;
@@ -221,9 +222,11 @@ export function audioSettings({ args = {}, dbFile = '' } = {}) {
   return { enabled: !off, reason: off, limitSec: Math.round(limitSec), autoStyle: values.auto_style !== '0' };
 }
 
-export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
+export function createAudio({ store, audioTool = null, ffmpeg = null, log = () => {}, loopback = null,
   enabled = true, disableReason = '', analyseLimitSec = 480, autoStyle = true }) {
+  if (audioTool && !fs.existsSync(audioTool)) audioTool = null;
   if (ffmpeg && !fs.existsSync(ffmpeg)) ffmpeg = null;
+  const hasDecoder = Boolean(audioTool || ffmpeg);
 
   if (!enabled) {
     // v1 §5.8: --no-audio turns the beat layer off too; audio_reactive=0 degrades to it.
@@ -231,10 +234,10 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
       + (disableReason === '--no-audio' ? ', analysis and beat layer disabled' : ', beat layer only'));
   } else {
     store.db.exec(DDL); // CREATE TABLE IF NOT EXISTS only - never drops, never migrates
-    if (!ffmpeg) log('audio: no ffmpeg, beat layer only');
+    if (!hasDecoder) log('audio: no ffmpeg, beat layer only');
   }
 
-  const jobs = new Map(); // trackKey -> {status, fps, error, child, timer, cancelled}
+  const jobs = new Map(); // trackKey -> {status, fps, error, child, timer, abort, cancelled}
   let current = null;
 
   function row(trackKey) {
@@ -247,29 +250,21 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
     job.cancelled = true;
     job.status = 'cancelled';
     clearTimeout(job.timer);
+    try { if (job.abort) job.abort(); } catch { /* already gone */ }
     try { if (job.child) job.child.kill(); } catch { /* already gone */ }
     log('audio: cancelled ' + trackKey + (why ? ' (' + why + ')' : ''));
     if (current === trackKey) current = null;
   }
 
-  /** ffmpeg -> raw s16le mono 8 kHz on stdout. Remote URLs ride our own loopback proxy. */
-  function decode(url, job) {
+  function spawnPcm(exe, args, label, job) {
     return new Promise((resolve, reject) => {
-      const args = ['-hide_banner', '-v', 'error'];
-      const base = loopback ? loopback() : null;
-      if (base && /^https?:\/\//i.test(url)) args.push('-i', base + 'u=' + encodeURIComponent(url));
-      else args.push('-i', url);
-      args.push('-vn');
-      if (analyseLimitSec > 0) args.push('-t', String(analyseLimitSec));
-      args.push('-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1');
-
-      const child = spawn(ffmpeg, args, { windowsHide: true });
+      const child = spawn(exe, args, { windowsHide: true });
       job.child = child;
       const chunks = [];
       let stderr = '';
       job.timer = setTimeout(() => {
         try { child.kill(); } catch { /* already gone */ }
-        reject(new Error('ffmpeg timed out after ' + JOB_TIMEOUT_MS / 1000 + 's'));
+        reject(new Error(label + ' timed out after ' + JOB_TIMEOUT_MS / 1000 + 's'));
       }, JOB_TIMEOUT_MS);
       child.stdout.on('data', (chunk) => chunks.push(chunk));
       child.stderr.on('data', (chunk) => { if (stderr.length < 4000) stderr += chunk; });
@@ -279,13 +274,71 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
         job.child = null;
         if (job.cancelled) { reject(new Error('cancelled')); return; }
         if (code !== 0) {
-          reject(new Error('ffmpeg exit ' + code
+          reject(new Error(label + ' exit ' + code
             + (stderr ? ': ' + stderr.trim().split(/\r?\n/).pop() : '')));
           return;
         }
         resolve(Buffer.concat(chunks));
       });
     });
+  }
+
+  /** loom-audio.exe -> raw s16le mono 8 kHz on stdout. Remote URLs download via loopback proxy. */
+  async function decodeWithAudioTool(url, job) {
+    let inputPath = url;
+    let tempFile = null;
+    if (isRemoteUrl(url)) {
+      tempFile = await downloadAudioToTemp({
+        url,
+        loopback,
+        timeoutMs: JOB_TIMEOUT_MS,
+        maxBytes: 32 * 1024 * 1024,
+        truncateOnCap: true,
+        registerAbort: (fn) => { job.abort = fn; },
+        prefix: 'loom-audio-ana-',
+      });
+      job.abort = null;
+      if (job.cancelled) {
+        try { fs.rmSync(tempFile, { force: true }); } catch { /* ignore */ }
+        throw new Error('cancelled');
+      }
+      inputPath = tempFile;
+    }
+
+    const args = ['pcm', '--input', inputPath, '--rate', String(SAMPLE_RATE), '--channels', '1'];
+    if (analyseLimitSec > 0) args.push('--limit-sec', String(analyseLimitSec));
+    try {
+      return await spawnPcm(audioTool, args, 'loom-audio', job);
+    } finally {
+      job.abort = null;
+      if (tempFile) {
+        try { fs.rmSync(tempFile, { force: true }); } catch { /* ignore */ }
+      }
+    }
+  }
+
+  /** ffmpeg -> raw s16le mono 8 kHz on stdout. Remote URLs ride our own loopback proxy. */
+  function decodeWithFfmpeg(url, job) {
+    const args = ['-hide_banner', '-v', 'error'];
+    const base = loopback ? loopback() : null;
+    if (base && isRemoteUrl(url)) args.push('-i', base + 'u=' + encodeURIComponent(url));
+    else args.push('-i', url);
+    args.push('-vn');
+    if (analyseLimitSec > 0) args.push('-t', String(analyseLimitSec));
+    args.push('-ac', '1', '-ar', String(SAMPLE_RATE), '-f', 's16le', 'pipe:1');
+    return spawnPcm(ffmpeg, args, 'ffmpeg', job);
+  }
+
+  async function decode(url, job) {
+    if (audioTool) {
+      try {
+        return await decodeWithAudioTool(url, job);
+      } catch (err) {
+        if (job.cancelled || !ffmpeg) throw err;
+        log('audio: loom-audio failed (' + ((err && err.message) || err) + '), falling back to ffmpeg');
+      }
+    }
+    return decodeWithFfmpeg(url, job);
   }
 
   async function run(job, { trackKey, url, durationMs, fps }) {
@@ -336,14 +389,14 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
       if (!CLOCK_WHITELIST.includes(Math.round(Number(fps)))) {
         log('audio: fps ' + fps + ' not in 25/30/50/60, using ' + DEFAULT_FPS);
       }
-      if (!ffmpeg) {
-        log('audio: no ffmpeg, beat layer only');
-        return { ok: false, error: 'ffmpeg 不在' };
-      }
       if (!(Number(durationMs) > 0)) {
         // v1 §5.1: live streams / unknown duration fall back to the beat layer.
         log('audio: unknown duration ' + trackKey + ', beat layer only');
         return { ok: false, error: '未知时长，退到节拍层' };
+      }
+      if (!hasDecoder) {
+        log('audio: no ffmpeg, beat layer only');
+        return { ok: false, error: 'ffmpeg 不在' };
       }
 
       const cached = row(trackKey);
@@ -374,7 +427,7 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
       if (current && current !== trackKey) cancel(current, 'track changed');
       if (existing && existing.status === 'analyzing') cancel(trackKey, force ? 'force' : 'fps changed');
 
-      const job = { status: 'analyzing', fps: wanted, error: null, child: null, timer: null, cancelled: false };
+      const job = { status: 'analyzing', fps: wanted, error: null, child: null, timer: null, abort: null, cancelled: false };
       jobs.set(trackKey, job);
       current = trackKey;
       const totalSec = Math.round(Number(durationMs) / 1000);
@@ -407,7 +460,7 @@ export function createAudio({ store, ffmpeg, log = () => {}, loopback = null,
       }
       if (cached) return { ...base, status: 'stale', fps: cached.fps, version: cached.version };
       if (job && job.status === 'cancelled') return { ...base, status: 'cancelled' };
-      if (!ffmpeg) return { ...base, status: 'unavailable', error: 'ffmpeg 不在' };
+      if (!hasDecoder) return { ...base, status: 'unavailable', error: 'ffmpeg 不在' };
       return base;
     },
 

@@ -13,6 +13,7 @@ set DEPLOY=%PENGUIN_DEPLOY%
 if not exist "%ROOT%bin" mkdir "%ROOT%bin"
 if not exist "%ROOT%bin\runtimes\win-x64\native" mkdir "%ROOT%bin\runtimes\win-x64\native"
 if not exist "%ROOT%lib\PenguinTaskbarTap.dll" call "%ROOT%src\tap\build-tap.cmd" --optional
+if not exist "%ROOT%lib\loom-audio.exe" call "%ROOT%src\audio-tool\build-audio-tool.cmd" --optional
 
 "%CSC%" /nologo /target:winexe /platform:x64 /optimize+ /utf8output /codepage:65001 ^
  /win32manifest:"%ROOT%src\app.manifest" ^
@@ -45,6 +46,7 @@ copy /y "%ROOT%lib\Microsoft.Web.WebView2.Wpf.dll" "%ROOT%bin\" >nul
 copy /y "%ROOT%lib\WebView2Loader.dll" "%ROOT%bin\" >nul
 copy /y "%ROOT%lib\WebView2Loader.dll" "%ROOT%bin\runtimes\win-x64\native\" >nul
 if exist "%ROOT%lib\PenguinTaskbarTap.dll" copy /y "%ROOT%lib\PenguinTaskbarTap.dll" "%ROOT%bin\" >nul
+if exist "%ROOT%lib\loom-audio.exe" copy /y "%ROOT%lib\loom-audio.exe" "%ROOT%bin\" >nul
 
 if exist "%ROOT%ui" (
   if not exist "%ROOT%bin\ui" mkdir "%ROOT%bin\ui"
@@ -93,6 +95,7 @@ if errorlevel 1 (
 )
 copy /y "%ROOT%bin\*.dll" "%DEPLOY%\" >nul
 if errorlevel 1 echo NOTE: a dll is still open in the running program - quit it and run build.cmd again. The WebView2 dlls only change when lib\ changes.
+if exist "%ROOT%bin\loom-audio.exe" copy /y "%ROOT%bin\loom-audio.exe" "%DEPLOY%\" >nul
 if exist "%ROOT%bin\README.md" copy /y "%ROOT%bin\README.md" "%DEPLOY%\README.md" >nul
 if exist "%ROOT%bin\使用说明.md" copy /y "%ROOT%bin\使用说明.md" "%DEPLOY%\使用说明.md" >nul
 if exist "%ROOT%bin\ui" xcopy /y /q /e "%ROOT%bin\ui\*" "%DEPLOY%\ui\" >nul

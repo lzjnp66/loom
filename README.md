@@ -30,7 +30,8 @@
 | .NET Framework | 4.8（Win10 1803+ / Win11 自带） |
 | WebView2 Runtime | Win11 自带；Win10 若未安装，请安装 [Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) |
 | **Node.js (`node.exe`)** | **音乐播放、歌词获取与 AI 工作台必需**（需 Node 22+；程序优先使用自带 `runtime\node.exe`——**完整版压缩包已内置，无需另行安装**；精简包会自动读取 `PATH` 或 `loom.ini` 的 `core_node`，不装仍可正常使用壁纸与桌面功能） |
-| **FFmpeg / FFprobe** | **完全可选**（自动读取 `PATH` 或 `ffmpeg_path`/`ffprobe_path`；未安装时跳过离线节拍分析与后台抽帧，**不影响壁纸播放、视频硬件解码与音乐播放**） |
+| **音频解码 (`loom-audio.exe`)** | **内置随包分发（~1.4 MB）**：负责离线节拍/频谱分析与 OGG 等格式转 WAV 播放；MP4 等视频封面优先走 Windows 原生缩略图。 |
+| **FFmpeg / FFprobe** | **完全可选**（自动读取 `PATH` 或 `ffmpeg_path`/`ffprobe_path`；仅用于极冷门音视频编码兜底与深度编码探测，**未安装不影响 MP4 缩略图、音游/音频壁纸与音乐播放**） |
 
 ---
 

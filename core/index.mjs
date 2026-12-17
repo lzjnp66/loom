@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { createApi } from './api.mjs';
 import { createProxy } from './proxy.mjs';
@@ -54,18 +55,22 @@ const proxy = createProxy({ log, lookup: resolver.lookup });
 // ffmpeg gets the loopback proxy URL: it never sees a hostname we had to fix.
 const loopback = () => (server.address() ? 'http://127.0.0.1:' + server.address().port
   + '/proxy?token=' + encodeURIComponent(token) + '&' : null);
+const audioToolPath = args['audio-tool'] || findAudioTool();
+const ffmpegPath = args.ffmpeg || findFfmpeg();
 const fallback = createFallback({
   // 内核给的是 <exe>\data\cache\audio：程序自己目录，不再往 %LOCALAPPDATA% 写。
   cacheDir: args.cache || path.join(defaultFolder(), 'cache', 'audio'),
-  ffmpeg: args.ffmpeg || findFfmpeg(),
+  audioTool: audioToolPath,
+  ffmpeg: ffmpegPath,
   loopback,
   log,
 });
-// M22 C1 · 音频分析：ini audio_reactive / --no-audio 关掉时不分析、不建表；没 ffmpeg 只降级不报错。
+// M22 C1 · 音频分析：ini audio_reactive / --no-audio 关掉时不分析、不建表；没解码器只降级不报错。
 const audioPrefs = audioSettings({ args, dbFile });
 const audio = createAudio({
   store,
-  ffmpeg: args.ffmpeg || findFfmpeg(),
+  audioTool: audioToolPath,
+  ffmpeg: ffmpegPath,
   enabled: audioPrefs.enabled,
   disableReason: audioPrefs.reason,
   analyseLimitSec: audioPrefs.limitSec,
@@ -215,6 +220,32 @@ process.stdin.on('error', () => shutdown('parent gone'));
 function defaultFolder() {
   const root = process.env.LOCALAPPDATA || process.cwd();
   return path.join(root, 'penguin-wall');
+}
+
+/** Bundled or PATH loom-audio.exe, unless the kernel passed --audio-tool. */
+function findAudioTool() {
+  const names = process.platform === 'win32' ? ['loom-audio.exe', 'loom-audio'] : ['loom-audio'];
+  const coreDir = path.dirname(fileURLToPath(import.meta.url));
+  const bundledDirs = [
+    path.resolve(coreDir, '..'),
+    path.resolve(coreDir, '..', 'runtime'),
+    path.resolve(coreDir, '..', 'lib'),
+  ];
+  for (const dir of bundledDirs) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      try { if (fs.existsSync(candidate)) return candidate; } catch { /* unreadable entry */ }
+    }
+  }
+  const dirs = String(process.env.PATH || '').split(path.delimiter);
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const name of names) {
+      const candidate = path.join(dir.trim(), name);
+      try { if (fs.existsSync(candidate)) return candidate; } catch { /* unreadable entry */ }
+    }
+  }
+  return null;
 }
 
 /** ffmpeg on PATH, unless the kernel passed --ffmpeg (it knows the ini setting). */

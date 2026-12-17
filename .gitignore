@@ -6,6 +6,9 @@ lib/PenguinTaskbarTap.lib
 lib/PenguinTaskbarTap.exp
 *.obj
 
+# Rust 音频解码小工具编译中间产物（只跟踪编好的 lib/loom-audio.exe）
+src/audio-tool/target/
+
 # 仅忽略用户丢进来的散放媒体文件，内置壁纸目录随仓库分发
 wallpapers/*.mp4
 wallpapers/*.mkv
