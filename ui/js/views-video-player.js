@@ -173,30 +173,21 @@
     if (!st.detail) return;
     var options = opts || {};
     var lineIdx = options.lineIndex !== undefined ? Number(options.lineIndex) : (Number(st.lineIndex) || 0);
-    st.lineIndex = lineIdx;
-    st.epIndex = Number(epIndex) || 0;
-    st.pendingSeekSec = Number(options.seekToSec) || 0;
-    st.playerError = "";
-    st.blockedHost = "";
-    st.pendingSniffHit = null;
-    st.lastSniffHit = null;
-    st.sniffChallenge = false;
-    st.sniffInteractive = false;
-
+    var nextEp = Number(epIndex) || 0;
+    var seekSec = Number(options.seekToSec) || 0;
     var groups = st.detail.episodes || [];
     var list = groups[lineIdx] || groups[0] || [];
-    var ep = list[st.epIndex];
-    if (!ep) {
-      st.playerError = "该线路下没有这一集";
-      if (PW.renderVideo) PW.renderVideo();
-      return;
-    }
+    var ep = list[nextEp];
+    if (!ep) { st.playerError = "该线路下没有这一集"; if (PW.renderVideo) PW.renderVideo(); return; }
 
     videoSaveProgressNow(true);
     videoDestroyPlayer();
-    st.epIndex = Number(epIndex) || 0;
-    st.lineIndex = lineIdx;
-    st.pendingSeekSec = Number(options.seekToSec) || 0;
+    st.lineIndex = lineIdx; st.epIndex = nextEp; st.pendingSeekSec = seekSec;
+    st.currentTime = seekSec; st.duration = 0; st.playerError = ""; st.blockedHost = "";
+    st.pendingSniffHit = null; st.lastSniffHit = null; st.sniffChallenge = false; st.sniffInteractive = false;
+    if (st.detachedMode && st.detachedMode !== "none") {
+      send({ cmd: "video", action: "switchingEpisode", episodeName: ep.name || ("第" + (nextEp + 1) + "集"), episodeIndex: nextEp, currentTime: seekSec });
+    }
     if (PW.renderVideo) PW.renderVideo();
 
     videoApi("/v1/video/play", {
@@ -241,7 +232,13 @@
     if (st.detachedMode && st.detachedMode !== "none") {
       st.paused = false;
       st.playing = true;
-      send({ cmd: "video", action: "updateCastEpisode", spec: buildDetachedSpec(false) });
+      var sp = buildDetachedSpec(false);
+      sp.currentTime = Number(st.pendingSeekSec) || 0;
+      sp.duration = 0;
+      st.currentTime = sp.currentTime;
+      st.duration = 0;
+      st.pendingSeekSec = 0;
+      send({ cmd: "video", action: "updateCastEpisode", spec: sp });
     }
     if (PW.renderVideo) PW.renderVideo();
   }

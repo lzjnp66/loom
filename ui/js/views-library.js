@@ -323,12 +323,15 @@
       '<button class="btn tiny ghost" data-open="' + esc(item.folder) + '" title="在文件夹中显示">在文件夹中显示</button></dd>');
     if (hasRhythmCap) {
       var rSet = (S.settings && S.settings.rhythm) || {};
-      var canPlayNow = (item.id === S.current && !!rSet.enabled);
-      rows.push('<dt>音游</dt><dd>' +
-        (canPlayNow
+      var musicPlaying = !!(S.music && S.music.playing);
+      var rBtn = (item.id === S.current)
+        ? (rSet.enabled
           ? '<button type="button" class="btn tiny primary" data-rhythm-action="togglePlay">' + (rSet.active ? "退出音游游玩" : "进入音游游玩") + "</button>"
-          : '<button type="button" class="btn tiny" data-rhythm-action="openConfig">前往「桌面 → 组件」开启音游引擎</button>') +
-        "</dd>");
+          : '<button type="button" class="btn tiny primary" data-rhythm-action="enableAndEnter">一键开启并进入游玩</button>')
+        : '<button type="button" class="btn tiny primary" data-rhythm-action="applyAndEnter" data-rhythm-id="' + esc(item.id) + '">应用并一键开启游玩</button>';
+      var musicTip = musicPlaying ? ""
+        : '<div class="muted" style="margin-top:5px;font-size:11.5px;">未播放音乐 · 需使用 Loom 内置音乐播放 <button type="button" class="btn tiny ghost" data-view="music">去播歌 ›</button></div>';
+      rows.push("<dt>音游</dt><dd>" + rBtn + musicTip + "</dd>");
     }
     $("pvFacts").innerHTML = rows.join("");
 

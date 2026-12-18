@@ -85,16 +85,59 @@
     position: fixed;
     right: 22px;
     bottom: 20px;
-    padding: 7px 13px;
-    border-radius: 999px;
-    background: rgba(8, 14, 28, 0.58);
-    border: 1px solid rgba(92, 225, 230, 0.25);
-    color: rgba(214, 238, 255, 0.78);
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: rgba(8, 14, 28, 0.82);
+    border: 1px solid rgba(92, 225, 230, 0.38);
+    color: rgba(230, 245, 255, 0.94);
     font-size: 12px;
-    pointer-events: none;
+    pointer-events: auto;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 310px;
     transition: opacity 0.22s ease;
   }
-  #standbyHint.hidden { opacity: 0; }
+  #standbyHint.hidden { opacity: 0; pointer-events: none; }
+  .hint-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .hint-btn {
+    border: 1px solid rgba(92, 225, 230, 0.6);
+    background: rgba(92, 225, 230, 0.18);
+    color: #b7fbff;
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .hint-btn:hover { background: rgba(92, 225, 230, 0.34); color: #fff; }
+  .hint-btn.ghost {
+    border-color: rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.08);
+    color: #dbeeff;
+  }
+  .hint-btn.ghost:hover { background: rgba(255, 255, 255, 0.16); }
+  .hint-sub { font-size: 11.5px; color: #9fc5de; line-height: 1.4; }
+  #noMusicBanner {
+    position: fixed;
+    left: 50%;
+    top: 96px;
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(12, 18, 36, 0.84);
+    border: 1px solid rgba(255, 198, 92, 0.45);
+    color: #ffe6a8;
+    font-size: 12.5px;
+    display: none;
+    align-items: center;
+    gap: 10px;
+    pointer-events: auto;
+    z-index: 4;
+  }
+  #noMusicBanner.visible { display: flex; }
 </style>
 </head>
 <body>
@@ -113,7 +156,17 @@
   </div>
   <button id="btnExitPlay" type="button">退出游玩 (Esc)</button>
 </div>
-<div id="standbyHint">音游壁纸就绪 · 在「桌面 → 组件」或灵动岛开启游玩</div>
+<div id="noMusicBanner">
+  <span>等待音乐播放 · 需使用 Loom 内置音乐播放歌曲，音符将随旋律下落</span>
+  <button id="btnBannerMusic" class="hint-btn" type="button">打开内置音乐</button>
+</div>
+<div id="standbyHint">
+  <div class="hint-actions">
+    <button id="btnQuickStart" class="hint-btn" type="button">一键开启并进入游玩</button>
+    <button id="btnOpenMusic" class="hint-btn ghost" type="button">打开内置音乐</button>
+  </div>
+  <div id="standbyMusicSub" class="hint-sub">当前未放歌 · 需使用 Loom 内置音乐播放</div>
+</div>
 
 <script>
 (function () {
@@ -128,6 +181,11 @@
   var hudAcc = document.getElementById("hudAcc");
   var hudGrade = document.getElementById("hudGrade");
   var standbyHint = document.getElementById("standbyHint");
+  var standbyMusicSub = document.getElementById("standbyMusicSub");
+  var btnQuickStart = document.getElementById("btnQuickStart");
+  var btnOpenMusic = document.getElementById("btnOpenMusic");
+  var noMusicBanner = document.getElementById("noMusicBanner");
+  var btnBannerMusic = document.getElementById("btnBannerMusic");
   var btnExitPlay = document.getElementById("btnExitPlay");
 
   var LANE_COLORS = ["#5CE1E6", "#FF6AD5", "#A58BFF", "#68F7B8"];
@@ -144,7 +202,11 @@
   };
 
   var state = {
+    enabled: false,
     active: false,
+    musicPlaying: false,
+    hasTrack: false,
+    hotkey: "Alt+R",
     keys: ["D", "F", "J", "K"],
     trackKey: "",
     title: "",
@@ -230,6 +292,18 @@
     hudTrack.textContent = state.title
       ? (state.artist ? (state.title + " - " + state.artist) : state.title)
       : "音游 · 霓虹轨道 4K";
+    if (btnQuickStart) {
+      btnQuickStart.textContent = state.enabled
+        ? ("进入音游游玩" + (state.hotkey && state.hotkey !== "off" ? (" (" + state.hotkey + ")") : ""))
+        : "一键开启并进入游玩";
+    }
+    if (btnOpenMusic) btnOpenMusic.style.display = state.musicPlaying ? "none" : "";
+    if (standbyMusicSub) {
+      standbyMusicSub.textContent = state.musicPlaying && state.title
+        ? ("正在播放：" + state.title + " · 点击上方按钮开玩")
+        : "当前未放歌 · 需使用 Loom 内置音乐播放";
+    }
+    if (noMusicBanner) noMusicBanner.classList.toggle("visible", !!(state.active && !state.musicPlaying));
   }
 
   function loadChart(chart) {
@@ -478,7 +552,11 @@
   if (window.penguinRhythm) {
     window.penguinRhythm.onState(function (s) {
       var prevActive = state.active;
+      if (typeof s.enabled === "boolean") state.enabled = s.enabled;
       state.active = !!s.active;
+      if (typeof s.musicPlaying === "boolean") state.musicPlaying = s.musicPlaying;
+      if (typeof s.hasTrack === "boolean") state.hasTrack = s.hasTrack;
+      if (typeof s.hotkey === "string" && s.hotkey) state.hotkey = s.hotkey;
       state.keys = Array.isArray(s.keys) && s.keys.length >= 4 ? s.keys : ["D", "F", "J", "K"];
       state.trackKey = s.trackKey || "";
       state.title = s.title || "";
@@ -513,6 +591,20 @@
     sendFinalResult(false);
     if (window.penguinRhythm) window.penguinRhythm.requestExit();
   });
+  if (btnQuickStart) {
+    btnQuickStart.addEventListener("click", function () {
+      if (window.penguinRhythm && typeof window.penguinRhythm.requestEnter === "function") {
+        window.penguinRhythm.requestEnter();
+      }
+    });
+  }
+  function openBuiltInMusic() {
+    if (window.penguinRhythm && typeof window.penguinRhythm.requestOpenMusic === "function") {
+      window.penguinRhythm.requestOpenMusic();
+    }
+  }
+  if (btnOpenMusic) btnOpenMusic.addEventListener("click", openBuiltInMusic);
+  if (btnBannerMusic) btnBannerMusic.addEventListener("click", openBuiltInMusic);
 
   // Standalone browser preview fallback
   window.addEventListener("keydown", function (ev) {

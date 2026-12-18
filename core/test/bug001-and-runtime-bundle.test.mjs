@@ -71,7 +71,10 @@ test('内嵌环境：Core.cs 优先查找 runtime/ 工具并支持内置 WebView
   assert.ok(runtimeIdx > 0 && fixedIdx > runtimeIdx, 'runtime/ lookup must precede system fixedPaths');
 
   const mainWin = read('src/MainWindow.cs');
-  assert.ok(mainWin.includes('FindBundledWebView2()'), 'MainWindow.cs must pass FindBundledWebView2()');
+  assert.ok(
+    mainWin.includes('WebWallpaper.Environment()') || mainWin.includes('FindBundledWebView2()'),
+    'MainWindow.cs must reuse shared WebWallpaper.Environment() (with FindBundledWebView2())'
+  );
   assert.ok(mainWin.includes('FormatWebView2Error'), 'MainWindow.cs must format missing WebView2 runtime error');
 
   const sources = read('src/Sources.cs');

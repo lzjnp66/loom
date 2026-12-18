@@ -20,18 +20,22 @@ namespace PenguinWall
             switch (action)
             {
                 case "add":
+                    _engine.EnsureCoreStarted("lx");
                     AddLxScript(Str(message, "path"));
                     return;
 
                 case "addUrl":
+                    _engine.EnsureCoreStarted("lx");
                     AddLxScriptFromUrl(Str(message, "url"));
                     return;
 
                 case "toggle":
+                    _engine.EnsureCoreStarted("lx");
                     SetLxScript(Str(message, "file"), Bool(message, "value"));
                     return;
 
                 case "remove":
+                    _engine.EnsureCoreStarted("lx");
                     RemoveLxScript(Str(message, "file"));
                     return;
 
@@ -129,6 +133,15 @@ namespace PenguinWall
         private void SendLxState(int delayMs)
         {
             if (_engine.Core == null) return;
+            if (_engine.Core.LazyStandby)
+            {
+                Dictionary<string, object> standbyMsg = new Dictionary<string, object>();
+                standbyMsg["type"] = "lxState";
+                standbyMsg["loaded"] = new object[0];
+                standbyMsg["error"] = null;
+                Send(standbyMsg);
+                return;
+            }
             if (delayMs > 0)
             {
                 System.Windows.Threading.DispatcherTimer timer = new System.Windows.Threading.DispatcherTimer();

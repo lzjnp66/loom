@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
@@ -138,6 +139,9 @@ namespace PenguinWall
         private bool _shown = true;
         private bool _docDirty;
         public bool WebViewSuspend = true;
+        private int _suspendGen;
+        private bool _isSuspended;
+        private bool _disposed;
         private IntPtr _chromeHost;
         private DispatcherTimer _hostPatchTimer;
         private int _hostPatchAttempts;
@@ -384,6 +388,7 @@ namespace PenguinWall
                 // flags): a second set of options would be refused with "different options".
                 CoreWebView2Environment environment = await WebWallpaper.Environment();
                 await _view.EnsureCoreWebView2Async(environment);
+                try { _view.CoreWebView2.IsMuted = true; } catch (Exception) { }
 
                 CoreWebView2Settings settings = _view.CoreWebView2.Settings;
                 settings.AreDefaultContextMenusEnabled = false;
@@ -458,6 +463,7 @@ namespace PenguinWall
             else
             {
                 _docDirty = _doc != null;
+                if (WebViewSuspend && !_disposed) ScheduleSuspendAsync(++_suspendGen);
             }
             Log.Write("lyric: overlay page ready");
         }
@@ -501,6 +507,8 @@ namespace PenguinWall
             // again after becoming visible (M30 smoke: pure backdrop, zero lyric pixels).
             if (shown)
             {
+                _suspendGen++;
+                ResumeIfSuspended();
                 Show();
                 EnsureClickThrough(true);
                 ScheduleHostPatch();
@@ -515,7 +523,67 @@ namespace PenguinWall
                 if (_pageReady) PostClockWithPlaying(false);
                 Hide();
                 Log.Write("lyric: overlay idle (clock paused)");
+                if (WebViewSuspend && _ready && !_disposed) ScheduleSuspendAsync(++_suspendGen);
             }
+        }
+
+        private async void ScheduleSuspendAsync(int gen)
+        {
+            try
+            {
+                await Task.Delay(400);
+                if (_disposed || _shown || !_ready || !WebViewSuspend || gen != _suspendGen) return;
+                CoreWebView2 core = _view != null ? _view.CoreWebView2 : null;
+                if (core == null) return;
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                catch (Exception) { }
+                bool ok = await core.TrySuspendAsync();
+                if (!ok && !_disposed && !_shown && WebViewSuspend && gen == _suspendGen)
+                {
+                    WebViewSuspendHelper.SetCompositionVisible(_view, false);
+                    await Task.Delay(150);
+                    if (_disposed || _shown || !WebViewSuspend || gen != _suspendGen)
+                    {
+                        if (!_disposed) WebViewSuspendHelper.SetCompositionVisible(_view, true);
+                        return;
+                    }
+                    ok = await core.TrySuspendAsync();
+                }
+                if (_disposed || _shown || !WebViewSuspend || gen != _suspendGen)
+                {
+                    if (!_disposed)
+                    {
+                        WebViewSuspendHelper.SetCompositionVisible(_view, true);
+                        if (ok) ResumeIfSuspended();
+                    }
+                    return;
+                }
+                _isSuspended = ok;
+                Log.Write("lyric: overlay suspended (trySuspend=" + ok + ")");
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed) WebViewSuspendHelper.SetCompositionVisible(_view, true);
+                Log.Write("lyric: overlay suspend failed: " + ex.Message);
+            }
+        }
+
+        private void ResumeIfSuspended()
+        {
+            if (_view == null) return;
+            CoreWebView2 core = null;
+            try { core = _view.CoreWebView2; }
+            catch (Exception) { }
+            bool wasSuspended = _isSuspended || (core != null && core.IsSuspended);
+            _isSuspended = false;
+            if (core != null && wasSuspended)
+            {
+                try { core.Resume(); }
+                catch (Exception ex) { Log.Write("lyric: overlay resume failed: " + ex.Message); }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                catch (Exception) { }
+            }
+            WebViewSuspendHelper.SetCompositionVisible(_view, true);
         }
 
         // Message shapes are exactly WebWallpaper's (Sources.cs): the renderer cannot tell
@@ -564,6 +632,9 @@ namespace PenguinWall
 
         public void Dispose()
         {
+            if (_disposed) return;
+            _disposed = true;
+            _suspendGen++;
             if (_hostPatchTimer != null) _hostPatchTimer.Stop();
             try { Close(); }
             catch (Exception) { }

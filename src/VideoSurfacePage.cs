@@ -171,7 +171,8 @@ namespace PenguinWall
             sb.Append("    post({type:'state',playing:!vid.paused,paused:!!vid.paused,currentTime:Number(vid.currentTime)||0,duration:isFinite(vid.duration)?Number(vid.duration):0,volume:Math.round((Number(vid.volume)||0)*100),muted:!!vid.muted,dmOn:!!dmOn,subOn:!!subOn});\n");
             sb.Append("  }\n");
             sb.Append("  function tryPlay(){ if(suspended) return; try{ var p=vid.play(); if(p&&p.catch) p.catch(function(){}); }catch(e){} }\n");
-            sb.Append("  function applyOverlays(o){\n");
+            sb.Append("  function resetMedia(){ if(watchT){ clearInterval(watchT); watchT=0; } stopDm(); clearDm(); if(hls){ try{ hls.destroy(); }catch(e){} hls=null; } try{ vid.pause(); vid.removeAttribute('src'); if(vid.load) vid.load(); }catch(e){} lastPos=0; recCnt=0; if(IS_MINI){ var sk=document.getElementById('seek'), tm=document.getElementById('lblTime'); if(sk){ sk.max='100'; sk.value='0'; } if(tm) tm.textContent='00:00 / 00:00'; } }\n");
+            sb.Append("  function applyOverlays(o,skipEmit){\n");
             sb.Append("    if(!o) return;\n");
             sb.Append("    if(typeof o.subOn==='boolean') subOn=o.subOn;\n");
             sb.Append("    if(o.subFontSize!=null) subFontSize=Number(o.subFontSize)||20;\n");
@@ -182,11 +183,12 @@ namespace PenguinWall
             sb.Append("    if(o.dmFontSize!=null) dmFontSize=Number(o.dmFontSize)||18;\n");
             sb.Append("    if(o.dmArea!=null) dmArea=Number(o.dmArea)||0.5;\n");
             sb.Append("    if(Array.isArray(o.dmItems)){ dmItems=o.dmItems; dmSeek(vid.currentTime||0); }\n");
-            sb.Append("    renderSub(vid.currentTime||0); syncDmPlay(!vid.paused); syncHud(); emitState(true);\n");
+            sb.Append("    renderSub(vid.currentTime||0); syncDmPlay(!vid.paused); syncHud(); if(!skipEmit) emitState(true);\n");
             sb.Append("  }\n");
             sb.Append("  function jumpHole(){ if(!vid||!vid.buffered||!vid.buffered.length) return false; var c=Number(vid.currentTime)||0; for(var i=0;i<vid.buffered.length;i++){ var st=vid.buffered.start(i); if(st>c+0.05&&st-c<=6){ try{ vid.currentTime=st+0.05; tryPlay(); return true; }catch(e){} } } return false; }\n");
             sb.Append("  function startWatch(){ if(watchT) clearInterval(watchT); lastPos=Number(vid.currentTime)||0; lastAdvAt=Date.now(); recCnt=0; watchT=setInterval(function(){ if(!curSpec||!curSpec.proxyUrl||vid.paused||vid.ended||suspended){ lastAdvAt=Date.now(); return; } var c=Number(vid.currentTime)||0; if(Math.abs(c-lastPos)>=0.05){ lastPos=c; lastAdvAt=Date.now(); if(recCnt>0&&Date.now()-lastRecAt>=1500) recCnt=0; return; } var now=Date.now(); if(now-lastAdvAt<4500||now-lastRecAt<4000||recCnt>=5) return; lastRecAt=now; if(jumpHole()){ lastPos=Number(vid.currentTime)||0; return; } recCnt++; var d=isFinite(vid.duration)?vid.duration:0, nt=(d>1&&c+0.35<d)?(c+0.3):c; if(hls){ if(recCnt%2===1){ if(nt>c){ try{ vid.currentTime=nt; }catch(e){} } if(hls.startLoad){ try{ hls.startLoad(nt); }catch(e){} } }else{ if(recCnt>=4&&hls.swapAudioCodec){ try{ hls.swapAudioCodec(); }catch(e){} } if(hls.recoverMediaError){ try{ hls.recoverMediaError(); }catch(e){} } } }else if(d>1&&c+0.25<d){ try{ vid.currentTime=c+0.15; }catch(e){} } lastPos=Number(vid.currentTime)||0; tryPlay(); },1500); }\n");
             sb.Append("  function loadSpec(spec){\n");
+            sb.Append("    resetMedia();\n");
             sb.Append("    curSpec=spec||{}; pendingSeek=Number(curSpec.currentTime)||0;\n");
             sb.Append("    if(IS_MINI){\n");
             sb.Append("      var lt=document.getElementById('lblTitle'), le=document.getElementById('lblEp'), bc=document.getElementById('btnSwitchCast');\n");
@@ -199,9 +201,8 @@ namespace PenguinWall
             sb.Append("    vid.volume=Math.max(0,Math.min(1,(Number(curSpec.volume!=null?curSpec.volume:80))/100));\n");
             sb.Append("    vid.muted=!!curSpec.muted;\n");
             sb.Append("    vid.playbackRate=Math.max(0.25,Math.min(4,Number(curSpec.rate)||1));\n");
-            sb.Append("    applyOverlays(curSpec);\n");
-            sb.Append("    if(hls){ try{ hls.destroy(); }catch(e){} hls=null; }\n");
-            sb.Append("    var url=curSpec.proxyUrl||''; if(!url){ if(watchT){ clearInterval(watchT); watchT=0; } return; }\n");
+            sb.Append("    applyOverlays(curSpec,true);\n");
+            sb.Append("    var url=curSpec.proxyUrl||''; if(!url) return;\n");
             sb.Append("    if(curSpec.isHls&&typeof window.Hls==='function'&&window.Hls.isSupported()){\n");
             sb.Append("      var mRet=0, lastM=0, nRet=0, lastN=0;\n");
             sb.Append("      hls=new window.Hls({enableWorker:false,lowLatencyMode:false,backBufferLength:60,maxBufferLength:30,maxMaxBufferLength:60,maxBufferHole:1.5,nudgeOffset:0.25,nudgeMaxRetry:8,fragLoadingTimeOut:20000,fragLoadingMaxRetry:6});\n");
@@ -212,6 +213,7 @@ namespace PenguinWall
             sb.Append("      vid.src=url; if(!curSpec.paused&&!suspended) tryPlay();\n");
             sb.Append("    }\n");
             sb.Append("    startWatch(); syncHud();\n");
+            sb.Append("    post({type:'state',playing:!curSpec.paused,paused:!!curSpec.paused,currentTime:pendingSeek,duration:0,volume:Math.round((Number(vid.volume)||0)*100),muted:!!vid.muted,dmOn:!!dmOn,subOn:!!subOn});\n");
             sb.Append("  }\n");
             sb.Append("  vid.onloadedmetadata=function(){ if(pendingSeek>0&&isFinite(vid.duration)){ try{ vid.currentTime=Math.min(pendingSeek,Math.max(0,vid.duration-1)); }catch(e){} pendingSeek=0; } syncHud(); emitState(true); };\n");
             sb.Append("  vid.ontimeupdate=function(){ var c=Number(vid.currentTime)||0; if(Math.abs(c-lastPos)>=0.05){ lastPos=c; lastAdvAt=Date.now(); if(recCnt>0&&Date.now()-lastRecAt>=1500) recCnt=0; } renderSub(vid.currentTime); syncHud(); emitState(false); };\n");
@@ -250,6 +252,7 @@ namespace PenguinWall
             sb.Append("    else if(act==='setSub'){ subOn=(m.value!==undefined)?!!m.value:!subOn; renderSub(vid.currentTime); emitState(true); }\n");
             sb.Append("    else if(act==='setMotion'){ motionOff=!m.value; document.documentElement.classList.toggle('motion-off',motionOff); syncDmPlay(!vid.paused); }\n");
             sb.Append("    else if(act==='updateOverlays'){ applyOverlays(m.overlays||m); }\n");
+            sb.Append("    else if(act==='prepareSwitch'){ resetMedia(); pendingSeek=0; }\n");
             sb.Append("    else if(act==='suspend'){ wasPlayingOnSuspend=!vid.paused; suspended=true; vid.pause(); syncDmPlay(false); }\n");
             sb.Append("    else if(act==='resume'){ suspended=false; if(wasPlayingOnSuspend){ wasPlayingOnSuspend=false; tryPlay(); } syncDmPlay(!vid.paused); }\n");
             sb.Append("    else if(act==='sync'){ emitState(true); }\n");

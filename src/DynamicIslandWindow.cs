@@ -225,6 +225,7 @@ namespace PenguinWall
         private double _videoSeekPreviewSec;
         private double _videoSeekRatio;
         private DateTime _videoSeekCommitHoldUntilUtc = DateTime.MinValue;
+        private string _lastVideoEpKey = "";
         private DateTime _lastLiveSeekUtc = DateTime.MinValue;
         private double _lastLiveSeekSec = -1.0;
         private bool _tilePressed;
@@ -1643,11 +1644,19 @@ namespace PenguinWall
             _video = video ?? new IslandVideoSnapshot();
             if (!_video.Active)
             {
+                _lastVideoEpKey = "";
                 CancelVideoSeekCapture();
                 _videoSeekCommitHoldUntilUtc = DateTime.MinValue;
                 _videoCastBar.Visibility = Visibility.Collapsed;
                 UpdateMusic(_music);
                 return;
+            }
+            string epKey = (_video.Title ?? "") + "\n" + (_video.EpisodeName ?? "");
+            if (!string.Equals(epKey, _lastVideoEpKey, StringComparison.Ordinal) || _video.DurationMs <= 1.0)
+            {
+                _lastVideoEpKey = epKey;
+                CancelVideoSeekCapture();
+                _videoSeekCommitHoldUntilUtc = DateTime.MinValue;
             }
             _expandedTitleText.Text = !string.IsNullOrEmpty(_video.Title) ? _video.Title : "影视播放中";
             _expandedSubtitleText.Text = VideoLinkPolicy.FormatIslandSubtitle(
@@ -1694,7 +1703,7 @@ namespace PenguinWall
         public void UpdateRhythm(IslandRhythmSnapshot rhythm)
         {
             _rhythm = rhythm ?? new IslandRhythmSnapshot();
-            bool showBar = _rhythm.Enabled && (_rhythm.Active || _rhythm.Capable);
+            bool showBar = _rhythm.Active || _rhythm.Capable;
             _rhythmBar.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
             if (showBar)
             {
@@ -1707,10 +1716,16 @@ namespace PenguinWall
                     _btnRhythmToggle.Content = "退出音游";
                     StyleChipButton(_btnRhythmToggle, true);
                 }
+                else if (!_rhythm.Enabled)
+                {
+                    _rhythmBarText.Text = "音游壁纸就绪 · 需使用 Loom 内置音乐播放";
+                    _btnRhythmToggle.Content = "一键开启游玩";
+                    StyleChipButton(_btnRhythmToggle, false);
+                }
                 else
                 {
                     _rhythmBarText.Text = string.IsNullOrEmpty(_rhythm.TrackTitle)
-                        ? "当前壁纸支持音游模式"
+                        ? "音游就绪 · 需使用 Loom 内置音乐播放"
                         : ("音游就绪 · " + _rhythm.TrackTitle);
                     _btnRhythmToggle.Content = "进入音游";
                     StyleChipButton(_btnRhythmToggle, false);

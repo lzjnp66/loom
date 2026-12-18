@@ -20,8 +20,6 @@ namespace PenguinWall
     /// </summary>
     internal sealed class VideoCastWallpaper : WallpaperSource
     {
-        private static Task<CoreWebView2Environment> _videoEnvironment;
-
         private readonly Canvas _canvas;
         private readonly WebView2 _view;
         private readonly Rectangle _bounds;
@@ -34,6 +32,8 @@ namespace PenguinWall
         private bool _ready;
         private bool _pageReady;
         private bool _suspended;
+        private bool _isSuspended;
+        private int _suspendGen;
         private bool _disposed;
 
         public double CurrentTime { get; private set; }
@@ -80,23 +80,7 @@ namespace PenguinWall
 
         internal static Task<CoreWebView2Environment> GetVideoEnvironment()
         {
-            if (WebWallpaper.AllowWallpaperAudio)
-            {
-                return WebWallpaper.Environment();
-            }
-            if (_videoEnvironment == null)
-            {
-                string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "webview2-video");
-                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(
-                    "--autoplay-policy=no-user-gesture-required" +
-                    " --allow-file-access-from-files" +
-                    " --disable-backgrounding-occluded-windows" +
-                    " --disable-renderer-backgrounding" +
-                    " --disable-background-timer-throttling" +
-                    " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization");
-                _videoEnvironment = CoreWebView2Environment.CreateAsync(CoreSidecar.FindBundledWebView2(), data, options);
-            }
-            return _videoEnvironment;
+            return WebWallpaper.Environment();
         }
 
         private static JavaScriptSerializer CreateSerializer()
@@ -334,12 +318,14 @@ namespace PenguinWall
         public override void Suspend(string reason)
         {
             _suspended = true;
+            int gen = ++_suspendGen;
             WebViewSuspendHelper.SetVisible(_view, false);
             if (_ready && _view.CoreWebView2 != null)
             {
                 try { _view.CoreWebView2.IsMuted = true; }
                 catch (Exception) { }
                 SendCommand("suspend", null);
+                ScheduleSuspendAsync(gen);
             }
             Log.Write("video-cast: suspended (" + (reason ?? "unknown") + ")");
         }
@@ -352,6 +338,8 @@ namespace PenguinWall
         public override void Resume(string reason)
         {
             _suspended = false;
+            _suspendGen++;
+            ResumeIfSuspended();
             WebViewSuspendHelper.SetVisible(_view, true);
             if (_ready)
             {
@@ -367,6 +355,48 @@ namespace PenguinWall
             Log.Write("video-cast: resumed (" + (reason ?? "unknown") + ")");
         }
 
+        private async void ScheduleSuspendAsync(int gen)
+        {
+            try
+            {
+                await Task.Delay(400);
+                if (_disposed || !_suspended || !_ready || gen != _suspendGen) return;
+                CoreWebView2 core = _view != null ? _view.CoreWebView2 : null;
+                if (core == null) return;
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                catch (Exception) { }
+                bool ok = await core.TrySuspendAsync();
+                if (_disposed || !_suspended || gen != _suspendGen)
+                {
+                    if (ok && !_disposed) ResumeIfSuspended();
+                    return;
+                }
+                _isSuspended = ok;
+                Log.Write("video-cast: webview suspended (trySuspend=" + ok + ")");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("video-cast: webview suspend failed: " + ex.Message);
+            }
+        }
+
+        private void ResumeIfSuspended()
+        {
+            if (_view == null) return;
+            CoreWebView2 core = null;
+            try { core = _view.CoreWebView2; }
+            catch (Exception) { }
+            bool wasSuspended = _isSuspended || (core != null && core.IsSuspended);
+            _isSuspended = false;
+            if (core != null && wasSuspended)
+            {
+                try { core.Resume(); }
+                catch (Exception ex) { Log.Write("video-cast: webview resume failed: " + ex.Message); }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                catch (Exception) { }
+            }
+        }
+
         protected override void OnMotion(bool on)
         {
             _spec.Motion = on;
@@ -378,6 +408,7 @@ namespace PenguinWall
         public override void Dispose()
         {
             _disposed = true;
+            _suspendGen++;
             IntPtr oldHwnd = IntPtr.Zero;
             try { if (_view != null) oldHwnd = _view.Handle; }
             catch (Exception) { }

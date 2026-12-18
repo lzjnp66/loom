@@ -1518,6 +1518,7 @@ namespace PenguinWall
                 }
 
                 CoreWebView2 core = web.CoreWebView2;
+                try { core.IsMuted = true; } catch (Exception) { }
                 core.Settings.AreDefaultContextMenusEnabled = true;
                 core.Settings.IsStatusBarEnabled = true;
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);

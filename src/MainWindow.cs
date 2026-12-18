@@ -987,11 +987,7 @@ namespace PenguinWall
         {
             try
             {
-                string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "webview2-ui");
-                CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(
-                    "--autoplay-policy=no-user-gesture-required --allow-file-access-from-files");
-                string browserFolder = CoreSidecar.FindBundledWebView2();
-                CoreWebView2Environment environment = await CoreWebView2Environment.CreateAsync(browserFolder, data, options);
+                CoreWebView2Environment environment = await WebWallpaper.Environment();
                 await _web.EnsureCoreWebView2Async(environment);
 
                 CoreWebView2Settings settings = _web.CoreWebView2.Settings;

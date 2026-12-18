@@ -155,7 +155,11 @@ namespace PenguinWall
             Log.Write("audio: request " + trackKey + " ("
                       + (durationMs / 1000.0).ToString("0.0", CultureInfo.InvariantCulture)
                       + "s, fps " + _clockHz() + ")");
-            if (_core != null) _pump.Start();
+            if (_core != null)
+            {
+                if (_core.LazyStandby) _core.EnsureStarted("audio");
+                _pump.Start();
+            }
         }
 
         /// <summary>Feeds the player's duration into a request that was made before the file

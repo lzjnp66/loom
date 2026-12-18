@@ -48,6 +48,7 @@ namespace PenguinWall
         private int _lastMilestoneCombo;
         private DateTime _lastJudgeBusUtc = DateTime.MinValue;
         private DateTime _lastIslandSyncUtc = DateTime.MinValue;
+        private bool _musicPlaying;
         private bool _disposed;
 
         public Func<CoreSidecar> GetCore;
@@ -66,6 +67,7 @@ namespace PenguinWall
         public Action RefreshWallpaperIfCapable;
         public Action<bool> SyncCoreFlag;
         public Action HotkeySyncNeeded;
+        public Action RequestOpenMusicView;
 
         public event Action Changed;
         public event Action<string, string> Notice;
@@ -146,6 +148,11 @@ namespace PenguinWall
 
         public string SetEnabled(bool enabled)
         {
+            return SetEnabledInternal(enabled, true);
+        }
+
+        private string SetEnabledInternal(bool enabled, bool refreshWallpaper)
+        {
             if (_enabled == enabled)
                 return (enabled ? "音游引擎已启用" : "音游引擎已关闭（零开销）");
 
@@ -155,22 +162,55 @@ namespace PenguinWall
 
             if (SyncCoreFlag != null) SyncCoreFlag(enabled);
 
+            if (enabled)
+            {
+                CoreSidecar core = GetCore != null ? GetCore() : null;
+                if (core != null) core.EnsureStarted("rhythm");
+            }
             if (!enabled && _active)
             {
                 ExitPlayMode("disabled");
             }
-            if (enabled && IsCurrentWallpaperCapable() && RefreshWallpaperIfCapable != null)
+            if (refreshWallpaper && enabled && IsCurrentWallpaperCapable() && RefreshWallpaperIfCapable != null)
             {
                 RefreshWallpaperIfCapable();
             }
 
             SyncSidecarEnabled(enabled);
             if (HotkeySyncNeeded != null) HotkeySyncNeeded();
+            if (IsCurrentWallpaperCapable()) PushStateToPage();
             RaiseChanged();
             Log.Write("rhythm: enabled=" + (enabled ? "1" : "0"));
             return enabled
                 ? "已开启「音游引擎底座」（切换支持音游的壁纸后即可游玩）"
                 : "已关闭「音游引擎底座」（零钩子、零建表、零额外开销）";
+        }
+
+        public bool EnableAndEnterPlayMode(string origin, out string message)
+        {
+            if (!_enabled)
+            {
+                SetEnabledInternal(true, false);
+            }
+            bool ok = EnterPlayMode(origin, out message);
+            if (ok && !_musicPlaying)
+            {
+                message = "已开启并进入音游游玩（当前未放歌，需使用 Loom 内置音乐播放歌曲；按 Esc 退出）";
+            }
+            return ok;
+        }
+
+        public void OnMusicPlaybackChanged(bool playing)
+        {
+            if (_musicPlaying == playing) return;
+            _musicPlaying = playing;
+            if (IsCurrentWallpaperCapable()) PushStateToPage();
+        }
+
+        public void NotifyWallpaperChanged()
+        {
+            RaiseChanged();
+            if (IsCurrentWallpaperCapable()) PushStateToPage();
         }
 
         public void SetOffsetMs(int ms)
@@ -394,6 +434,10 @@ namespace PenguinWall
                 PushStateToPage();
                 RequestChartAsync();
             }
+            else if (!same && IsCurrentWallpaperCapable())
+            {
+                PushStateToPage();
+            }
             RaiseChanged();
         }
 
@@ -412,9 +456,9 @@ namespace PenguinWall
 
         public void OnPageReady()
         {
-            if (!_active) return;
+            if (!IsCurrentWallpaperCapable() && !_active) return;
             PushStateToPage();
-            if (_lastChart != null)
+            if (_active && _lastChart != null)
             {
                 Dictionary<string, object> chartMsg = new Dictionary<string, object>(_lastChart);
                 chartMsg["type"] = "rhythm-chart";
@@ -425,6 +469,20 @@ namespace PenguinWall
         public void OnPageMessage(string type, Dictionary<string, object> msg)
         {
             if (msg == null) return;
+            if (type == "rhythm-enter")
+            {
+                string enterMsg;
+                bool enterOk = EnableAndEnterPlayMode("wallpaper", out enterMsg);
+                if (Notice != null && !string.IsNullOrEmpty(enterMsg))
+                    Notice(enterMsg, enterOk ? "info" : "warn");
+                return;
+            }
+            if (type == "rhythm-open-music")
+            {
+                Action openMusic = RequestOpenMusicView;
+                if (openMusic != null) openMusic();
+                return;
+            }
             if (type == "rhythm-exit")
             {
                 ExitPlayMode("page");
@@ -583,10 +641,14 @@ namespace PenguinWall
 
             Dictionary<string, object> msg = new Dictionary<string, object>();
             msg["type"] = "rhythm-state";
+            msg["enabled"] = _enabled;
             msg["active"] = _active;
+            msg["musicPlaying"] = _musicPlaying;
+            msg["hasTrack"] = !string.IsNullOrEmpty(_trackKey);
             msg["stageMode"] = _stageMode;
             msg["offsetMs"] = _offsetMs;
             msg["difficulty"] = _difficulty;
+            msg["hotkey"] = _hotkey;
             msg["keys"] = labels;
             msg["trackKey"] = _trackKey;
             msg["title"] = _trackTitle;

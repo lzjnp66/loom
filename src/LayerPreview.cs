@@ -403,6 +403,7 @@ namespace PenguinWall
                 // CalculateNativeWinOcclusion 关——隐藏页的 30Hz 假时钟才走得动。
                 CoreWebView2Environment environment = await WebWallpaper.Environment();
                 await _web.EnsureCoreWebView2Async(environment);
+                try { _web.CoreWebView2.IsMuted = true; } catch (Exception) { }
                 _web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
                 _web.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 _web.CoreWebView2.NavigationCompleted += delegate(object sender, CoreWebView2NavigationCompletedEventArgs e)

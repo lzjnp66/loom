@@ -27,6 +27,7 @@ namespace PenguinWall
                 SendSettingsPatch();
             };
             _engine.Rhythm.HotkeySyncNeeded = SyncRhythmHotkey;
+            _engine.Rhythm.RequestOpenMusicView = delegate { Raise(); SendOpenMusicTab(); };
 
             if (_engine.Core != null)
             {
@@ -79,6 +80,7 @@ namespace PenguinWall
             if (_engine.Rhythm != null)
             {
                 _engine.Rhythm.OnTrackChanged(trackKey, title, artist, dur, localPath);
+                _engine.Rhythm.OnMusicPlaybackChanged(_engine.Music.Playing);
             }
 
             if (_engine.EventBus != null)
@@ -94,11 +96,21 @@ namespace PenguinWall
             }
         }
 
+        private void SendOpenMusicTab()
+        {
+            if (!_uiReady) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "openMusicTab";
+            Send(msg);
+        }
+
         public void ToggleRhythmPlay(string origin)
         {
             if (_engine == null || _engine.Rhythm == null) return;
             string msg;
-            bool ok = _engine.Rhythm.TogglePlayMode(origin, out msg);
+            bool ok = (!_engine.Rhythm.Enabled && _engine.Rhythm.IsCurrentWallpaperCapable())
+                ? _engine.Rhythm.EnableAndEnterPlayMode(origin, out msg)
+                : _engine.Rhythm.TogglePlayMode(origin, out msg);
             Toast(msg, ok ? "info" : "warn");
             SyncDynamicIslandRhythm();
             SendSettingsPatch();
@@ -113,6 +125,21 @@ namespace PenguinWall
 
             switch (action)
             {
+                case "enableAndEnter":
+                    _engine.EnsureCoreStarted("rhythm");
+                    ok = _engine.Rhythm.EnableAndEnterPlayMode("panel", out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    break;
+                case "applyAndEnter":
+                {
+                    string wpId = Str(message, "id");
+                    if (!string.IsNullOrEmpty(wpId)) _engine.Apply(wpId, true);
+                    _engine.EnsureCoreStarted("rhythm");
+                    ok = _engine.Rhythm.EnableAndEnterPlayMode("panel", out msg);
+                    Toast(msg, ok ? "info" : "warn");
+                    SendStatus();
+                    break;
+                }
                 case "togglePlay":
                     ok = _engine.Rhythm.TogglePlayMode("panel", out msg);
                     Toast(msg, ok ? "info" : "warn");

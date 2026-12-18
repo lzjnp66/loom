@@ -39,8 +39,11 @@ namespace PenguinWall
         private readonly Settings _config;
         private readonly Thread _thread;
         private readonly JavaScriptSerializer _json = CreateJson();
+        private readonly object _startLock = new object();
+        private readonly ManualResetEvent _readySignal = new ManualResetEvent(false);
 
         private volatile bool _stopping;
+        private volatile bool _startInvoked;
         private volatile string _status = "off";
         private volatile bool _restartWanted;
         private Process _process;
@@ -57,6 +60,9 @@ namespace PenguinWall
         private bool _healthy;
         private DateTime _spawnedAt = DateTime.MinValue;
         private DateTime _healthyAt = DateTime.MinValue;
+
+        /// <summary>Lazy-start hook invoked right before spawning the sidecar thread (e.g. start ReaderWebViewBridge).</summary>
+        public Action BeforeStart;
 
         /// <summary>M22: the kernel's --no-audio, passed straight through to the sidecar so
         /// both halves agree (the sidecar also reads ini audio_reactive itself). Set before Start().</summary>
@@ -117,6 +123,7 @@ namespace PenguinWall
         }
 
         public bool Started { get { return _node != null; } }
+        public bool LazyStandby { get { return !_startInvoked && !_stopping && _status == "standby"; } }
         public bool Ready { get { return _healthy; } }
         public int Port { get { return _port; } }
         public int Pid { get { return _pid; } }
@@ -207,6 +214,11 @@ namespace PenguinWall
         /// </summary>
         public void Restart()
         {
+            if (!_startInvoked)
+            {
+                Log.Write("core: restart skipped (standby; next start picks up changes)");
+                return;
+            }
             _restartWanted = true;
             Log.Write("core: restart requested");
         }
@@ -240,34 +252,71 @@ namespace PenguinWall
             });
         }
 
+        public void MarkStandby()
+        {
+            if (!_startInvoked && !_stopping) _status = "standby";
+        }
+
         public void Start()
         {
-            AdoptLegacyFolder();
-            _node = FindTool(_config.Get("core_node", null), "node.exe");
-            _script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", "index.mjs");
-            if (_node == null)
+            EnsureStarted("startup");
+        }
+
+        public bool EnsureStarted(string reason)
+        {
+            if (_stopping) return false;
+            lock (_startLock)
             {
-                _status = "no node";
-                Log.Write("core: node.exe not found - set core_node=<full path to node.exe> in "
-                          + "penguin-wall.ini; music sources, proxy and lyrics stay off");
-                return;
+                if (_stopping) return false;
+                if (_startInvoked) return _node != null && File.Exists(_script);
+                _startInvoked = true;
+                Action before = BeforeStart;
+                if (before != null)
+                {
+                    try { before(); }
+                    catch (Exception ex) { Log.Write("core: before-start hook failed: " + ex.Message); }
+                }
+                AdoptLegacyFolder();
+                _node = FindTool(_config.Get("core_node", null), "node.exe");
+                _script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "core", "index.mjs");
+                if (_node == null)
+                {
+                    _status = "no node";
+                    try { _readySignal.Set(); } catch (Exception) { }
+                    Log.Write("core: node.exe not found - set core_node=<full path to node.exe> in "
+                              + "penguin-wall.ini; music sources, proxy and lyrics stay off");
+                    return false;
+                }
+                if (!File.Exists(_script))
+                {
+                    _status = "no script";
+                    try { _readySignal.Set(); } catch (Exception) { }
+                    Log.Write("core: missing " + _script + " (build.cmd copies core\\ next to the exe)");
+                    return false;
+                }
+                _ffmpeg = FindTool(_config.Get("ffmpeg_path", null), "ffmpeg.exe");
+                _audioTool = FindTool(_config.Get("audio_tool_path", null), "loom-audio.exe");
+                // Optional DNS-over-HTTPS endpoint: the local resolver black-holes some music hosts.
+                _doh = _config.Get("dns_doh", null);
+                _status = "starting";
+                string nodeKind = IsBundledPath(_node) ? " (bundled)" : " (system)";
+                Log.Write("core: node=" + _node + nodeKind + " reason=" + (reason ?? "startup")
+                          + " script=" + _script + " db=" + DatabaseFile
+                          + " audioTool=" + (_audioTool ?? "not found")
+                          + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
+                _thread.Start();
+                return true;
             }
-            if (!File.Exists(_script))
-            {
-                _status = "no script";
-                Log.Write("core: missing " + _script + " (build.cmd copies core\\ next to the exe)");
-                return;
-            }
-            _ffmpeg = FindTool(_config.Get("ffmpeg_path", null), "ffmpeg.exe");
-            _audioTool = FindTool(_config.Get("audio_tool_path", null), "loom-audio.exe");
-            // Optional DNS-over-HTTPS endpoint: the local resolver black-holes some music hosts.
-            _doh = _config.Get("dns_doh", null);
-            _status = "starting";
-            string nodeKind = IsBundledPath(_node) ? " (bundled)" : " (system)";
-            Log.Write("core: node=" + _node + nodeKind + " script=" + _script + " db=" + DatabaseFile
-                      + " audioTool=" + (_audioTool ?? "not found")
-                      + " ffmpeg=" + (_ffmpeg ?? "not found") + " doh=" + (_doh ?? "default"));
-            _thread.Start();
+        }
+
+        public bool WaitForReady(int timeoutMs)
+        {
+            if (_healthy && _port > 0) return true;
+            if (_stopping || !_startInvoked || _status == "no node" || _status == "no script" || _status == "off")
+                return false;
+            try { _readySignal.WaitOne(Math.Max(0, timeoutMs)); }
+            catch (Exception) { return false; }
+            return _healthy && _port > 0;
         }
 
         /// <summary>
@@ -386,9 +435,11 @@ namespace PenguinWall
 
         private string Endpoint(string route, string remote)
         {
+            if (string.IsNullOrEmpty(remote)) return null;
+            if (!_startInvoked && !_stopping && EnsureStarted("proxy")) WaitForReady(4000);
             int port = _port;
             string token = _token;
-            if (port <= 0 || string.IsNullOrEmpty(token) || string.IsNullOrEmpty(remote)) return null;
+            if (port <= 0 || string.IsNullOrEmpty(token)) return null;
             return "http://127.0.0.1:" + port + "/" + route
                    + "?token=" + Uri.EscapeDataString(token)
                    + "&u=" + Uri.EscapeDataString(remote);
@@ -951,6 +1002,9 @@ namespace PenguinWall
         private int Get(string path, int timeoutMs, out string body)
         {
             body = null;
+            if (!_startInvoked && !_stopping) EnsureStarted("api");
+            if (_port <= 0 && _startInvoked && !_stopping && (_status == "starting" || _status == "spawned"))
+                WaitForReady(6000);
             int port = _port;
             string token = _token;
             if (port <= 0 || string.IsNullOrEmpty(token)) return 0;
@@ -996,6 +1050,9 @@ namespace PenguinWall
         private int Post(string path, string json, int timeoutMs, out string body)
         {
             body = null;
+            if (!_startInvoked && !_stopping) EnsureStarted("api");
+            if (_port <= 0 && _startInvoked && !_stopping && (_status == "starting" || _status == "spawned"))
+                WaitForReady(6000);
             int port = _port;
             string token = _token;
             if (port <= 0 || string.IsNullOrEmpty(token)) return 0;
@@ -1053,9 +1110,14 @@ namespace PenguinWall
         public void Dispose()
         {
             _stopping = true;
+            try { _readySignal.Set(); } catch (Exception) { }
             Kill(_process);
-            try { _thread.Join(3000); } catch (Exception) { }
+            if (_startInvoked && _node != null && _thread != null && _thread.IsAlive)
+            {
+                try { _thread.Join(3000); } catch (Exception) { }
+            }
             try { if (File.Exists(ConnectionFile)) File.Delete(ConnectionFile); } catch (Exception) { }
+            try { _readySignal.Close(); } catch (Exception) { }
             if (_node != null) Log.Write("core: stopped");
             _status = "off";
         }
@@ -1153,6 +1215,7 @@ namespace PenguinWall
             _pid = process.Id;
             _port = 0;
             _healthy = false;
+            try { _readySignal.Reset(); } catch (Exception) { }
             _spawnedAt = DateTime.UtcNow;
             _status = "spawned";
             Log.Write("core: spawned pid=" + _pid + " lx=" + LxFolder);
@@ -1169,6 +1232,7 @@ namespace PenguinWall
             _port = 0;
             _pid = 0;
             _healthy = false;
+            try { _readySignal.Reset(); } catch (Exception) { }
             _status = "restarting";
             RaiseReadyChanged();
             if (process != null)
@@ -1222,6 +1286,7 @@ namespace PenguinWall
                     _healthy = true;
                     _healthyAt = DateTime.UtcNow;
                     _status = "ready";
+                    try { _readySignal.Set(); } catch (Exception) { }
                     Log.Write("core: ready " + body.Trim());
                     RaiseReadyChanged();
                 }
@@ -1235,6 +1300,7 @@ namespace PenguinWall
             else if (_healthy)
             {
                 _healthy = false;
+                try { _readySignal.Reset(); } catch (Exception) { }
                 _status = "unhealthy";
                 Log.Write("core: health check failed: " + _lastProbeError);
                 RaiseReadyChanged();
@@ -1248,6 +1314,7 @@ namespace PenguinWall
             _port = 0;
             _pid = 0;
             _healthy = false;
+            try { _readySignal.Reset(); } catch (Exception) { }
             _status = "exited";
 
             int code = -1;

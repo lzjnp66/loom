@@ -286,16 +286,18 @@
     var stageMode = r.stageMode || "desktop";
     var keys4k = r.keys4k || "D,F,J,K";
     var hotkey = r.hotkey || "Alt+R";
+    var musicPlaying = !!(S.music && S.music.playing);
     return '<div class="rhythm-engine-controls">' +
       '<div class="rhythm-ctrl-bar">' +
-        '<button type="button" class="btn tiny primary" data-rhythm-action="togglePlay">' +
-          (r.active ? "退出音游游玩" : "进入音游游玩") +
+        '<button type="button" class="btn tiny primary" data-rhythm-action="' + (r.enabled ? "togglePlay" : "enableAndEnter") + '">' +
+          (r.active ? "退出音游游玩" : (r.enabled ? "进入音游游玩" : "一键开启并进入游玩")) +
         "</button>" +
         '<button type="button" class="btn tiny" data-rhythm-action="importChart">导入谱面…</button>' +
         '<button type="button" class="btn tiny ghost" data-rhythm-action="exportChart">导出谱面…</button>' +
         '<span class="shelf-badge ' + (r.capable ? "pin" : "") + '">' +
           (r.capable ? "当前壁纸支持音游" : "请先应用支持音游的壁纸") +
         "</span>" +
+        (musicPlaying ? "" : '<span class="shelf-badge">需使用 Loom 内置音乐播放</span><button type="button" class="btn tiny ghost" data-view="music">去内置音乐播歌 ›</button>') +
       "</div>" +
       '<div class="rhythm-inline-grid">' +
         '<label class="rhythm-inline-field"><span>延迟偏移 (<b id="setRhythmOffsetValue">' + offset + ' ms</b>)</span>' +
@@ -423,8 +425,11 @@
             ? (w.running ? (pet.clickThrough ? "运行中 · 穿透锁定" : "运行中") : (w.enabled ? "已启用" : "已停用（零开销）"))
             : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用")));
         var actionsHtml = (isEngine || isPet)
-          ? '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
-              (w.enabled ? "停用" : "启用") + "</button>"
+          ? ((isEngine && w.id === "rhythm-engine" && !w.enabled
+              ? '<button type="button" class="btn tiny primary" data-rhythm-action="enableAndEnter">一键开启并进入游玩</button>'
+              : "") +
+             '<button type="button" class="btn tiny ' + (w.enabled ? "ghost" : "primary") + '" data-widget-toggle="' + esc(w.id) + '" data-enabled="' + (w.enabled ? "1" : "0") + '">' +
+              (w.enabled ? "停用" : "启用") + "</button>")
           : '<label class="shelf-anim-label" for="' + esc(scaleId) + '"><span>缩放</span>' +
               '<select id="' + esc(scaleId) + '" data-widget-scale="' + esc(w.id) + '">' +
                 WIDGET_SCALE_OPTIONS.map(function (sc) {
@@ -665,8 +670,10 @@
     if (target.dataset.widgetReset) { send({ cmd: "widgets", action: "resetPosition", id: target.dataset.widgetReset }); return true; }
     if (target.dataset.rhythmAction) {
       var rAct = target.dataset.rhythmAction;
-      if (rAct === "togglePlay" || rAct === "importChart" || rAct === "exportChart") {
+      if (rAct === "togglePlay" || rAct === "enableAndEnter" || rAct === "importChart" || rAct === "exportChart") {
         send({ cmd: "rhythm", action: rAct });
+      } else if (rAct === "applyAndEnter") {
+        send({ cmd: "rhythm", action: "applyAndEnter", id: target.dataset.rhythmId || "" });
       } else if (rAct === "openConfig") {
         ui.view = "desktop";
         ui.desktopSubTab = "widgets";

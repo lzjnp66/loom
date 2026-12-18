@@ -788,6 +788,7 @@
       else if (PW.handleReaderMessage && PW.handleReaderMessage(message)) { /* handled */ }
       else if (message.type === "coreInfo") {
         if (message.core) S.core = message.core;
+        if (S.core && S.core.ready && ui.view === "music" && !ui.musicPlatforms.length) { PW.askPlatforms(); PW.askLists(); }
         if ((ui.view === "video" || (ui.view === "ai" && ui.aiSubTab === "video-source")) && PW.ensureVideoInit) PW.ensureVideoInit();
         if ((ui.view === "reader" || (ui.view === "ai" && ui.aiSubTab === "reader-source")) && PW.ensureReaderInit) PW.ensureReaderInit();
       }
@@ -801,6 +802,7 @@
       else if (message.type === "openDesktopWidgetsTab") { ui.view = "desktop"; ui.desktopSubTab = "widgets"; renderAll(); }
       else if (message.type === "openVideoTab") { ui.view = "video"; renderAll(); if (PW.ensureVideoInit) PW.ensureVideoInit(); }
       else if (message.type === "openReaderTab") { ui.view = "reader"; renderAll(); if (PW.ensureReaderInit) PW.ensureReaderInit(); }
+      else if (message.type === "openMusicTab") { ui.view = "music"; renderAll(); if (!ui.musicPlatforms.length) PW.askPlatforms(); PW.askLists(); }
       else if (message.type === "toast") toast(message.text, message.level);
     });
     send({ cmd: "ready" });

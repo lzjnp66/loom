@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
@@ -177,6 +178,10 @@ namespace PenguinWall
         private bool _pageReady;
         private bool _forceClosing;
         private bool _disposed;
+        public bool WebViewSuspend = true;
+        private int _suspendGen;
+        private bool _isSuspended;
+        private bool _hostVisible;
         private IntPtr _chromeHost;
         private DispatcherTimer _hostPatchTimer;
         private int _hostPatchAttempts;
@@ -243,6 +248,7 @@ namespace PenguinWall
             SizeChanged += delegate { ScheduleSaveBounds(); if (_ready) ScheduleHostPatch(); };
             MouseEnter += delegate { _pointerInside = true; UpdateEffectiveOpacity(); };
             MouseLeave += delegate { _pointerInside = false; UpdateEffectiveOpacity(); };
+            IsVisibleChanged += delegate { if (IsVisible) _hostVisible = true; };
             if (!skipWebView) Loaded += delegate { InitializeWebView(); };
             Closing += OnWindowClosing;
             Closed += delegate { CleanupWeb(); };
@@ -329,6 +335,7 @@ namespace PenguinWall
                 if (_disposed) return;
 
                 CoreWebView2 core = _web.CoreWebView2;
+                try { core.IsMuted = true; } catch (Exception) { }
                 CoreWebView2Settings settings = core.Settings;
                 settings.AreDefaultContextMenusEnabled = false;
                 settings.AreDevToolsEnabled = false;
@@ -573,13 +580,19 @@ namespace PenguinWall
 
         public void HideForBoss()
         {
+            _hostVisible = false;
+            int gen = ++_suspendGen;
             try { Hide(); }
             catch (Exception) { }
+            if (!_skipWebView && WebViewSuspend && _ready && !_disposed) ScheduleSuspendAsync(gen);
         }
 
         public void ShowFromBoss()
         {
             if (_disposed) return;
+            _hostVisible = true;
+            _suspendGen++;
+            ResumeIfSuspended();
             try
             {
                 Show();
@@ -589,9 +602,69 @@ namespace PenguinWall
             catch (Exception) { }
         }
 
+        private async void ScheduleSuspendAsync(int gen)
+        {
+            try
+            {
+                await Task.Delay(400);
+                if (_disposed || _hostVisible || !_ready || !WebViewSuspend || gen != _suspendGen) return;
+                CoreWebView2 core = _web != null ? _web.CoreWebView2 : null;
+                if (core == null) return;
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low; }
+                catch (Exception) { }
+                bool ok = await core.TrySuspendAsync();
+                if (!ok && !_disposed && !_hostVisible && WebViewSuspend && gen == _suspendGen)
+                {
+                    WebViewSuspendHelper.SetCompositionVisible(_web, false);
+                    await Task.Delay(150);
+                    if (_disposed || _hostVisible || !WebViewSuspend || gen != _suspendGen)
+                    {
+                        if (!_disposed) WebViewSuspendHelper.SetCompositionVisible(_web, true);
+                        return;
+                    }
+                    ok = await core.TrySuspendAsync();
+                }
+                if (_disposed || _hostVisible || !WebViewSuspend || gen != _suspendGen)
+                {
+                    if (!_disposed)
+                    {
+                        WebViewSuspendHelper.SetCompositionVisible(_web, true);
+                        if (ok) ResumeIfSuspended();
+                    }
+                    return;
+                }
+                _isSuspended = ok;
+                Log.Write("reader-float: suspended (trySuspend=" + ok + ")");
+            }
+            catch (Exception ex)
+            {
+                if (!_disposed) WebViewSuspendHelper.SetCompositionVisible(_web, true);
+                Log.Write("reader-float: suspend failed: " + ex.Message);
+            }
+        }
+
+        private void ResumeIfSuspended()
+        {
+            if (_web == null) return;
+            CoreWebView2 core = null;
+            try { core = _web.CoreWebView2; }
+            catch (Exception) { }
+            bool wasSuspended = _isSuspended || (core != null && core.IsSuspended);
+            _isSuspended = false;
+            if (core != null && wasSuspended)
+            {
+                try { core.Resume(); }
+                catch (Exception ex) { Log.Write("reader-float: resume failed: " + ex.Message); }
+                try { core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal; }
+                catch (Exception) { }
+            }
+            WebViewSuspendHelper.SetCompositionVisible(_web, true);
+        }
+
         private void PushToPage()
         {
             if (_skipWebView || _disposed || !_ready || !_pageReady || _web == null || _web.CoreWebView2 == null) return;
+            if (!_hostVisible && _isSuspended) return;
             Dictionary<string, object> payload = new Dictionary<string, object>();
             payload["type"] = "initOrUpdate";
             payload["active"] = _snap.Active;
@@ -618,8 +691,11 @@ namespace PenguinWall
             if (_forceClosing) return;
             e.Cancel = true;
             SaveBounds();
+            _hostVisible = false;
+            int gen = ++_suspendGen;
             try { Hide(); }
             catch (Exception) { }
+            if (!_skipWebView && WebViewSuspend && _ready && !_disposed) ScheduleSuspendAsync(gen);
             if (ClosedByUser != null) ClosedByUser();
         }
 
@@ -636,6 +712,7 @@ namespace PenguinWall
         {
             if (_disposed) return;
             _disposed = true;
+            _suspendGen++;
             _saveTimer.Stop();
             if (_hostPatchTimer != null) _hostPatchTimer.Stop();
             try { if (_web != null) _web.Dispose(); }

@@ -17,6 +17,7 @@ namespace PenguinWall
         private VideoMiniWindow _videoMiniWindow;
         private VideoPlaybackSpec _videoSpec;
         private bool _panelVideoPlaying;
+        private bool _videoEpisodeSwitching;
         private bool _isWebFullScreen;
         private bool _hostFullScreenOwned;
         private System.Windows.WindowState _preFullscreenState;
@@ -51,8 +52,17 @@ namespace PenguinWall
             {
                 _engine.Core.ReadyChanged += delegate
                 {
-                    if (Dispatcher.CheckAccess()) SendCoreInfo();
-                    else Dispatcher.BeginInvoke(new Action(SendCoreInfo));
+                    Action onReady = delegate
+                    {
+                        SendCoreInfo();
+                        if (!_panelDormant)
+                        {
+                            SendMusicState();
+                            SendLxPatch();
+                        }
+                    };
+                    if (Dispatcher.CheckAccess()) onReady();
+                    else Dispatcher.BeginInvoke(onReady);
                 };
             }
             _engine.VideoCastExitedExternally += delegate
@@ -380,6 +390,7 @@ namespace PenguinWall
             switch (action)
             {
                 case "getCoreInfo":
+                    _engine.EnsureCoreStarted("video");
                     SendCoreInfo();
                     return;
 
@@ -442,6 +453,10 @@ namespace PenguinWall
 
                 case "updateCastEpisode":
                     UpdateDetachedEpisode(message);
+                    return;
+
+                case "switchingEpisode":
+                    BeginDetachedEpisodeSwitch(Str(message, "episodeName"), Int(message, "episodeIndex"), Num(message, "currentTime"));
                     return;
 
                 case "updateOverlays":
@@ -784,6 +799,7 @@ namespace PenguinWall
                 _videoSpec.Volume = _videoMiniWindow.Volume;
                 _videoSpec.Muted = _videoMiniWindow.Muted;
             }
+            _videoEpisodeSwitching = false;
             CloseMiniWindowOnly();
             if (_videoDetachedMode == VideoDetachedMode.Mini)
                 _videoDetachedMode = VideoDetachedMode.None;
@@ -792,6 +808,7 @@ namespace PenguinWall
             SyncVideoLinkage();
             if (!quiet) SendRestoreToPanel();
             SendSettingsPatch();
+            SyncPanelActivity();
             Log.Write("video: mini window closed (" + (reason ?? "user") + ")");
         }
 
@@ -836,6 +853,7 @@ namespace PenguinWall
                 _videoSpec.Volume = active.Volume;
                 _videoSpec.Muted = active.Muted;
             }
+            _videoEpisodeSwitching = false;
             _engine.StopVideoCast(reason);
             if (_videoDetachedMode == VideoDetachedMode.Cast)
                 _videoDetachedMode = VideoDetachedMode.None;
@@ -843,24 +861,58 @@ namespace PenguinWall
             SyncVideoLinkage();
             if (!quiet) SendRestoreToPanel();
             SendSettingsPatch();
+            SyncPanelActivity();
         }
 
         private void HandleExternalCastExit()
         {
             if (_videoDetachedMode != VideoDetachedMode.Cast) return;
+            _videoEpisodeSwitching = false;
             _videoDetachedMode = VideoDetachedMode.None;
             ApplyVideoMusicExclusion(false);
             SyncVideoLinkage();
             SendRestoreToPanel();
             SendSettingsPatch();
+            SyncPanelActivity();
+        }
+
+        private void BeginDetachedEpisodeSwitch(string epName, int epIndex, double startSec)
+        {
+            if (_videoDetachedMode == VideoDetachedMode.None) return;
+            _videoEpisodeSwitching = true;
+            if (_videoSpec == null) _videoSpec = new VideoPlaybackSpec();
+            _videoSpec.CurrentTime = Math.Max(0.0, startSec);
+            _videoSpec.Duration = 0.0;
+            if (!string.IsNullOrEmpty(epName)) _videoSpec.EpisodeName = epName;
+            if (epIndex >= 0) _videoSpec.EpisodeIndex = epIndex;
+            SendCommandToDetached("prepareSwitch", null);
+            SyncVideoLinkage();
+            if (_engine != null && _engine.DynamicIsland != null && _engine.DynamicIsland.Enabled)
+            {
+                _engine.DynamicIsland.OnVideoProgress(_videoSpec.CurrentTime * 1000.0, 0.0, false);
+            }
         }
 
         private void UpdateDetachedEpisode(Dictionary<string, object> message)
         {
             if (_videoDetachedMode == VideoDetachedMode.None) return;
-            VideoPlaybackSpec spec = ParsePlaybackSpec(
-                message.ContainsKey("spec") ? message["spec"] as Dictionary<string, object> : message,
-                _videoSpec);
+            _videoEpisodeSwitching = false;
+            Dictionary<string, object> raw = message.ContainsKey("spec")
+                ? message["spec"] as Dictionary<string, object>
+                : message;
+            VideoPlaybackSpec prev = _videoSpec;
+            VideoPlaybackSpec spec = ParsePlaybackSpec(raw, _videoSpec);
+            bool changedEpisode = prev == null
+                || !string.Equals(prev.ProxyUrl, spec.ProxyUrl, StringComparison.Ordinal)
+                || !string.Equals(prev.SessionId, spec.SessionId, StringComparison.Ordinal)
+                || prev.EpisodeIndex != spec.EpisodeIndex
+                || !string.Equals(prev.EpisodeName, spec.EpisodeName, StringComparison.Ordinal);
+            if (raw == null || !raw.ContainsKey("currentTime")) spec.CurrentTime = 0.0;
+            if (raw == null || !raw.ContainsKey("duration") || changedEpisode)
+            {
+                double rawDur = raw != null && raw.ContainsKey("duration") ? Num(raw, "duration") : 0.0;
+                spec.Duration = (!changedEpisode && rawDur > 0.0) ? rawDur : 0.0;
+            }
             spec.Motion = _engine.UiMotion;
             spec.CastAllowed = _engine.Config.GetBool("video_cast_enabled", true);
             _videoSpec = spec;
@@ -870,6 +922,10 @@ namespace PenguinWall
                 _videoMiniWindow.LoadSpec(spec);
             ApplyVideoMusicExclusion(!spec.Paused);
             SyncVideoLinkage();
+            if (_engine != null && _engine.DynamicIsland != null && _engine.DynamicIsland.Enabled)
+            {
+                _engine.DynamicIsland.OnVideoProgress(spec.CurrentTime * 1000.0, spec.Duration * 1000.0, !spec.Paused);
+            }
         }
 
         private void UpdateDetachedOverlays(Dictionary<string, object> message)
@@ -917,7 +973,7 @@ namespace PenguinWall
 
         private void OnDetachedVideoStateReported(VideoDetachedMode mode, Dictionary<string, object> msg)
         {
-            if (_videoDetachedMode != mode || msg == null) return;
+            if (_videoDetachedMode != mode || msg == null || _videoEpisodeSwitching) return;
             bool prevPaused = _videoSpec == null || _videoSpec.Paused;
             bool prevDm = _videoSpec == null || _videoSpec.DmOn;
             if (_videoSpec == null) _videoSpec = new VideoPlaybackSpec();
@@ -976,12 +1032,21 @@ namespace PenguinWall
 
         public void NextVideoEpisode(string origin)
         {
+            if (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null
+                && (_videoSpec.EpisodeCount <= 0 || _videoSpec.EpisodeIndex + 1 < _videoSpec.EpisodeCount))
+            {
+                BeginDetachedEpisodeSwitch(null, -1, 0.0);
+            }
             SendVideoRemote("nextEpisode", null);
             Log.Write("video: " + origin + " next episode");
         }
 
         public void PreviousVideoEpisode(string origin)
         {
+            if (_videoDetachedMode != VideoDetachedMode.None && _videoSpec != null && _videoSpec.EpisodeIndex > 0)
+            {
+                BeginDetachedEpisodeSwitch(null, -1, 0.0);
+            }
             SendVideoRemote("prevEpisode", null);
             Log.Write("video: " + origin + " previous episode");
         }

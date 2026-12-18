@@ -190,10 +190,12 @@ namespace PenguinWall
                     break;
 
                 case "music":
+                    _engine.EnsureCoreStarted("music");
                     MusicCommand(message);
                     break;
 
                 case "musicAccount":
+                    _engine.EnsureCoreStarted("music-account");
                     MusicAccountCommand(message);
                     break;
 
@@ -255,18 +257,22 @@ namespace PenguinWall
                     break;
 
                 case "lyricExport":
+                    _engine.EnsureCoreStarted("lyric-export");
                     ExportCurrentLyric(Str(message, "format"));
                     break;
 
                 case "lyricManualImport":
+                    _engine.EnsureCoreStarted("lyric-import");
                     ImportManualLyric(Str(message, "path"));
                     break;
 
                 case "lyricManualReset":
+                    _engine.EnsureCoreStarted("lyric-reset");
                     ResetManualLyric();
                     break;
 
                 case "musicDownload":
+                    _engine.EnsureCoreStarted("download");
                     StartAudioDownload(message);
                     break;
 
@@ -308,6 +314,7 @@ namespace PenguinWall
                     break;
 
                 case "libraryRegenerate":
+                    _engine.EnsureCoreStarted("llm");
                     // 和「生成并应用」一样：按下去这一刻格子里的接口/模型/密钥就是想要的（M19）。
                     if (message.ContainsKey("provider") || message.ContainsKey("base")
                         || message.ContainsKey("model") || message.ContainsKey("key")
@@ -331,10 +338,12 @@ namespace PenguinWall
                     break;
 
                 case "lyricAi":
+                    _engine.EnsureCoreStarted("llm");
                     SaveLlmConfig(message, true);
                     break;
 
                 case "lyricMoodTemplate":
+                    _engine.EnsureCoreStarted("llm");
                     GenerateMoodTemplateAnimation(Str(message, "songName"), Str(message, "songSinger"));
                     break;
 
@@ -366,6 +375,7 @@ namespace PenguinWall
                     break;
 
                 case "llmModels":
+                    _engine.EnsureCoreStarted("llm");
                     if (message.ContainsKey("provider") || message.ContainsKey("base")
                         || message.ContainsKey("model") || message.ContainsKey("moodModel")
                         || message.ContainsKey("key"))
@@ -374,6 +384,7 @@ namespace PenguinWall
                     break;
 
                 case "llmTest":
+                    _engine.EnsureCoreStarted("llm");
                     if (message.ContainsKey("provider") || message.ContainsKey("base")
                         || message.ContainsKey("model") || message.ContainsKey("moodModel")
                         || message.ContainsKey("key"))
@@ -758,6 +769,10 @@ namespace PenguinWall
                     break;
                 }
 
+                case "coreLazy":
+                    _engine.SetCoreLazy(Bool(message, "value"));
+                    break;
+
                 case "musicAccountEnabled":
                 {
                     bool on = Bool(message, "value");
@@ -766,7 +781,8 @@ namespace PenguinWall
                     if (!on)
                     {
                         ResetAllAccountSyncStates();
-                        ClearAllSidecarAccountSessionsAsync(_engine.Core);
+                        if (_engine.Core != null && _engine.Core.Ready)
+                            ClearAllSidecarAccountSessionsAsync(_engine.Core);
                     }
                     Log.Write("music-account: enabled -> " + (on ? "1" : "0"));
                     Toast(on ? "已开启官方账号直连" : "已关闭官方账号直连（不发起账号网络请求）", "info");

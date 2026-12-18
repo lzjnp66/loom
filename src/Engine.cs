@@ -59,6 +59,7 @@ namespace PenguinWall
         private VideoPlaybackSpec _videoCastSpec;
         private VideoCastWallpaper _videoCastSource;
         private bool _videoSuppressLyrics;
+        private readonly object _readerBridgeGate = new object();
 
         public event Action LyricDocChanged;
         public event Action VideoCastExitedExternally;
@@ -84,6 +85,7 @@ namespace PenguinWall
             PauseOnMaximized = config.GetBool("pause_maximized", false);
             PauseStopsMusic = config.GetBool("pause_stops_music", false);
             WebViewSuspend = config.GetBool("webview_suspend", true);
+            CoreLazy = config.GetBool("core_lazy", true);
             MediaFreezeWatchdog = config.GetBool("media_freeze_watchdog", true);
             LyricInjectOnDemand = config.GetBool("lyric_inject_on_demand", true);
             VideoPreferPage = NormalizePreferPage("video_prefer_page", config.Get("video_prefer_page", "auto"));
@@ -338,6 +340,7 @@ namespace PenguinWall
         public bool PauseOnMaximized;
         public bool PauseStopsMusic { get; private set; }
         public bool WebViewSuspend { get; private set; }
+        public bool CoreLazy { get; private set; }
         public bool MediaFreezeWatchdog { get; private set; }
         public bool LyricInjectOnDemand { get; private set; }
         public string VideoPreferPage { get; private set; }
@@ -691,8 +694,21 @@ namespace PenguinWall
                 Core.ReaderTtsHttp = (Config.Get("reader_tts_http", "") ?? "").Trim();
                 Core.RhythmEnabled = Rhythm != null && Rhythm.Enabled;
                 Core.CoreProxy = (Config.Get("core_proxy", "system") ?? "system").Trim();
-                SyncReaderBridgeForCore();
-                Core.Start();
+                Core.BeforeStart = delegate { SyncReaderBridgeForCore(); };
+                bool startNow = !CoreLazy
+                    || !string.IsNullOrEmpty(Options.Music)
+                    || !string.IsNullOrEmpty(Options.MusicLx)
+                    || !string.IsNullOrEmpty(Options.EvalFile)
+                    || (Rhythm != null && Rhythm.Enabled);
+                if (startNow)
+                {
+                    Core.EnsureStarted("startup");
+                }
+                else
+                {
+                    Core.MarkStandby();
+                    Log.Write("core: lazy standby (starts on demand; core_lazy=1)");
+                }
             }
             Audio.Attach(Core);
 
@@ -1176,7 +1192,7 @@ namespace PenguinWall
                     {
                         return !UserPaused && !_suspended && Native.NotificationState() != Native.QUNS_NOT_PRESENT;
                     };
-                    if (Rhythm != null && Rhythm.Enabled && hasRhythmCap)
+                    if (Rhythm != null && hasRhythmCap)
                     {
                         web.RhythmBridgeEnabled = true;
                         web.RhythmMessage = Rhythm.OnPageMessage;
@@ -1215,6 +1231,7 @@ namespace PenguinWall
             WallpaperPlayback playback = GetWallpaperPlayback(CurrentId);
             foreach (Surface surface in _surfaces) surface.SetPlaybackRate(playback.Speed);
             SyncWallpaperAudio("apply");
+            if (Rhythm != null) Rhythm.NotifyWallpaperChanged();
         }
 
         // ---------------------------------------------------------------- §3.1 倍速与受控音量
@@ -2919,27 +2936,49 @@ namespace PenguinWall
             if (Changed != null) Changed();
         }
 
+        public void SetCoreLazy(bool lazy)
+        {
+            if (CoreLazy == lazy) return;
+            CoreLazy = lazy;
+            Config.Set("core_lazy", lazy);
+            Config.Save();
+            Log.Write("engine: perf core_lazy=" + (lazy ? "1" : "0"));
+            if (!lazy) EnsureCoreStarted("setting");
+            Changed();
+        }
+
+        public void EnsureCoreStarted(string reason)
+        {
+            if (_disposed || Core == null) return;
+            Core.EnsureStarted(reason);
+        }
+
         public void SyncReaderBridgeForCore()
         {
             if (_disposed || Core == null) return;
-            if (Core.ReaderEnabled || Core.VideoEnabled)
+            if (Core.LazyStandby) return;
+            lock (_readerBridgeGate)
             {
-                if (ReaderBridge == null)
+                if (_disposed || Core == null) return;
+                if (Core.ReaderEnabled || Core.VideoEnabled)
                 {
-                    ReaderBridge = new ReaderWebViewBridge(_dispatcher);
-                    ReaderBridge.Start();
+                    if (ReaderBridge == null)
+                    {
+                        ReaderBridge = new ReaderWebViewBridge(_dispatcher);
+                        ReaderBridge.Start();
+                    }
+                    Core.WebViewFetchUrl = ReaderBridge.EndpointUrl;
+                    Core.WebViewFetchToken = ReaderBridge.Token;
                 }
-                Core.WebViewFetchUrl = ReaderBridge.EndpointUrl;
-                Core.WebViewFetchToken = ReaderBridge.Token;
-            }
-            else
-            {
-                Core.WebViewFetchUrl = "";
-                Core.WebViewFetchToken = "";
-                if (ReaderBridge != null)
+                else
                 {
-                    ReaderBridge.Dispose();
-                    ReaderBridge = null;
+                    Core.WebViewFetchUrl = "";
+                    Core.WebViewFetchToken = "";
+                    if (ReaderBridge != null)
+                    {
+                        ReaderBridge.Dispose();
+                        ReaderBridge = null;
+                    }
                 }
             }
         }
@@ -2968,10 +3007,13 @@ namespace PenguinWall
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();
             if (Core != null) Core.Dispose();
-            if (ReaderBridge != null)
+            lock (_readerBridgeGate)
             {
-                ReaderBridge.Dispose();
-                ReaderBridge = null;
+                if (ReaderBridge != null)
+                {
+                    ReaderBridge.Dispose();
+                    ReaderBridge = null;
+                }
             }
             if (Music != null) Music.Dispose();
             // 退出前先把歌词画布清空：注入式歌词是画在壁纸页面上的，进程一走没人重绘，

@@ -216,6 +216,7 @@ namespace PenguinWall
             settings["wallpaperAudioEnabled"] = _engine.WallpaperAudioEnabled;
             settings["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
             settings["videoThumbs"] = _engine.VideoThumbsEnabled;
+            settings["coreLazy"] = _engine.CoreLazy;
             settings["libraryWatch"] = _engine.LibraryWatchEnabled;
             settings["dragDropImport"] = _engine.Config.GetBool("drag_drop_import", true);
             settings["musicAccount"] = MusicAccountPayload();
@@ -315,6 +316,8 @@ namespace PenguinWall
             Dictionary<string, object> info = new Dictionary<string, object>();
             CoreSidecar core = _engine.Core;
             info["ready"] = core != null && core.Ready;
+            info["status"] = core != null ? (core.Status ?? "off") : "off";
+            info["lazy"] = _engine.CoreLazy;
             info["baseUrl"] = core != null ? (core.BaseUrl ?? "") : "";
             info["token"] = core != null ? (core.Token ?? "") : "";
             info["videoSourcesFolder"] = CoreSidecar.VideoSourcesFolder;

@@ -372,6 +372,7 @@ namespace PenguinWall
             switch (action)
             {
                 case "getCoreInfo":
+                    _engine.EnsureCoreStarted("reader");
                     SendCoreInfo();
                     return;
 
@@ -631,6 +632,7 @@ namespace PenguinWall
         {
             if (_readerFloat != null) return _readerFloat;
             _readerFloat = new ReaderFloatWindow(_engine.Config, false);
+            _readerFloat.WebViewSuspend = _engine.WebViewSuspend;
             _readerFloat.ActionRequested += OnReaderFloatAction;
             _readerFloat.ClosedByUser += delegate
             {

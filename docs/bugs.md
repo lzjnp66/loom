@@ -10,23 +10,22 @@
 
 | 编号 | 模块 | 现象描述 | 预期行为 | 发现日期 | 状态 |
 |---|---|---|---|---|---|
-| **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🔴 待修复 |
+| **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🟡 已修待实测 |
 | **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏、画面/布局不对，或进入全屏后自动秒退出全屏） | 点击全屏后播放器稳定铺满屏幕（含宿主窗口全屏切换、不自动退出，按 `Esc` 或按钮可正常退出） | 2026-12-14 | 🔴 待修复 |
 | **BUG-021** | §3.5 影视播放器 / 全屏 | 点击影视「全屏」进入全屏时软件直接闪退 | 点击全屏后稳定进入全屏播放且不闪退，按 `Esc` 或按钮可正常退出 | 2026-12-14 | 🔴 待修复 |
 | **BUG-022** | §3.5 影视播放器 / 代理 | 影视播放几分钟会卡死，需稍微拖一下进度条才可以接着播 | 长时间连续播放流畅不断流；遇短网络抖动、广告剔除切点或分片间隙自动恢复，无需人工拖进度条 | 2026-12-15 | 🔴 待修复 |
-| **BUG-023** | 性能 / 内存占用 | 多处创建独立 `CoreWebView2Environment`（白吃 150–300 MB），辅窗隐藏态未休眠，且纯壁纸场景 Node 边车常驻 | 合并共享 WebView2 Environment（隔离场景按需创建、用完释放），隐藏态调用 `TrySuspendAsync()`，纯壁纸不听歌时 Node 边车按需懒启动 | 2026-12-18 | 🔴 待修复 |
-| **BUG-024** | §3.7 音游壁纸交互 | 切到音游壁纸时默认 `rhythm_enabled=0` 且无清晰交互引导，未用内置播放器放歌时看似“假死/无反应” | 面板或壁纸右下角提供“一键开启并进入游玩”引导，未放歌时明确提示“需使用 Loom 内置音乐播放” | 2026-12-18 | 🔴 待修复 |
-| **BUG-025** | §3.4B 灵动岛 × §3.5 桌面投放 | 桌面投放追剧时，灵动岛切换下一集进度条不从头开始；另需排查网页新一集默认暂停是否导致嗅探失败 | 切换下一集后灵动岛进度条正确重置并随新集进度同步；网页默认暂停状态下嗅探仍能稳定捕获媒体流 | 2026-12-18 | 🔴 待修复 |
+| **BUG-023** | 性能 / 内存占用 | 多处创建独立 `CoreWebView2Environment`（白吃 150–300 MB），辅窗隐藏态未休眠，且纯壁纸场景 Node 边车常驻 | 合并共享 WebView2 Environment（隔离场景按需创建、用完释放），隐藏态调用 `TrySuspendAsync()`，纯壁纸不听歌时 Node 边车按需懒启动 | 2026-12-18 | 🟡 已修待实测 |
+| **BUG-024** | §3.7 音游壁纸交互 | 切到音游壁纸时默认 `rhythm_enabled=0` 且无清晰交互引导，未用内置播放器放歌时看似“假死/无反应” | 面板或壁纸右下角提供“一键开启并进入游玩”引导，未放歌时明确提示“需使用 Loom 内置音乐播放” | 2026-12-18 | 🟡 已修待实测 |
+| **BUG-025** | §3.4B 灵动岛 × §3.5 桌面投放 | 桌面投放追剧时，灵动岛切换下一集进度条不从头开始；另需排查网页新一集默认暂停是否导致嗅探失败 | 切换下一集后灵动岛进度条正确重置并随新集进度同步；网页默认暂停状态下嗅探仍能稳定捕获媒体流 | 2026-12-18 | 🟡 已修待实测 |
 
 ---
 
 ## 2. 待修复详情与排查线索
 
 ### BUG-019 · 阅读小说时目录搜索栏打不了字
-- **模块**：§3.6 小说/漫画阅读器（`ui/js/views-reader-page.js`）
+- **模块**：§3.6 小说/漫画阅读器（`ui/js/views-reader-page.js`、`ui/js/views-reader.js`、`ui/reader.css`）
 - **现象**：阅读小说期间打开目录抽屉，点击目录搜索框「筛选章节标题…」无法输入文字。
-- **排查线索**：
-  - `ui/js/views-reader-page.js` `tocDrawerHtml()` 渲染了 `<input class="rd-input" id="rdTocSearch" ...>`，需排查 `input` 事件绑定、每次输入是否触发整页重绘导致失焦/重置 `value`，以及全局快捷键或抽屉焦点/样式拦截问题。
+- **修复进展**：已拆出 `PW.updateReaderTocList()` 仅增量更新 `#rdTocList`、不再整页重绘导致 `#rdTocSearch` 失焦，`.rd-input` 已加 `user-select: text` 并支持 `Esc` 先清空再关闭；已补齐单测（提交 `0698c23`），待真桌面实测后归档。
 
 ### BUG-020 · 看影视剧时点击全屏不对 / 自动秒退出全屏
 - **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / `ui/js/views-video-overlay.js` / `ui/video.css` / `src/MainWindow.cs` / `src/MainWindow.Video.cs`）
@@ -50,28 +49,31 @@
 - **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
 
 ### BUG-023 · 多套 WebView2 进程树与常驻服务内存偏高
-- **模块**：性能 / 内存专项（`src/MainWindow.cs`、`src/Sources.cs`、`src/VideoCastWallpaper.cs`、`src/LyricOverlay.cs`、`src/ReaderFloat.cs`、`src/Core.cs`）
-- **现象**：`MainWindow.cs`、`Sources.cs`、`VideoCastWallpaper.cs` 创建了 3 套独立的 `CoreWebView2Environment`，多拉起多套 Chromium 浏览器 + GPU + 网络进程（额外占用约 150–300 MB 内存）；控制面板隐藏到托盘或歌词/阅读器等辅窗不用时未主动休眠；仅用壁纸不听歌时 Node 边车仍常驻占用约 50 MB 内存。
-- **优化方向**：
-  1. 合并共享 `CoreWebView2Environment`（确实需要隔离的场景才按需创建、用完释放）。
-  2. 控制面板隐藏到托盘、歌词/阅读器等辅窗不用时，主动调用 WebView2 `TrySuspendAsync()` 让渲染进程休眠。
-  3. 只用壁纸不听歌时，支持 Node 边车按需懒启动。
+- **模块**：性能 / 内存专项（`src/Sources.cs`、`src/MainWindow.cs`、`src/VideoCastWallpaper.cs`、`src/LyricOverlay.cs`、`src/ReaderFloat.cs`、`src/Core.cs`、`src/Engine.cs`）
+- **根因**：
+  1. `MainWindow.cs`（`webview2-ui`）、`Sources.cs`（`webview2-data`）与 `VideoCastWallpaper.cs`（`webview2-video`）创建了 3 套独立 `CoreWebView2Environment`，各自拉起 Chromium + GPU + Network 进程树。
+  2. `LyricOverlay.cs`、`ReaderFloat.cs` 与 `VideoCastWallpaper.cs` 隐藏/挂起时未调用 `TrySuspendAsync()` 与 `MemoryUsageTargetLevel = Low`。
+  3. 仅使用壁纸而不听歌/不看小说影视时，`Engine.Start()` 默认同步拉起 `CoreSidecar`（Node.js 常驻约 50 MB）与 `ReaderWebViewBridge`。
+- **修复进展**：
+  1. 全宿主收口为单套共享 `WebWallpaper.Environment()`（移除环境级 `--mute-audio`，改为所有无声辅助 WebView2 显式设置 `CoreWebView2.IsMuted = true`），省去 2 套 Chromium 进程树。
+  2. 为 `LyricOverlayWindow`、`ReaderFloatWindow`（含 `SetCompositionVisible` 控制 `CoreWebView2Controller.IsVisible`）及 `VideoCastWallpaper` 接入 `TrySuspendAsync()` + `MemoryUsageTargetLevel.Low`；退投屏/退小窗后联动 `SyncPanelActivity()`。
+  3. `CoreSidecar` 支持 `core_lazy=1`（默认开）按需懒启动：纯壁纸处于 `standby` 零 Node、零 `ReaderBridge` 监听；切歌/开音乐/音游/影视/阅读/AI/LX 操作时自动 `EnsureStarted()` 并由 `WaitForReady()` 无缝衔接，补齐 `bugs-023-025.test.mjs` 单测，待真桌面实测后归档。
 
 ### BUG-024 · 音游壁纸“假死”交互体验
-- **模块**：§3.7 音游壁纸与宿主引导（`src/RhythmEngine.cs`、`wallpapers/音游-霓虹轨道/index.html`、`wallpapers/音游-歌词律动/index.html`、`ui/`）
-- **现象**：用户切到音游壁纸时，因 `rhythm_enabled` 默认为 `0` 且需要二次进入游玩态，叠加未使用 Loom 内置播放器放歌时无明显提示，导致内测用户误以为音游壁纸无反应或功能损坏。
-- **预期与排查线索**：
-  1. 当 `rhythm_enabled=0` 且切到支持音游的壁纸时，在面板或壁纸右下角提供清晰的**一键开启并进入游玩**引导（而非静态提示）。
-  2. 未播放音乐时明确提示“需使用 Loom 内置音乐播放”，杜绝“以为坏了”的反馈。
+- **模块**：§3.7 音游壁纸与宿主引导（`src/RhythmEngine.cs`、`src/Engine.cs`、`src/Sources.cs`、`src/MainWindow.Rhythm.cs`、`src/DynamicIslandWindow.cs`、`ui/js/views-library.js`、`ui/js/views-desktop-ai.js`、`wallpapers/音游-*/index.html`）
+- **根因**：`rhythm_enabled` 默认为 `0` 时，宿主机既未向支持音游的壁纸挂载轻量状态桥，面板库详情也仅展示跳往设置的灰色按钮，叠加未用内置音乐播放时无提示，导致用户以为壁纸卡死。
+- **修复进展**：
+  1. 保留 `rhythm_enabled=0` 零钩子/零建表红线，为带 `capabilities:["rhythm"]` 的壁纸自动挂载轻量 `RhythmBridgeScript`（支持 `requestEnter` / `requestOpenMusic`），新增 `EnableAndEnterPlayMode()` 一键开启并进入游玩。
+  2. 壁纸端（霓虹轨道 / 歌词律动）右下角升级为可交互引导卡，面板库详情、桌面组件页与灵动岛均提供“一键开启并进入游玩 / 应用并一键开启游玩”按钮，并在未放歌时明确提示“需使用 Loom 内置音乐播放”及一键跳转；已补齐单测，待真桌面实测后归档。
 
 ### BUG-025 · 桌面投放追剧切换下一集灵动岛进度条未归零 & 暂停态嗅探排查
-- **模块**：§3.4B 灵动岛 × §3.5 桌面投放 / 嗅探（`src/VideoCastWallpaper.cs`、`src/DynamicIsland.cs`、`src/DynamicIslandWindow.cs`、`src/VideoSniffer.cs`、`src/MainWindow.Video.cs`）
-- **现象**：
-  1. 桌面投放追剧时，在灵动岛切换下一集后，进度条没有从头开始归零。
-  2. 怀疑此前部分影视网页嗅探失败的原因，可能是网页打开/切换新一集后默认处于暂停状态、未触发播放请求或媒体事件。
-- **排查线索**：
-  - 核查桌面投放切集时灵动岛播放状态快照（`positionMs` / `durationMs`）的重置与推送时机。
-  - 核查 `VideoSniffer.cs` 离屏加载网页嗅探时，对默认暂停（未自动 `play()`）页面的触发与监听逻辑。
+- **模块**：§3.4B 灵动岛 × §3.5 桌面投放 / 嗅探（`ui/js/views-video-player.js`、`src/MainWindow.Video.cs`、`src/VideoSurfacePage.cs`、`src/DynamicIslandWindow.cs`、`src/VideoSniffer.cs`）
+- **根因**：
+  1. 切下一集时，`views-video-player.js` 销毁旧播放器前先重设了 `st.epIndex` 再调 `videoSaveProgressNow`，且新剧集在嗅探等待期间未立即通知宿主清空旧进度，导致 `MainWindow.Video.cs` / `VideoSurfacePage.cs` 与 `DynamicIslandWindow.cs`（`_videoSeekCommitHoldUntilUtc`）沿用上一集的 `currentTime` / `duration`。
+  2. `VideoSniffer.cs` 原探针仅在 `interactive=false` 下注入自动播放与少量按钮选择器，且每 1.2 秒重复 `click()` 会把已触发播放的视频反复点暂停，同时缺少 Shadow DOM 与延迟 `v.load()` 唤醒。
+- **修复进展**：
+  1. 打通 4 层切集归零闭环：`videoPlayEpisode` 先存旧集进度再发 `switchingEpisode` → `MainWindow.Video.cs` 设 `_videoEpisodeSwitching` 屏蔽残余帧并下发 `prepareSwitch` 清空 `VideoSurfacePage`（`resetMedia()`）→ `DynamicIslandWindow.UpdateVideo` 检测切集即刻重置进度条；`UpdateDetachedEpisode` 严格不继承旧集时间/时长。
+  2. 升级 `VideoSniffer.BuildAutoPlayProbeScript`：支持 Shadow DOM 递归扫描、按按钮 `__pwClicked` 单次去抖防反复切换暂停、非验证页在 `interactive=true` 700ms 后自动唤醒暂停态 `<video>`（`preload='auto'` + `v.load()` + `play()`）、覆盖更多国内播放器控件及 `MacPlayer`/`cms_player` 配置，严格守护验证码页零误触；已补齐单测，待真桌面实测后归档。
 
 ---
 

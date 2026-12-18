@@ -683,6 +683,26 @@ namespace PenguinWall
             catch (Exception) { }
         }
 
+        public static void SetCompositionVisible(WebView2CompositionControl view, bool visible)
+        {
+            if (view == null) return;
+            try
+            {
+                FieldInfo baseField = typeof(WebView2CompositionControl).GetField("m_webview2Base",
+                    BindingFlags.Instance | BindingFlags.NonPublic)
+                    ?? view.GetType().GetField("m_webview2Base",
+                    BindingFlags.Instance | BindingFlags.NonPublic);
+                object webBase = baseField == null ? null : baseField.GetValue(view);
+                if (webBase == null) return;
+                PropertyInfo ctrlProp = webBase.GetType().GetProperty("CoreWebView2Controller",
+                    BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                CoreWebView2Controller ctrl = ctrlProp == null
+                    ? null : ctrlProp.GetValue(webBase, null) as CoreWebView2Controller;
+                if (ctrl != null && ctrl.IsVisible != visible) ctrl.IsVisible = visible;
+            }
+            catch (Exception) { }
+        }
+
         public static void BounceVisible(WebView2 view)
         {
             if (view == null) return;
@@ -1383,7 +1403,9 @@ namespace PenguinWall
             if (RhythmBridgeEnabled
                 && (text.IndexOf("\"rhythm-judge\"", StringComparison.Ordinal) >= 0
                     || text.IndexOf("\"rhythm-result\"", StringComparison.Ordinal) >= 0
-                    || text.IndexOf("\"rhythm-exit\"", StringComparison.Ordinal) >= 0))
+                    || text.IndexOf("\"rhythm-exit\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-enter\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-open-music\"", StringComparison.Ordinal) >= 0))
             {
                 try
                 {
@@ -1438,7 +1460,7 @@ namespace PenguinWall
 
         internal static Task<CoreWebView2Environment> Environment()
         {
-            if (_environment == null)
+            if (_environment == null || _environment.IsFaulted || _environment.IsCanceled)
             {
                 string data = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "webview2-data");
                 CoreWebView2EnvironmentOptions options = new CoreWebView2EnvironmentOptions(
@@ -1447,8 +1469,7 @@ namespace PenguinWall
                     " --disable-backgrounding-occluded-windows" +
                     " --disable-renderer-backgrounding" +
                     " --disable-background-timer-throttling" +
-                    " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization" +
-                    (AllowWallpaperAudio ? "" : " --mute-audio"));
+                    " --disable-features=CalculateNativeWinOcclusion,BackgroundVideoTrackOptimization");
                 _environment = CoreWebView2Environment.CreateAsync(CoreSidecar.FindBundledWebView2(), data, options);
             }
             return _environment;
@@ -2272,7 +2293,7 @@ namespace PenguinWall
         private const string RhythmBridgeScript = @"
 (function () {
   if (window.penguinRhythm) return;
-  var state = { active: false, stageMode: 'desktop', offsetMs: 0, keys: ['D','F','J','K'] };
+  var state = { enabled: false, active: false, musicPlaying: false, hasTrack: false, stageMode: 'desktop', offsetMs: 0, hotkey: 'Alt+R', keys: ['D','F','J','K'] };
   var chart = null;
   var lastClock = null;
   var lastClockPerf = 0;
@@ -2317,7 +2338,9 @@ namespace PenguinWall
     },
     reportJudge: function (data) { post('rhythm-judge', data); },
     reportResult: function (data) { post('rhythm-result', data); },
-    requestExit: function () { post('rhythm-exit', {}); }
+    requestExit: function () { post('rhythm-exit', {}); },
+    requestEnter: function () { post('rhythm-enter', {}); },
+    requestOpenMusic: function () { post('rhythm-open-music', {}); }
   };
 
   window.penguinRhythm = api;
