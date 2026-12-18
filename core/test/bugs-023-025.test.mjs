@@ -502,6 +502,224 @@ test('BUG-025 (part 2): VideoSniffer auto-play probe kicks default-paused & Shad
   assert.ok(resCap.posted.some((p) => p.__pwSniffChallenge));
 });
 
+test('BUG-025 (part 3): CDP trusted click coords, toggle buttons, SVG, buffering, cross-origin iframe & verify guards', () => {
+  const snifferCs = read('src/VideoSniffer.cs');
+
+  function extractSniffJs(interactive) {
+    const snippetStart = snifferCs.indexOf('string interFlag = interactive ? "true" : "false";');
+    assert.ok(snippetStart >= 0);
+    const snippet = snifferCs.slice(snippetStart, snifferCs.indexOf('private static string BuildCdpMouseEventParams', snippetStart));
+    const lines = snippet.split(/\r?\n/);
+    const jsPieces = [];
+    for (const ln of lines) {
+      const m = /(?:return\s+|^\s*\+\s*)"([\s\S]*)"(?:\s*;)?\s*$/.exec(ln);
+      if (m) {
+        const piece = m[1].replace('" + interFlag + "', interactive ? 'true' : 'false');
+        jsPieces.push(JSON.parse('"' + piece + '"'));
+      }
+    }
+    return jsPieces.join('');
+  }
+
+  function runProbeHarness(opts) {
+    const posted = [];
+    const parentPosted = [];
+    const listeners = {};
+    const timers = [];
+    let fakeNow = 20000;
+
+    class FakeDate extends Date {
+      constructor(...a) { super(...(a.length ? a : [fakeNow])); }
+      static now() { return fakeNow; }
+    }
+
+    const doc = {
+      readyState: 'complete',
+      title: opts.title || '在线播放',
+      getElementById: (id) => (opts.byId && opts.byId[id]) || null,
+      querySelector: (sel) => (opts.qs ? opts.qs(sel) : null),
+      querySelectorAll: (sel) => (opts.qsa ? opts.qsa(sel) : []),
+      elementFromPoint: opts.elementFromPoint || null,
+      addEventListener() {},
+    };
+
+    const sandbox = {
+      Date: FakeDate,
+      String, Number, Object, Array, JSON, RegExp, Promise, Math, isFinite, parseFloat, unescape, atob,
+      innerWidth: opts.innerWidth || 1280,
+      innerHeight: opts.innerHeight || 720,
+      location: { href: opts.href || 'https://v.example.com/play/1.html' },
+      document: doc,
+      getComputedStyle: opts.getComputedStyle || (() => ({ display: 'block', visibility: 'visible', opacity: '1', borderLeftWidth: '0px', paddingLeft: '0px', borderTopWidth: '0px', paddingTop: '0px' })),
+      window: null,
+      top: null,
+      parent: null,
+      setTimeout(fn) { timers.push(fn); return 1; },
+      setInterval(fn) { timers.push(fn); return 1; },
+      addEventListener(ev, fn) { listeners[ev] = listeners[ev] || []; listeners[ev].push(fn); },
+      chrome: { webview: { postMessage: (s) => posted.push(JSON.parse(s)) } },
+    };
+    sandbox.window = sandbox;
+    sandbox.top = opts.isIframe ? { postMessage: (msg) => parentPosted.push({ target: 'top', msg }) } : sandbox;
+    sandbox.parent = opts.isIframe ? { postMessage: (msg) => parentPosted.push({ target: 'parent', msg }) } : sandbox;
+
+    vm.runInNewContext(extractSniffJs(!!opts.interactive), sandbox);
+    return {
+      posted,
+      parentPosted,
+      listeners,
+      tick(advanceMs = 0) {
+        fakeNow += advanceMs;
+        if (timers[1]) timers[1]();
+        else if (timers[0]) timers[0]();
+      },
+    };
+  }
+
+  // 1. Visible play/pause toggle button (title="播放/暂停") & <svg> without .click() emit single __pwSniffClick at center
+  const toggleBtn = {
+    tagName: 'DIV',
+    className: 'vjs-play-control vjs-paused',
+    getAttribute: (k) => (k === 'title' ? '播放/暂停' : k === 'class' ? 'vjs-play-control vjs-paused' : ''),
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 600, top: 320, right: 680, bottom: 400, width: 80, height: 80 }),
+  };
+  const svgBtn = {
+    tagName: 'svg',
+    className: { baseVal: 'play-icon' },
+    getAttribute: (k) => (k === 'class' ? 'play-icon' : ''),
+    closest: () => null,
+    getBoundingClientRect: () => ({ left: 100, top: 100, right: 140, bottom: 140, width: 40, height: 40 }),
+  };
+  const h1 = runProbeHarness({
+    interactive: true,
+    qsa: (sel) => (sel.includes('play-pause') || sel.includes('play-icon') ? [toggleBtn, svgBtn] : []),
+  });
+  h1.tick(800); // past 700ms interactive grace
+  h1.tick(200); // within 1800ms cooldown -> must NOT fire second click
+  const clicks1 = h1.posted.filter((p) => p.__pwSniffClick);
+  assert.equal(clicks1.length, 1, 'must emit exactly one trusted click within cooldown');
+  assert.deepEqual(clicks1[0].__pwSniffClick, { x: 640, y: 360, reason: 'play-btn' });
+
+  // 2. Buffering video (paused: false, readyState: 0) sets hasPlaying=true -> zero click emission
+  const bufferingVid = {
+    tagName: 'VIDEO',
+    paused: false,
+    ended: false,
+    readyState: 0,
+    currentSrc: '',
+    src: '',
+    addEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 800, bottom: 450, width: 800, height: 450 }),
+  };
+  const h2 = runProbeHarness({
+    interactive: false,
+    qsa: (sel) => (sel === 'video' ? [bufferingVid] : sel.includes('play-icon') ? [toggleBtn] : []),
+  });
+  h2.tick(1500);
+  assert.equal(h2.posted.filter((p) => p.__pwSniffClick).length, 0, 'buffering video must prevent toggle clicks');
+
+  // 3. Paused video with NO matching play button (sibling center overlay) triggers Stage 2 video-center click after 1400ms
+  const pausedOverlayVid = {
+    tagName: 'VIDEO',
+    paused: true,
+    ended: false,
+    readyState: 0,
+    preload: 'none',
+    currentSrc: '',
+    src: '',
+    addEventListener() {},
+    querySelectorAll: () => [],
+    querySelector: () => null,
+    play: () => Promise.resolve(),
+    getBoundingClientRect: () => ({ left: 100, top: 80, right: 900, bottom: 520, width: 800, height: 440 }),
+  };
+  const h3 = runProbeHarness({
+    interactive: false,
+    qsa: (sel) => (sel === 'video' ? [pausedOverlayVid] : []),
+  });
+  h3.tick(500);
+  assert.equal(h3.posted.filter((p) => p.__pwSniffClick).length, 0, 'Stage 2 waits for >= 1400ms');
+  h3.tick(1000); // 1500ms total
+  const clicks3 = h3.posted.filter((p) => p.__pwSniffClick);
+  assert.equal(clicks3.length, 1);
+  assert.deepEqual(clicks3[0].__pwSniffClick, { x: 500, y: 300, reason: 'video-center' });
+
+  // 4. Cross-origin iframe sends __pwSniffClickReq; parent translates iframe rect + border/padding -> top __pwSniffClick
+  const fakeFrameWin = { marker: 'child' };
+  const playerIframe = {
+    id: 'playframe',
+    className: 'player-iframe',
+    contentWindow: fakeFrameWin,
+    getAttribute: (k) => (k === 'src' ? 'https://player.other.test/embed/1' : null),
+    getBoundingClientRect: () => ({ left: 200, top: 100, right: 1000, bottom: 600, width: 800, height: 500 }),
+  };
+  const h4Child = runProbeHarness({
+    interactive: false,
+    isIframe: true,
+    qsa: (sel) => (sel.includes('play-icon') ? [svgBtn] : []),
+  });
+  h4Child.tick(500);
+  assert.equal(h4Child.parentPosted.length, 1);
+  const reqMsg = h4Child.parentPosted[0].msg;
+  assert.equal(reqMsg.__pwSniffClickReq, 1);
+  assert.equal(reqMsg.x, 120);
+  assert.equal(reqMsg.y, 120);
+
+  const h4Top = runProbeHarness({
+    interactive: false,
+    qsa: (sel) => (sel === 'iframe' ? [playerIframe] : []),
+    getComputedStyle: () => ({
+      display: 'block', visibility: 'visible', opacity: '1',
+      borderLeftWidth: '5px', paddingLeft: '10px',
+      borderTopWidth: '2px', paddingTop: '8px',
+    }),
+  });
+  for (const fn of (h4Top.listeners.message || [])) {
+    fn({ source: fakeFrameWin, data: reqMsg });
+  }
+  const clicks4 = h4Top.posted.filter((p) => p.__pwSniffClick);
+  assert.equal(clicks4.length, 1);
+  assert.deepEqual(clicks4[0].__pwSniffClick, { x: 335, y: 230, reason: 'play-btn' });
+
+  // 5. Hidden display:none [id*="captcha"] with <video> does NOT block auto-click; visible Turnstile blocks everything
+  const hiddenCaptcha = {
+    id: 'comment-captcha',
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 0, height: 0 }),
+  };
+  const h5Normal = runProbeHarness({
+    interactive: false,
+    qsa: (sel) => {
+      if (sel === 'video') return [pausedOverlayVid];
+      if (sel.includes('[id*="captcha"]')) return [hiddenCaptcha];
+      return [];
+    },
+    getComputedStyle: (el) => (el === hiddenCaptcha
+      ? { display: 'none', visibility: 'hidden', opacity: '0' }
+      : { display: 'block', visibility: 'visible', opacity: '1' }),
+  });
+  h5Normal.tick(1500);
+  assert.equal(h5Normal.posted.filter((p) => p.__pwSniffClick).length, 1, 'hidden comment captcha must not block video auto-click');
+  assert.equal(h5Normal.posted.filter((p) => p.__pwSniffChallenge).length, 0);
+
+  const h5Verify = runProbeHarness({
+    interactive: false,
+    qs: (sel) => (sel.includes('turnstile') ? { id: 'cf-turnstile' } : null),
+    qsa: (sel) => (sel === 'video' ? [pausedOverlayVid] : sel.includes('play-icon') ? [toggleBtn] : []),
+  });
+  h5Verify.tick(1600);
+  assert.equal(h5Verify.posted.filter((p) => p.__pwSniffClick).length, 0, 'Turnstile challenge must never emit click');
+  assert.equal(h5Verify.posted.filter((p) => p.__pwSniffChallenge).length, 1);
+
+  // 6. C# CDP static contracts in VideoSniffer.cs
+  assert.ok(snifferCs.includes('Input.dispatchMouseEvent'), 'VideoSniffer.cs must use CDP Input.dispatchMouseEvent');
+  assert.ok(snifferCs.includes('BuildCdpMouseEventParams'), 'VideoSniffer.cs must define BuildCdpMouseEventParams');
+  assert.ok(snifferCs.includes('frame.DOMContentLoaded'), 'VideoSniffer.cs must hook FrameCreated->DOMContentLoaded backup injection');
+  assert.ok(snifferCs.includes('autoClickCount') && snifferCs.includes('IsHumanVerifyTitle(curTitle)'), 'VideoSniffer.cs must enforce click cap & verify guard before CDP click');
+});
+
 test('All modified C# and JS files obey C# 5 syntax & line limits', () => {
   const lineLimits = [
     ['src/MainWindow.cs', 1400],

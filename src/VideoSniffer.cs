@@ -389,7 +389,8 @@ namespace PenguinWall
         {
             string interFlag = interactive ? "true" : "false";
             return "(function(){if(window.__pwSniffInjected)return;window.__pwSniffInjected=true;"
-                + "var sent={};var chlSent=false;var interactive=" + interFlag + ";var startTs=Date.now();"
+                + "var sent={};var chlSent=false;var topVerifyBlocked=false;var interactive=" + interFlag + ";var startTs=Date.now();"
+                + "var lastClickReqTs=0;var clickStage=0;var frameClickCount=0;"
                 + "window.__pwSniffErrs=window.__pwSniffErrs||[];"
                 + "window.addEventListener('error',function(ev){try{"
                 + "var m=ev&&ev.message?String(ev.message):(ev&&ev.target&&(ev.target.src||ev.target.href)?'load fail':'err');"
@@ -403,23 +404,55 @@ namespace PenguinWall
                 + "postTopHost(payload);"
                 + "}"
                 + "}catch(e){}}"
-                + "if(window===window.top){window.addEventListener('message',function(ev){try{var d=ev&&ev.data;if(d&&d.__pwSniffBridge===1&&(d.__pwSniffUrl||d.__pwSniffChallenge))postTopHost(d);}catch(e){}});}"
-                + "function getRefPolicy(v){try{var rp=(v&&v.referrerPolicy)||'';if(!rp){var m=document.querySelector('meta[name=\"referrer\"]');if(m)rp=m.getAttribute('content')||'';}return String(rp||'').trim().toLowerCase();}catch(e){return '';}}"
-                + "function collectAll(root,sel){var out=[];function walk(n){if(!n||!n.querySelectorAll)return;try{var ms=n.querySelectorAll(sel);for(var i=0;i<ms.length;i++)out.push(ms[i]);}catch(e){}try{var all=n.querySelectorAll('*');for(var j=0;j<all.length;j++){if(all[j].shadowRoot)walk(all[j].shadowRoot);}}catch(e){}}walk(root||document);return out;}"
+                + "function hasVisVerifyNode(sel){try{var ns=document.querySelectorAll(sel);for(var i=0;i<ns.length;i++){var n=ns[i];if(!n)continue;try{if(window.getComputedStyle){var st=window.getComputedStyle(n);if(st&&(st.display==='none'||st.visibility==='hidden'))continue;}if(n.getBoundingClientRect){var r=n.getBoundingClientRect();if(r&&r.width>0&&r.height>0)return true;}else{return true;}}catch(e){}}}catch(e){}return false;}"
                 + "function isVerifyPage(){try{"
+                + "if(window===window.top&&topVerifyBlocked)return true;"
                 + "var t=String(document.title||'').trim();"
                 + "if(/(?:人机验证|安全验证|滑块验证|访问验证|Just a moment|Attention Required|Verify you are human|Checking your browser|One more step)/i.test(t))return true;"
-                + "if(document.getElementById('challenge-running')||document.getElementById('challenge-form')||document.querySelector('iframe[src*=\"challenges.cloudflare.com\"],iframe[src*=\"turnstile\"],iframe[src*=\"captcha\"],[class*=\"geetest\"],[id*=\"captcha\"],[class*=\"verify-wrap\"]'))return true;"
+                + "if(document.getElementById('challenge-running')||document.getElementById('challenge-form')||document.querySelector('iframe[src*=\"challenges.cloudflare.com\"],iframe[src*=\"turnstile\"],iframe[src*=\"recaptcha\"],iframe[src*=\"hcaptcha\"],iframe[src*=\"altcha\"],[class*=\"cf-turnstile\"],[class*=\"g-recaptcha\"],[class*=\"h-captcha\"],[class*=\"geetest\"]'))return true;"
+                + "if(hasVisVerifyNode('iframe[src*=\"captcha\"],[id*=\"captcha\"],[class*=\"verify-wrap\"]'))return true;"
+                + "if(document.querySelector('iframe[src*=\"captcha\"]')&&document.querySelectorAll('video').length===0)return true;"
                 + "}catch(e){}return false;}"
+                + "function isVis(el){if(!el)return false;try{if(window.getComputedStyle){var st=window.getComputedStyle(el);if(st&&(st.display==='none'||st.visibility==='hidden'||st.opacity==='0'))return false;}if(el.getBoundingClientRect){var r=el.getBoundingClientRect();if(!r||(typeof r.width==='number'&&r.width<12)||(typeof r.height==='number'&&r.height<12))return false;}}catch(e){}return true;}"
+                + "window.addEventListener('message',function(ev){try{"
+                + "var d=ev&&ev.data;if(!d)return;"
+                + "if(window===window.top&&d.__pwSniffBridge===1&&(d.__pwSniffUrl||d.__pwSniffChallenge)){if(d.__pwSniffChallenge)topVerifyBlocked=true;postTopHost(d);return;}"
+                + "if(d.__pwSniffClickReq===1&&typeof d.x==='number'&&typeof d.y==='number'){if(isVerifyPage())return;"
+                + "var ifs=document.querySelectorAll('iframe');var fr=null;for(var fi=0;fi<ifs.length;fi++){if(ifs[fi].contentWindow===ev.source){fr=ifs[fi];break;}}"
+                + "if(!fr||!fr.getBoundingClientRect)return;"
+                + "var fsig=(((fr.getAttribute&&fr.getAttribute('src'))||'')+' '+(typeof fr.className==='string'?fr.className:'')+' '+(fr.id||'')).toLowerCase();"
+                + "if(/(?:captcha|turnstile|geetest|recaptcha|hcaptcha|verify|challenge)/.test(fsig))return;"
+                + "var ir=fr.getBoundingClientRect();if(!ir||typeof ir.left!=='number'||typeof ir.top!=='number'||!isFinite(ir.left)||!isFinite(ir.top)||!(ir.width>=40&&ir.height>=40))return;"
+                + "var cs=window.getComputedStyle?window.getComputedStyle(fr):null;"
+                + "var ox=(cs?(parseFloat(cs.borderLeftWidth)||0)+(parseFloat(cs.paddingLeft)||0):0);"
+                + "var oy=(cs?(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.paddingTop)||0):0);"
+                + "var nx=ir.left+ox+d.x;var ny=ir.top+oy+d.y;"
+                + "if(window===window.top){var vw=window.innerWidth||1280;var vh=window.innerHeight||720;"
+                + "if((ny<4||ny>vh-4||nx<4||nx>vw-4)&&fr.scrollIntoView){try{fr.scrollIntoView({block:'center',inline:'center'});}catch(se){try{fr.scrollIntoView();}catch(se2){}}ir=fr.getBoundingClientRect();vw=window.innerWidth||1280;vh=window.innerHeight||720;nx=ir.left+ox+d.x;ny=ir.top+oy+d.y;}"
+                + "if(nx>=4&&ny>=4&&nx<=vw-4&&ny<=vh-4&&!isVerifyPage())postTopHost({__pwSniffClick:{x:Math.round(nx),y:Math.round(ny),reason:String(d.reason||'iframe')}});"
+                + "}else if(window.parent&&window.parent!==window){window.parent.postMessage({__pwSniffClickReq:1,x:nx,y:ny,reason:d.reason},'*');}}"
+                + "}catch(e){}});"
+                + "function getRefPolicy(v){try{var rp=(v&&v.referrerPolicy)||'';if(!rp){var m=document.querySelector('meta[name=\"referrer\"]');if(m)rp=m.getAttribute('content')||'';}return String(rp||'').trim().toLowerCase();}catch(e){return '';}}"
+                + "function collectAll(root,sel){var out=[];function walk(n){if(!n||!n.querySelectorAll)return;try{var ms=n.querySelectorAll(sel);for(var i=0;i<ms.length;i++)out.push(ms[i]);}catch(e){}try{var all=n.querySelectorAll('*');for(var j=0;j<all.length;j++){if(all[j].shadowRoot)walk(all[j].shadowRoot);}}catch(e){}}walk(root||document);return out;}"
                 + "function report(u,fv,rp){if(!u||typeof u!=='string')return;var s=u.trim();"
                 + "if(!/^https?:\\/\\//i.test(s)||sent[s])return;sent[s]=1;"
                 + "emit({__pwSniffUrl:s,fromVideo:!!fv,frameUrl:String(location.href||''),refPolicy:String(rp||'')});}"
                 + "function decodePa(pa){if(!pa||typeof pa!=='object'||!pa.url)return '';var raw=String(pa.url||'').trim();var enc=Number(pa.encrypt)||0;try{if(enc===1)raw=unescape(raw);else if(enc===2)raw=unescape(atob(raw));}catch(e){}return raw;}"
                 + "function scanVid(v){try{var rp=getRefPolicy(v);if(v.currentSrc)report(v.currentSrc,true,rp);if(v.src)report(v.src,true,rp);"
                 + "var srcs=v.querySelectorAll('source');for(var j=0;j<srcs.length;j++){if(srcs[j].src)report(srcs[j].src,true,rp);}}catch(e){}}"
+                + "function requestClickAt(el,reason){if(!el||isVerifyPage()||!el.getBoundingClientRect)return false;"
+                + "var r=el.getBoundingClientRect();if(!r||typeof r.left!=='number'||typeof r.top!=='number'||!isFinite(r.left)||!isFinite(r.top))return false;"
+                + "if(!(r.width>=12&&r.height>=12))return false;"
+                + "var vw=window.innerWidth||1280;var vh=window.innerHeight||720;"
+                + "if((r.bottom<4||r.top>vh-4||r.right<4||r.left>vw-4)&&el.scrollIntoView){try{el.scrollIntoView({block:'center',inline:'center'});}catch(se){try{el.scrollIntoView();}catch(se2){}}r=el.getBoundingClientRect();vw=window.innerWidth||1280;vh=window.innerHeight||720;}"
+                + "var cx=r.left+r.width/2;var cy=r.top+r.height/2;if(!isFinite(cx)||!isFinite(cy)||cx<4||cy<4||cx>vw-4||cy>vh-4)return false;"
+                + "if(document.elementFromPoint){try{var topEl=document.elementFromPoint(cx,cy);if(topEl&&topEl.closest&&topEl.closest('a[href],[id*=\"captcha\"],[class*=\"geetest\"],[class*=\"turnstile\"],[class*=\"verify-wrap\"]'))return false;}catch(e){}}"
+                + "if(window===window.top){postTopHost({__pwSniffClick:{x:Math.round(cx),y:Math.round(cy),reason:String(reason||'auto')}});}else if(window.parent&&window.parent!==window){window.parent.postMessage({__pwSniffClickReq:1,x:cx,y:cy,reason:String(reason||'auto')},'*');}else{return false;}"
+                + "lastClickReqTs=Date.now();frameClickCount++;return true;}"
+                + "function jsClick(el){if(!el)return false;try{if(typeof el.click==='function'){el.click();return true;}if(el.dispatchEvent&&typeof MouseEvent==='function'){el.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true}));return true;}}catch(e){}return false;}"
                 + "function poke(){try{"
                 + "var verify=isVerifyPage();"
-                + "if(!chlSent&&verify){chlSent=true;emit({__pwSniffChallenge:String(document.title||'人机验证').trim()});}"
+                + "if(!chlSent&&verify){chlSent=true;if(window===window.top)topVerifyBlocked=true;emit({__pwSniffChallenge:String(document.title||'人机验证').trim()});}"
                 + "var iframes=document.querySelectorAll('iframe');"
                 + "for(var f=0;f<iframes.length;f++){try{if(iframes[f].getAttribute('loading')==='lazy')iframes[f].removeAttribute('loading');if(!iframes[f].__pwScrolled){iframes[f].__pwScrolled=true;iframes[f].scrollIntoView();}}catch(e){}}"
                 + "try{var mp=window.MacPlayer;var mpUrl=mp&&(mp.PlayUrl||mp.url);if(typeof mpUrl==='string'&&/^https?:\\/\\//i.test(mpUrl))report(mpUrl,false,getRefPolicy(null));"
@@ -429,24 +462,40 @@ namespace PenguinWall
                 + "var vids=collectAll(document,'video');var hasPlaying=false;"
                 + "for(var i=0;i<vids.length;i++){var v=vids[i];"
                 + "if(!v.__pwBound){v.__pwBound=true;var fn=(function(el){return function(){scanVid(el);};})(v);v.addEventListener('loadedmetadata',fn);v.addEventListener('play',fn);v.addEventListener('loadstart',fn);v.addEventListener('canplay',fn);v.addEventListener('playing',fn);v.addEventListener('durationchange',fn);}"
-                + "if(!v.paused&&!v.ended&&Number(v.readyState)>=2)hasPlaying=true;"
+                + "if(!v.paused&&!v.ended)hasPlaying=true;"
                 + "if(canKick&&v.paused&&!v.ended){try{if(v.preload==='none')v.preload='auto';if(Number(v.readyState)===0&&!v.__pwLoaded&&(v.currentSrc||v.src||(v.querySelector&&v.querySelector('source')))){v.__pwLoaded=1;try{if(v.load)v.load();}catch(e){}}v.muted=true;var p=v.play();if(p&&p.catch)p.catch(function(){});}catch(e){}}scanVid(v);}"
-                + "var anyBtnClicked=false;"
-                + "if(canKick&&!hasPlaying){"
-                + "var playSel='.dplayer-mobile-play,.dplayer-bezel-icon,.dplayer-play-icon,.art-state,.art-icon-state,.vjs-big-play-button,.plyr__control--overlaid,.xgplayer-start,.xgplayer-icon-play,.prism-big-play-btn,.ck-bar-play,.jw-display-icon-container,.yzmplayer-play-icon,.ec-play,[class*=\"big-play\"],[class*=\"play-btn\"],[class*=\"playBtn\"],[class*=\"play-icon\"],[class*=\"start-btn\"],button[aria-label*=\"Play\"],button[aria-label*=\"播放\"],[title*=\"播放\"]';"
+                + "var anyBtnClicked=false;var usedTrusted=false;"
+                + "if(canKick&&!hasPlaying&&frameClickCount<3){"
+                + "var playSel='.dplayer-mobile-play,.dplayer-bezel-icon,.dplayer-play-icon,.art-state,.art-icon-state,.vjs-big-play-button,.plyr__control--overlaid,.xgplayer-start,.xgplayer-icon-play,.xgplayer-play,.prism-big-play-btn,.ck-bar-play,.ck-center,.jw-display-icon-container,.yzmplayer-play-icon,.ec-play,.mui-player-play,.nplayer_icon,.aliplayer-play-btn,[class*=\"big-play\"],[class*=\"play-btn\"],[class*=\"play_btn\"],[class*=\"playBtn\"],[class*=\"btn-play\"],[class*=\"btn_play\"],[class*=\"play-icon\"],[class*=\"icon-play\"],[class*=\"icon_play\"],[class*=\"start-btn\"],[class*=\"center-play\"],[class*=\"play-pause\"],[class*=\"playPause\"],[class*=\"playpause\"],[id*=\"play-btn\"],[id*=\"playBtn\"],button[aria-label*=\"Play\"],button[aria-label*=\"播放\"],[title*=\"播放\"]';"
                 + "var btns=collectAll(document,playSel);"
                 + "for(var k=0;k<btns.length;k++){var b=btns[k];if(!b||b.__pwClicked)continue;try{"
                 + "if(b.tagName==='A'&&b.getAttribute&&b.getAttribute('href'))continue;"
-                + "if(b.closest&&b.closest('.dplayer-playing,.art-playing,.vjs-playing'))continue;"
-                + "var sig=((b.className||'')+' '+(b.getAttribute?((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')):'')).toLowerCase();"
-                + "if(/(?:pause|暂停|mute|静音|fullscreen|全屏|setting|设置|\\bad\\b|广告)/.test(sig))continue;"
-                + "b.__pwClicked=1;b.click();anyBtnClicked=true;"
+                + "if(b.closest&&b.closest('a[href],form,nav,header,footer,.dplayer-playing,.art-playing,.vjs-playing,.xgplayer-playing,[id*=\"captcha\"],[class*=\"geetest\"],[class*=\"turnstile\"]'))continue;"
+                + "var cls=(typeof b.className==='string')?b.className:(b.getAttribute?(b.getAttribute('class')||''):'');"
+                + "var sig=(cls+' '+(b.getAttribute?((b.getAttribute('aria-label')||'')+' '+(b.getAttribute('title')||'')):'')).toLowerCase();"
+                + "if(/(?:mute|静音|fullscreen|全屏|setting|设置|volume|音量|speed|倍速|next|下一集|prev|上一集|share|分享|download|下载|danmaku|弹幕|subtitle|字幕|pip|画中画|close|关闭|captcha|verify|turnstile|geetest|login|登录|register|注册|search|搜索|history|记录|comment|评论|\\bad\\b|广告)/.test(sig))continue;"
+                + "if(/(?:pause|暂停)/.test(sig)&&!/(?:play|播放|start|paused|state|bezel|center)/.test(sig))continue;"
+                + "if(!isVis(b))continue;"
+                + "var br=b.getBoundingClientRect?b.getBoundingClientRect():null;"
+                + "var hasRect=!!(br&&typeof br.left==='number'&&typeof br.top==='number'&&isFinite(br.left)&&isFinite(br.top)&&br.width>=12&&br.height>=12);"
+                + "if(hasRect){if(lastClickReqTs===0||Date.now()-lastClickReqTs>=1800){if(requestClickAt(b,'play-btn')){b.__pwClicked=1;usedTrusted=true;break;}}else{usedTrusted=true;break;}}"
+                + "else{b.__pwClicked=1;if(jsClick(b))anyBtnClicked=true;}"
                 + "}catch(e){}}"
-                + "if(!anyBtnClicked&&(Date.now()-startTs>=1500)){for(var vi=0;vi<vids.length;vi++){var vv=vids[vi];if(!vv||vv.__pwSelfClicked||!vv.paused||vv.ended)continue;try{var r=vv.getBoundingClientRect?vv.getBoundingClientRect():null;if(!r||(r.width>=120&&r.height>=80)){vv.__pwSelfClicked=1;if(vv.click)vv.click();}}catch(e){}}}"
+                + "if(!anyBtnClicked&&!usedTrusted&&(lastClickReqTs===0||Date.now()-lastClickReqTs>=1800)&&(Date.now()-startTs>=1400)&&clickStage<2&&vids.length>0){"
+                + "var bestVid=null;var bestArea=0;"
+                + "for(var vi=0;vi<vids.length;vi++){var vv=vids[vi];if(!vv||!vv.paused||vv.ended)continue;try{var vr=vv.getBoundingClientRect?vv.getBoundingClientRect():null;var w=vr&&typeof vr.width==='number'?vr.width:640;var h=vr&&typeof vr.height==='number'?vr.height:360;var hasVRect=!!(vr&&typeof vr.left==='number'&&typeof vr.top==='number'&&isFinite(vr.left)&&isFinite(vr.top));if((hasVRect?w>=180&&h>=100:w>=120&&h>=80)&&w*h>bestArea){bestArea=w*h;bestVid=vv;}}catch(e){}}"
+                + "if(bestVid){if(requestClickAt(bestVid,'video-center')){clickStage=2;}else if(!bestVid.__pwSelfClicked){bestVid.__pwSelfClicked=1;jsClick(bestVid);}}}"
+                + "if(!anyBtnClicked&&!usedTrusted&&(lastClickReqTs===0||Date.now()-lastClickReqTs>=1800)&&(Date.now()-startTs>=1800)&&clickStage<3&&vids.length===0){"
+                + "var bestCont=null;var bestCArea=0;"
+                + "var contSel='.dplayer,.artplayer-app,.art-video-player,.video-js,.plyr,.xgplayer,.prism-player,.ckplayer,.jwplayer,.yzmplayer,.mui-player,.nplayer,.MacPlayer,#playleft,#player,#video-player,[class*=\"video-player\"],[class*=\"player-box\"],[class*=\"player-wrap\"],[class*=\"play-box\"]';"
+                + "var cands=collectAll(document,contSel);"
+                + "for(var ci=0;ci<cands.length;ci++){var cn=cands[ci];if(!cn||!isVis(cn))continue;try{if(cn.closest&&cn.closest('form,nav,header,footer,[id*=\"captcha\"],[class*=\"geetest\"],[class*=\"turnstile\"],[class*=\"verify-wrap\"]'))continue;if(cn.querySelector&&cn.querySelector('[id*=\"captcha\"],[class*=\"geetest\"],[class*=\"turnstile\"],iframe[src*=\"captcha\"],iframe[src*=\"turnstile\"]'))continue;var cr=cn.getBoundingClientRect?cn.getBoundingClientRect():null;if(cr&&cr.width>=260&&cr.height>=150&&cr.width*cr.height>bestCArea){bestCArea=cr.width*cr.height;bestCont=cn;}}catch(e){}}"
+                + "if(!bestCont&&window===window.top){var pIfs=document.querySelectorAll('iframe');for(var pi=0;pi<pIfs.length;pi++){var pf=pIfs[pi];if(!pf||!isVis(pf))continue;try{var psig=(((pf.getAttribute&&pf.getAttribute('src'))||'')+' '+(typeof pf.className==='string'?pf.className:'')+' '+(pf.id||'')).toLowerCase();if(!/(?:player|play|video|bofang|m3u8|hls|dplayer|artplayer|ckplayer|xgplayer|vod|parse|jx)/.test(psig))continue;if(/(?:captcha|verify|challenge|turnstile|geetest|recaptcha|hcaptcha|auth|login|\\bad\\b|banner|comment)/.test(psig))continue;var pr=pf.getBoundingClientRect?pf.getBoundingClientRect():null;if(pr&&pr.width>=400&&pr.height>=220&&pr.width*pr.height>bestCArea){bestCArea=pr.width*pr.height;bestCont=pf;}}catch(e){}}}"
+                + "if(bestCont&&requestClickAt(bestCont,'player-center')){clickStage=3;}}"
                 + "}"
                 + "}catch(e){}}"
                 + "if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',poke);"
-                + "setTimeout(poke,350);setInterval(poke,1200);"
+                + "setTimeout(poke,350);setInterval(poke,1000);"
                 + "})();";
         }
 
@@ -468,6 +517,41 @@ namespace PenguinWall
                 + "var vids=document.querySelectorAll('video'),pausedVideos=0;for(var pv=0;pv<vids.length;pv++){if(vids[pv].paused)pausedVideos++;}"
                 + "return JSON.stringify({iframes:ifs,videos:vids.length,pausedVideos:pausedVideos,pa:pa,errs:window.__pwSniffErrs||[],sub:sub});"
                 + "}catch(e){return '{}';}})()";
+        }
+
+        internal static string BuildCdpMouseEventParams(string type, double x, double y, string button, int buttons, int clickCount)
+        {
+            string safeType = string.IsNullOrEmpty(type) ? "mouseMoved" : type;
+            string safeBtn = string.IsNullOrEmpty(button) ? "none" : button;
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"type\":\"{0}\",\"x\":{1:0.##},\"y\":{2:0.##},\"button\":\"{3}\",\"buttons\":{4},\"clickCount\":{5},\"pointerType\":\"mouse\"}}",
+                safeType, x, y, safeBtn, buttons, clickCount);
+        }
+
+        private async void DispatchTrustedClickAsync(int gen, CoreWebView2 core, string sourceId, double x, double y, string reason)
+        {
+            if (_disposed || gen != _activeGen || _completingGen == gen || core == null) return;
+            try
+            {
+                string curTitle = "";
+                try { curTitle = (core.DocumentTitle ?? "").Trim(); } catch (Exception) { }
+                if (IsHumanVerifyTitle(curTitle)) return;
+
+                int rx = (int)Math.Round(x);
+                int ry = (int)Math.Round(y);
+                Log.Write("video: sniff auto-click (" + rx + "," + ry + ") reason=" + (reason ?? "") + " source=" + (sourceId ?? ""));
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    BuildCdpMouseEventParams("mouseMoved", x, y, "none", 0, 0));
+                if (_disposed || gen != _activeGen || _completingGen == gen) return;
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    BuildCdpMouseEventParams("mousePressed", x, y, "left", 1, 1));
+                await Task.Delay(45);
+                if (_disposed || gen != _activeGen || _completingGen == gen) return;
+                await core.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                    BuildCdpMouseEventParams("mouseReleased", x, y, "left", 0, 1));
+            }
+            catch (Exception) { }
         }
 
         private static bool IsNetworkScheme(Uri uri)
@@ -682,7 +766,8 @@ namespace PenguinWall
                 try { core.IsMuted = true; } catch (Exception) { }
 
                 core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
-                try { await core.AddScriptToExecuteOnDocumentCreatedAsync(BuildAutoPlayProbeScript(interactive)); } catch (Exception) { }
+                string autoPlayScript = BuildAutoPlayProbeScript(interactive);
+                try { await core.AddScriptToExecuteOnDocumentCreatedAsync(autoPlayScript); } catch (Exception) { }
 
                 Action checkHumanVerifyTitle = delegate
                 {
@@ -908,6 +993,8 @@ namespace PenguinWall
                     }
                 };
 
+                int autoClickCount = 0;
+                DateTime lastAutoClickUtc = DateTime.MinValue;
                 Action<CoreWebView2WebMessageReceivedEventArgs> handleWebMessage = delegate(CoreWebView2WebMessageReceivedEventArgs e)
                 {
                     if (gen != _activeGen || _completingGen == gen) return;
@@ -918,6 +1005,29 @@ namespace PenguinWall
                         JavaScriptSerializer ser = new JavaScriptSerializer();
                         Dictionary<string, object> obj = ser.DeserializeObject(rawMsg) as Dictionary<string, object>;
                         if (obj == null) return;
+
+                        if (obj.ContainsKey("__pwSniffClick") && obj["__pwSniffClick"] != null)
+                        {
+                            if (challengeNotified || autoClickCount >= 3) return;
+                            if ((DateTime.UtcNow - lastAutoClickUtc).TotalMilliseconds < 1800) return;
+                            string curTitle = "";
+                            try { curTitle = (core.DocumentTitle ?? "").Trim(); } catch (Exception) { }
+                            if (IsHumanVerifyTitle(curTitle)) return;
+                            Dictionary<string, object> ckObj = obj["__pwSniffClick"] as Dictionary<string, object>;
+                            if (ckObj == null) return;
+                            double cx = ckObj.ContainsKey("x") && ckObj["x"] != null
+                                ? Convert.ToDouble(ckObj["x"], CultureInfo.InvariantCulture) : -1;
+                            double cy = ckObj.ContainsKey("y") && ckObj["y"] != null
+                                ? Convert.ToDouble(ckObj["y"], CultureInfo.InvariantCulture) : -1;
+                            if (double.IsNaN(cx) || double.IsInfinity(cx) || double.IsNaN(cy) || double.IsInfinity(cy)) return;
+                            if (cx < 4 || cy < 4 || cx > 3000 || cy > 3000) return;
+                            string reason = ckObj.ContainsKey("reason") && ckObj["reason"] != null
+                                ? Convert.ToString(ckObj["reason"], CultureInfo.InvariantCulture).Trim() : "auto";
+                            autoClickCount++;
+                            lastAutoClickUtc = DateTime.UtcNow;
+                            DispatchTrustedClickAsync(gen, core, sourceId, cx, cy, reason);
+                            return;
+                        }
 
                         if (obj.ContainsKey("__pwSniffChallenge") && obj["__pwSniffChallenge"] != null)
                         {
@@ -970,9 +1080,20 @@ namespace PenguinWall
                 core.FrameCreated += delegate(object sender, CoreWebView2FrameCreatedEventArgs fe)
                 {
                     if (gen != _activeGen || fe == null || fe.Frame == null) return;
-                    fe.Frame.WebMessageReceived += delegate(object fs, CoreWebView2WebMessageReceivedEventArgs fme)
+                    CoreWebView2Frame frame = fe.Frame;
+                    frame.WebMessageReceived += delegate(object fs, CoreWebView2WebMessageReceivedEventArgs fme)
                     {
                         handleWebMessage(fme);
+                    };
+                    frame.DOMContentLoaded += async delegate(object fs, CoreWebView2DOMContentLoadedEventArgs fde)
+                    {
+                        if (_disposed || gen != _activeGen || _completingGen == gen) return;
+                        try
+                        {
+                            if (frame.IsDestroyed() == 0)
+                                await frame.ExecuteScriptAsync(autoPlayScript);
+                        }
+                        catch (Exception) { }
                     };
                 };
 
