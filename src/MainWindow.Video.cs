@@ -423,6 +423,10 @@ namespace PenguinWall
                     if (_videoSniffer != null) _videoSniffer.CancelCurrent();
                     return;
 
+                case "showSniffWindow":
+                    if (_videoSniffer != null) _videoSniffer.ShowCurrentWindow();
+                    return;
+
                 case "pickExternalPlayer":
                     PickExternalVideoPlayer();
                     return;

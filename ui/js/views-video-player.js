@@ -7,7 +7,7 @@
 
   var hlsInstance = null;
   var boundVideoEl = null;
-  var boundProxyUrl = "", interactiveSniffSources = {};
+  var boundProxyUrl = "";
 
   function vs() {
     return ui.video;
@@ -206,9 +206,10 @@
           if (PW.renderVideo) PW.renderVideo();
           return;
         }
-        var sniffSpec = { sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: res.timeoutMs || 15000, allowedHosts: res.allowedHosts || [], headers: res.headers || {} };
+        var baseTimeout = Math.max(res.timeoutMs || 15000, res.recommendInteractive ? 25000 : 15000);
+        var sniffSpec = { sourceId: res.sourceId || (st.detail ? st.detail.sourceId : ""), pageUrl: res.pageUrl, match: res.match || "", timeoutMs: baseTimeout, allowedHosts: res.allowedHosts || [], headers: res.headers || {} };
         st.sniffLastReq = sniffSpec;
-        launchSniff(sniffSpec, !!(res.recommendInteractive || interactiveSniffSources[sniffSpec.sourceId]));
+        launchSniff(sniffSpec, false);
         return;
       }
       applyProxySession(res);
@@ -275,15 +276,9 @@
     });
   }
 
-  function markInteractiveSource(st) {
-    var sid = (st.sniffLastReq && st.sniffLastReq.sourceId) || (st.detail && st.detail.sourceId) || "";
-    if (sid) interactiveSniffSources[sid] = true;
-  }
-
   function handleVideoSniffResult(msg) {
     var st = vs();
     if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
-    var wasInteractive = !!st.sniffInteractive;
     st.sniffing = false; st.sniffInteractive = false; st.sniffReqId = "";
     if (!msg.ok || !msg.url) {
       st.blockedHost = msg.blockedHost || ""; st.sniffChallenge = !!msg.challengeRequired;
@@ -292,15 +287,13 @@
       if (PW.renderVideo) PW.renderVideo();
       return;
     }
-    if (wasInteractive) markInteractiveSource(st);
     startSniffSession(msg);
   }
 
   function handleVideoSniffPromoted(msg) {
     var st = vs();
     if (!msg || !st.sniffReqId || msg.reqId !== st.sniffReqId) return;
-    markInteractiveSource(st);
-    st.sniffInteractive = true; st.sniffChallenge = true;
+    st.sniffChallenge = true;
     if (PW.renderVideo) PW.renderVideo();
   }
 
@@ -488,11 +481,14 @@
         "</code> 未写入当前影视源 allowedHosts</span>" +
         (canAllow ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="allowBlockedHost">加入本源白名单并重试</button>' : "") + "</div>"
       : (st.playerError ? '<div class="vid-blocked-banner"><span>' + esc(st.playerError) + "</span>" +
-        (canSniffShield ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">可见窗口过盾/嗅探</button>' : "") + nextLineBtn + "</div>" : "");
+        (canSniffShield ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">显示嗅探窗口</button>' : "") + nextLineBtn + "</div>" : "");
 
+    var sniffBannerText = st.sniffInteractive
+      ? "已显示嗅探窗口，请在窗口中完成验证或点击播放，捕获视频流后将自动开播…"
+      : (st.sniffChallenge ? "检测到网页验证或需手动操作，请点击「显示嗅探窗口」处理…" : "正在后台静默嗅探真实视频流…");
     var sniffBanner = st.sniffing
-      ? '<div class="vid-sniff-banner"><span>' + (st.sniffInteractive ? "已在弹出窗口打开播放页，请在窗口中完成验证或点击播放，捕获视频流后将自动开播…" : "正在通过隐藏浏览器窗口嗅探真实视频流…") + '</span>' +
-        (!st.sniffInteractive ? '<button class="btn tiny primary" style="margin-left:8px;" data-video-player="sniffShield">可见窗口过盾/嗅探</button>' : "") +
+      ? '<div class="vid-sniff-banner"><span>' + sniffBannerText + '</span>' +
+        '<button class="btn tiny ' + (st.sniffInteractive ? "ghost" : "primary") + '" style="margin-left:8px;" data-video-player="sniffShield">显示嗅探窗口</button>' +
         '<button class="btn tiny ghost" data-video-player="cancelSniff">取消</button></div>'
       : "";
 
@@ -623,6 +619,12 @@
     }
     if (act === "sniffShield") {
       if (!st.detail || !st.detail.sourceId) return true;
+      if (st.sniffing && st.sniffReqId) {
+        st.sniffInteractive = true;
+        send({ cmd: "video", action: "showSniffWindow", reqId: st.sniffReqId });
+        if (PW.renderVideo) PW.renderVideo();
+        return true;
+      }
       var spec = (st.sniffLastReq && st.sniffLastReq.pageUrl) ? st.sniffLastReq : (st.sniffPageUrl ? { sourceId: st.detail.sourceId, pageUrl: st.sniffPageUrl, match: "", allowedHosts: [], headers: {} } : null);
       if (spec) startInteractiveSniff(spec);
       else videoPlayEpisode(st.epIndex, { lineIndex: st.lineIndex });

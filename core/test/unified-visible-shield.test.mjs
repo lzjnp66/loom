@@ -3,7 +3,7 @@
  *   1. webview-fetch.mjs：首次撞盾发 directShield:true、已过盾域发 directShield:false、Cookie 失效自动清理缓存；
  *   2. video.search：单源搜索传 interactive:true + directShield:true，多源搜索传 interactive:false + directShield:true；
  *   3. reader-proxy.mjs：未过盾图床撞盾传 interactive:true + directShield:true，已过盾图床保持 interactive:false + directShield:false；
- *   4. views-video.js + views-video-player.js 沙盒：收到 videoSniffPromoted 自动置 sniffInteractive=true 并展示可见窗口提示；
+ *   4. views-video.js + views-video-player.js 沙盒：收到 videoSniffPromoted 保持静默并显示「显示嗅探窗口」按钮，点击后发 showSniffWindow；
  *   5. C# 5 语法红线与统一可见过盾窗静态契约（CreateVisibleShieldWindow / DirectShield / RecentPassedSeconds / PromoteToInteractiveOnUi / InteractivePromoted / 严禁 .click()）及 ui/js/views-*.js <= 850 行。
  */
 
@@ -280,9 +280,10 @@ test('UNIFIED-SHIELD-3: reader-proxy 未过盾图床撞盾走可见窗、已过�
   assert.equal(payloads[1].directShield, false);
 });
 
-test('UNIFIED-SHIELD-4: 前端 views-video + views-video-player 处理 videoSniffPromoted', () => {
+test('UNIFIED-SHIELD-4: 前端 views-video + views-video-player 处理 videoSniffPromoted 与按需显示按钮', () => {
   const box = { innerHTML: '' };
   let renderCount = 0;
+  const sentMsgs = [];
   const sandbox = {
     Math, Number, String, Boolean, Array, Object, JSON, Date, RegExp, Error, Promise,
     parseInt, parseFloat, isNaN, isFinite, encodeURIComponent,
@@ -295,7 +296,7 @@ test('UNIFIED-SHIELD-4: 前端 views-video + views-video-player 处理 videoSnif
       querySelector: () => null,
       documentElement: { classList: { toggle: () => {} } },
     },
-    chrome: { webview: { postMessage: () => {} } },
+    chrome: { webview: { postMessage: (raw) => sentMsgs.push(JSON.parse(raw)) } },
     fetch: async () => ({ status: 200, text: async () => '{}' }),
   };
   sandbox.window = sandbox;
@@ -315,6 +316,7 @@ test('UNIFIED-SHIELD-4: 前端 views-video + views-video-player 处理 videoSnif
 
   const PW = sandbox.PW;
   PW.ui.view = 'video';
+  PW.ui.video.detail = { sourceId: 'kk', detailId: 'd1' };
   PW.ui.video.sniffReqId = 'sniff-promo-1';
   PW.ui.video.sniffing = true;
   PW.ui.video.sniffInteractive = false;
@@ -326,12 +328,19 @@ test('UNIFIED-SHIELD-4: 前端 views-video + views-video-player 处理 videoSnif
     reason: '人机验证',
   });
   assert.equal(handled, true);
-  assert.equal(PW.ui.video.sniffInteractive, true);
   assert.equal(PW.ui.video.sniffChallenge, true);
+  assert.equal(PW.ui.video.sniffInteractive, false);
   assert.ok(renderCount >= 1);
 
-  const html = PW.videoPlayerStageHtml();
-  assert.ok(html.includes('已在弹出窗口打开播放页'));
+  const silentHtml = PW.videoPlayerStageHtml();
+  assert.ok(silentHtml.includes('显示嗅探窗口') && silentHtml.includes('data-video-player="sniffShield"'));
+
+  sentMsgs.length = 0;
+  assert.equal(PW.handleVideoPlayerClick({ dataset: { videoPlayer: 'sniffShield' } }), true);
+  assert.equal(PW.ui.video.sniffInteractive, true);
+  assert.ok(sentMsgs.some((m) => m.cmd === 'video' && m.action === 'showSniffWindow' && m.reqId === 'sniff-promo-1'));
+  const revealedHtml = PW.videoPlayerStageHtml();
+  assert.ok(revealedHtml.includes('已显示嗅探窗口'));
 });
 
 test('UNIFIED-SHIELD-5: C# 5 红线、统一可见窗静态契约与 ui/js/views-*.js <= 850 行', () => {
@@ -367,6 +376,7 @@ test('UNIFIED-SHIELD-5: C# 5 红线、统一可见窗静态契约与 ui/js/views
   for (const sym of [
     'InteractivePromoted',
     'PromoteToInteractiveOnUi',
+    'ShowCurrentWindow',
     'ReaderWebViewBridge.CreateVisibleShieldWindow',
     'cf-mitigated',
   ]) {
@@ -376,6 +386,7 @@ test('UNIFIED-SHIELD-5: C# 5 红线、统一可见窗静态契约与 ui/js/views
   const mainVideoCs = read('src/MainWindow.Video.cs');
   assert.ok(mainVideoCs.includes('InteractivePromoted += OnVideoSniffPromoted'));
   assert.ok(mainVideoCs.includes('"videoSniffPromoted"'));
+  assert.ok(mainVideoCs.includes('"showSniffWindow"'));
 
   const uiDir = path.join(ROOT, 'ui', 'js');
   for (const file of fs.readdirSync(uiDir).filter((f) => /^views-.*\.js$/i.test(f))) {

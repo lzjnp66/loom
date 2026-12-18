@@ -10,50 +10,14 @@
 
 | 编号 | 模块 | 现象描述 | 预期行为 | 发现日期 | 状态 |
 |---|---|---|---|---|---|
-| **BUG-019** | §3.6 阅读器目录 | 阅读小说时打开目录抽屉，目录搜索栏（`#rdTocSearch`）无法输入文字 | 目录搜索栏可正常聚焦与输入中文/英文关键词，实时筛选章节列表 | 2026-12-14 | 🟡 已修待实测 |
-| **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏、画面/布局不对，或进入全屏后自动秒退出全屏） | 点击全屏后播放器稳定铺满屏幕（含宿主窗口全屏切换、不自动退出，按 `Esc` 或按钮可正常退出） | 2026-12-14 | 🔴 待修复 |
-| **BUG-021** | §3.5 影视播放器 / 全屏 | 点击影视「全屏」进入全屏时软件直接闪退 | 点击全屏后稳定进入全屏播放且不闪退，按 `Esc` 或按钮可正常退出 | 2026-12-14 | 🔴 待修复 |
-| **BUG-022** | §3.5 影视播放器 / 代理 | 影视播放几分钟会卡死，需稍微拖一下进度条才可以接着播 | 长时间连续播放流畅不断流；遇短网络抖动、广告剔除切点或分片间隙自动恢复，无需人工拖进度条 | 2026-12-15 | 🔴 待修复 |
-| **BUG-025** | §3.4B 灵动岛 × §3.5 桌面投放 | 桌面投放追剧时，灵动岛切换下一集进度条不从头开始；另网页新一集默认暂停需手动点屏幕中央才能触发嗅探 | 切换下一集后灵动岛进度条正确重置并随新集进度同步；网页默认暂停状态下自动可信点击播放并稳定捕获媒体流 | 2026-12-18 | 🟡 已修待实测 |
+
+> 暂无待修复 Bug（近期全部已实测归档）。
 
 ---
 
 ## 2. 待修复详情与排查线索
 
-### BUG-019 · 阅读小说时目录搜索栏打不了字
-- **模块**：§3.6 小说/漫画阅读器（`ui/js/views-reader-page.js`、`ui/js/views-reader.js`、`ui/reader.css`）
-- **现象**：阅读小说期间打开目录抽屉，点击目录搜索框「筛选章节标题…」无法输入文字。
-- **修复进展**：已拆出 `PW.updateReaderTocList()` 仅增量更新 `#rdTocList`、不再整页重绘导致 `#rdTocSearch` 失焦，`.rd-input` 已加 `user-select: text` 并支持 `Esc` 先清空再关闭；已补齐单测（提交 `0698c23`），待真桌面实测后归档。
-
-### BUG-020 · 看影视剧时点击全屏不对 / 自动秒退出全屏
-- **模块**：§3.5 影视播放器（`ui/js/views-video-player.js` / `ui/js/views-video-overlay.js` / `ui/video.css` / `src/MainWindow.cs` / `src/MainWindow.Video.cs`）
-- **现象**：观看影视剧时点击全屏按钮，全屏效果不对，且进入全屏后会自动秒退出全屏。
-- **根因**：
-  - `WebView2CompositionControl` + `AllowsTransparency` + `WindowChrome` 宿主在 `ContainsFullScreenElementChanged` 内调整窗口尺寸/边框后，Chromium 内部会判定失去聚焦或布局重排从而立即撤回 DOM `requestFullscreen()`，形成进入即秒退循环。
-  - 此前 `src/MainWindow.cs` `ScheduleSaveBounds()` 的 400ms 定时器及 `ui/app.js` 后台状态推送重建 `<video>` DOM 也会导致退出全屏。
-- **修复进展**：改由宿主主导全屏协议（前端发 `{ cmd: "video", action: "setFullscreen" }` 并切换 `.vid-host-fullscreen` 样式铺满视口，宿主置入全屏并在 `_hostFullScreenOwned` 期间屏蔽 WebView2 DOM 全屏反控、支持 `PreviewKeyDown` `Esc` 退出并回传 `videoFullscreenState`）；已补齐单测，待真桌面实测后归档。
-
-### BUG-021 · 影视全屏时软件闪退
-- **模块**：§3.5 影视播放器 / WPF WebView2 全屏切换（`src/MainWindow.Video.cs`、`src/MainWindow.cs`、`ui/js/views-video-player.js`）
-- **现象**：观看影视剧点击「全屏」时，软件直接闪退。
-- **修复进展**：`OnContainsFullScreenElementChanged` 与 `RestoreFromWebFullScreen` 已补充全链路 `try/catch` 兜底、进入全屏前停掉 `_boundsTimer`，并对 `_preFullscreenBounds` 做 `NaN`/`Infinity` 防护；待真桌面实测验证后归档。
-
-### BUG-022 · 影视播放几分钟卡死、拖一下进度条恢复
-- **模块**：§3.5 影视代理与播放内核（`core/index.mjs`、`core/video-proxy.mjs`、`ui/js/views-video-overlay.js`、`ui/js/views-video-player.js`、`src/VideoSurfacePage.cs`）
-- **现象**：影视剧正常播放几分钟后会突然卡死不动，手动稍微拖动一下进度条即可接着播。
-- **根因**：
-  1. `core/index.mjs` 未放开 Node 18+ 默认 `server.requestTimeout = 300000`（5 分钟强制断开长连接）；且 `core/video-proxy.mjs` 在收到响应头后未 `req.setTimeout(0)`，上游暂停读取超过 15 秒会被断开，且缺失 `upstream.stream` 的 `error`/`aborted` 下游清理、`filterM3u8Ads` 内联 `patterns` 剔除片段也未插入 `#EXT-X-DISCONTINUITY`。
-  2. 前端 `Hls.js` 未设置点播缓冲与容洞参数（`backBufferLength` / `maxBufferHole` / `nudgeMaxRetry`），且 `NETWORK_ERROR` / `bufferStalledError` 与长期 `waiting` 卡死缺少跳洞/重拉/看门狗自愈。
-- **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
-
-### BUG-025 · 桌面投放追剧切换下一集灵动岛进度条未归零 & 暂停态嗅探失败
-- **模块**：§3.4B 灵动岛 × §3.5 桌面投放 / 嗅探（`ui/js/views-video-player.js`、`src/MainWindow.Video.cs`、`src/VideoSurfacePage.cs`、`src/DynamicIslandWindow.cs`、`src/VideoSniffer.cs`）
-- **根因**：
-  1. **切集进度残留**：`views-video-player.js` 销毁旧播放器前先重设了 `st.epIndex` 再调 `videoSaveProgressNow`，且新剧集嗅探期间未清空旧进度，导致 `MainWindow.Video.cs` / `VideoSurfacePage.cs` / `DynamicIslandWindow.cs` 沿用上一集 `currentTime` / `duration`。
-  2. **暂停态嗅探失败（真机复现确认）**：部分站点在用户点击屏幕中央播放器前不加载 `<video>.src`；此前 JS `el.click()` 属于 `isTrusted=false` 合成事件、无法点击无 `.click()` 方法的 `<svg>` 按钮、点不到 `<video>` 上层兄弟遮罩，且 `playSel` 误过滤含 `pause/暂停` 字样的播放暂停复用按钮（如 `title="播放/暂停"`），同时 `isVerifyPage()` 会误命中隐藏评论验证码 DOM。
-- **修复进展**：
-  1. 切集进度归零闭环（提交 `07541aa`）：**真桌面实测通过**。
-  2. 暂停态自动播放升级（`src/VideoSniffer.cs`）：新增 WebView2 CDP `Input.dispatchMouseEvent`（`mouseMoved` → `mousePressed` → `mouseReleased`）真实用户点击与跨源 `iframe` 递归坐标换算，放行 `play-pause` / `播放/暂停` 复用控件与 `<svg>` 控件，`hasPlaying` 放宽至 `!paused && !ended`，修复隐藏验证节点误判，并增加 `FrameCreated -> DOMContentLoaded` 兜底注入；严格守护人机验证页零触发，已补齐单测，待真桌面实测后归档。
+> 暂无待修复条目；历史排查细节已归档至下方第 3 节与对应提交记录。
 
 ---
 
@@ -82,5 +46,10 @@
 | **BUG-016** | AI 工作台 / 写源入口 | 阅读器与影视写源 AI 能力未统一收口到一级导航「AI 工作台」（已统一整合到「AI 工作台」页面，并与阅读器/影视源管理联动） | `7d4f96f` | ✅ 已修复 |
 | **BUG-017** | §3.6 阅读器进度持久化 | 阅读小说/漫画后无法可靠保存章节与页内位置（已修复进度持久化、`scrollRatio` 恢复及 `core/reader.mjs` 落库逻辑） | `7d4f96f` | ✅ 已修复 |
 | **BUG-018** | §3.4B 灵动岛 × §3.5 桌面投屏 | 影视投屏桌面及小窗时灵动岛缺少可拖动进度条（已新增灵动岛影视进度条展示与 `seek` 实时控制） | `7d4f96f` | ✅ 已修复 |
+| **BUG-019** | §3.6 阅读器目录 | 拆出 `PW.updateReaderTocList()` 增量更新 `#rdTocList`，防止输入期间整页重绘失焦并支持 `Esc` 清空 | `0698c23` | ✅ 已修复（真桌面实测通过） |
+| **BUG-020** | §3.5 影视播放器全屏 | 改由宿主主导全屏协议（`.vid-host-fullscreen` + `_hostFullScreenOwned` 屏蔽 DOM 全屏反控与 `Esc` 退出） | `0698c23` / `f53faff` / `76c8d2f` | ✅ 已修复（真桌面实测通过） |
+| **BUG-021** | §3.5 影视全屏闪退 | 为全屏进入/退出链路补齐 `try/catch` 兜底、进入前停用 `_boundsTimer` 并校验 `_preFullscreenBounds` | `f53faff` | ✅ 已修复（真桌面实测通过） |
+| **BUG-022** | §3.5 影视长播卡死 | 放开边车长连接超时、`req.setTimeout(0)`、流清理与 `#EXT-X-DISCONTINUITY` 对齐，并加强 Hls.js 缓冲/自愈看门狗 | `f53faff` | ✅ 已修复（真桌面实测通过） |
 | **BUG-023** | 性能 / 内存占用 | 3 套独立 WebView2 Environment 收口共享、辅窗隐藏态接入 `TrySuspendAsync()` 与 `MemoryUsageTargetLevel.Low`，并支持纯壁纸场景 `core_lazy=1` 懒启动 Node 边车 | `07541aa` | ✅ 已修复（真桌面实测通过） |
 | **BUG-024** | §3.7 音游壁纸交互 | 为音游壁纸挂载轻量状态桥，面板库详情/桌面组件/灵动岛及壁纸端新增一键开启游玩引导与「需使用 Loom 内置音乐播放」提示 | `07541aa` | ✅ 已修复（真桌面实测通过） |
+| **BUG-025** | §3.4B 灵动岛 × §3.5 桌面投放 | 4 层切集进度归零同步 + WebView2 CDP 可信点击/跨源 `iframe` 坐标换算实现默认暂停态自动嗅探起播 | `07541aa` / `e108c84` | ✅ 已修复（真桌面实测通过） |

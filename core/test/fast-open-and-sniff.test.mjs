@@ -1,7 +1,7 @@
 /**
  * 影视播放直开/快升可见窗 & 阅读已有缓存秒开直读回归测试：
  *   1. video.play() 在已过盾域返回 recommendInteractive:true，未过盾域返回 false；
- *   2. views-video-player.js 沙盒：recommendInteractive=true 0 秒直开可见窗、videoSniffPromoted 记忆源后切集直开、隐藏横幅自带「可见窗口过盾/嗅探」按钮；
+ *   2. views-video-player.js 沙盒：默认一律后台静默嗅探（interactive:false），界面仅留「显示嗅探窗口」按钮按需呼出（showSniffWindow）；
  *   3. reader.toc({ cachedOnly:true }) / reader.chapter() / reader.cacheChapters() 在断网/撞盾环境下 0 网络请求秒开已缓存章节与目录、零新增表；未缓存缺 URL 自动补目录；
  *   4. views-reader.js + views-reader-page.js 沙盒：openShelfBook 走 cachedOnly=1 秒开上次阅读章节与 scrollRatio，后台 interactive=0 补目录不重置阅读状态；
  *   5. VideoSniffer.cs C# 5 红线与快速升窗契约（_promoteTimer / AutoPromoteAfterNavMs / AutoPromoteHardMs）及 views-*.js <= 850 行。
@@ -183,7 +183,7 @@ test('FAST-1: video.play 为已过盾嗅探源返回 recommendInteractive:true�
   }
 });
 
-test('FAST-2: views-video-player.js recommendInteractive 直开可见窗、升窗记忆与隐藏横幅按钮', async () => {
+test('FAST-2: views-video-player.js 默认后台静默嗅探，仅留「显示嗅探窗口」按钮按需呼出', async () => {
   const { sandbox, PW, sent } = makeDomSandbox();
   PW.ui.view = 'video';
   PW.ui.video.detail = {
@@ -209,7 +209,7 @@ test('FAST-2: views-video-player.js recommendInteractive 直开可见窗、升�
           sourceId: PW.ui.video.detail.sourceId,
           pageUrl: 'https://www.kk.example/play/ep.html',
           match: '\\.m3u8',
-          timeoutMs: 25000,
+          timeoutMs: 15000,
           recommendInteractive: nextRecommend,
           allowedHosts: ['www.kk.example'],
           headers: {},
@@ -219,37 +219,48 @@ test('FAST-2: views-video-player.js recommendInteractive 直开可见窗、升�
     return { status: 200, text: async () => JSON.stringify({ ok: true }) };
   };
 
-  // 1. recommendInteractive:true -> 0 秒直接发 interactive:true
+  // 1. 即使 recommendInteractive:true，默认仍后台静默嗅探（interactive:false），并展示「显示嗅探窗口」按钮
   sent.length = 0;
   PW.videoPlayEpisode(0);
   await new Promise((r) => setTimeout(r, 20));
   const cmd1 = sent.find((m) => m && m.cmd === 'videoSniff');
   assert.ok(cmd1);
-  assert.equal(cmd1.interactive, true);
-  assert.equal(cmd1.timeoutMs, 120000);
+  assert.equal(cmd1.interactive, false);
+  assert.ok(cmd1.timeoutMs >= 25000);
+  const banner1 = PW.videoPlayerStageHtml();
+  assert.ok(banner1.includes('data-video-player="sniffShield"') && banner1.includes('显示嗅探窗口'));
 
-  // 2. 切新源（recommendInteractive=false）-> 初始走隐藏嗅探，横幅包含可见窗口按钮，收到 videoSniffPromoted 后记住该源
-  PW.ui.video.detail.sourceId = 'kk-new';
+  // 2. 收到 videoSniffPromoted 后仍保持后台静默（sniffChallenge=true, sniffInteractive=false），等待用户按需点显示
+  PW.handleVideoMessage({ type: 'videoSniffPromoted', reqId: PW.ui.video.sniffReqId, reason: 'auto' });
+  assert.equal(PW.ui.video.sniffChallenge, true);
+  assert.equal(PW.ui.video.sniffInteractive, false);
+
+  // 3. 点击「显示嗅探窗口」仅向宿主发送 showSniffWindow 呼出当前后台窗口（不重开嗅探）
+  sent.length = 0;
+  const reqIdBeforeReveal = PW.ui.video.sniffReqId;
+  assert.equal(PW.handleVideoPlayerClick({ dataset: { videoPlayer: 'sniffShield' } }), true);
+  const showCmd = sent.find((m) => m && m.cmd === 'video' && m.action === 'showSniffWindow');
+  assert.ok(showCmd);
+  assert.equal(showCmd.reqId, reqIdBeforeReveal);
+  assert.equal(PW.ui.video.sniffInteractive, true);
+
+  // 4. 切第 2 集：仍默认后台静默（interactive:false）
   nextRecommend = false;
   sent.length = 0;
-  PW.videoPlayEpisode(0);
+  PW.videoPlayEpisode(1);
   await new Promise((r) => setTimeout(r, 20));
   const cmd2 = sent.find((m) => m && m.cmd === 'videoSniff');
   assert.ok(cmd2);
   assert.equal(cmd2.interactive, false);
-  const bannerHtml = PW.videoPlayerStageHtml();
-  assert.ok(bannerHtml.includes('data-video-player="sniffShield"'));
 
-  PW.handleVideoMessage({ type: 'videoSniffPromoted', reqId: PW.ui.video.sniffReqId, reason: 'auto' });
-  assert.equal(PW.ui.video.sniffInteractive, true);
-
-  // 3. 切第 2 集：即使后端 recommendInteractive=false，前端也因已升窗记忆直接发 interactive:true
+  // 5. 嗅探结束报错后再次点击「显示嗅探窗口」，直接发起 visible 重试（interactive:true）
+  PW.handleVideoMessage({ type: 'videoSniffResult', reqId: PW.ui.video.sniffReqId, ok: false, error: '嗅探超时', challengeRequired: true });
+  assert.equal(PW.ui.video.sniffing, false);
   sent.length = 0;
-  PW.videoPlayEpisode(1);
-  await new Promise((r) => setTimeout(r, 20));
-  const cmd3 = sent.find((m) => m && m.cmd === 'videoSniff');
-  assert.ok(cmd3);
-  assert.equal(cmd3.interactive, true);
+  assert.equal(PW.handleVideoPlayerClick({ dataset: { videoPlayer: 'sniffShield' } }), true);
+  const retryCmd = sent.find((m) => m && m.cmd === 'videoSniff');
+  assert.ok(retryCmd);
+  assert.equal(retryCmd.interactive, true);
 });
 
 test('FAST-3: 阅读离线缓存目录与正文 0 网络秒开、不新加 SQLite 表且缺 URL 自动补目录', async () => {
