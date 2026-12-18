@@ -14,6 +14,9 @@
 | **BUG-020** | §3.5 影视播放器 | 看影视剧时点击「全屏」按钮表现异常（无法正常进入真全屏、画面/布局不对，或进入全屏后自动秒退出全屏） | 点击全屏后播放器稳定铺满屏幕（含宿主窗口全屏切换、不自动退出，按 `Esc` 或按钮可正常退出） | 2026-12-14 | 🔴 待修复 |
 | **BUG-021** | §3.5 影视播放器 / 全屏 | 点击影视「全屏」进入全屏时软件直接闪退 | 点击全屏后稳定进入全屏播放且不闪退，按 `Esc` 或按钮可正常退出 | 2026-12-14 | 🔴 待修复 |
 | **BUG-022** | §3.5 影视播放器 / 代理 | 影视播放几分钟会卡死，需稍微拖一下进度条才可以接着播 | 长时间连续播放流畅不断流；遇短网络抖动、广告剔除切点或分片间隙自动恢复，无需人工拖进度条 | 2026-12-15 | 🔴 待修复 |
+| **BUG-023** | 性能 / 内存占用 | 多处创建独立 `CoreWebView2Environment`（白吃 150–300 MB），辅窗隐藏态未休眠，且纯壁纸场景 Node 边车常驻 | 合并共享 WebView2 Environment（隔离场景按需创建、用完释放），隐藏态调用 `TrySuspendAsync()`，纯壁纸不听歌时 Node 边车按需懒启动 | 2026-12-18 | 🔴 待修复 |
+| **BUG-024** | §3.7 音游壁纸交互 | 切到音游壁纸时默认 `rhythm_enabled=0` 且无清晰交互引导，未用内置播放器放歌时看似“假死/无反应” | 面板或壁纸右下角提供“一键开启并进入游玩”引导，未放歌时明确提示“需使用 Loom 内置音乐播放” | 2026-12-18 | 🔴 待修复 |
+| **BUG-025** | §3.4B 灵动岛 × §3.5 桌面投放 | 桌面投放追剧时，灵动岛切换下一集进度条不从头开始；另需排查网页新一集默认暂停是否导致嗅探失败 | 切换下一集后灵动岛进度条正确重置并随新集进度同步；网页默认暂停状态下嗅探仍能稳定捕获媒体流 | 2026-12-18 | 🔴 待修复 |
 
 ---
 
@@ -45,6 +48,30 @@
   1. `core/index.mjs` 未放开 Node 18+ 默认 `server.requestTimeout = 300000`（5 分钟强制断开长连接）；且 `core/video-proxy.mjs` 在收到响应头后未 `req.setTimeout(0)`，上游暂停读取超过 15 秒会被断开，且缺失 `upstream.stream` 的 `error`/`aborted` 下游清理、`filterM3u8Ads` 内联 `patterns` 剔除片段也未插入 `#EXT-X-DISCONTINUITY`。
   2. 前端 `Hls.js` 未设置点播缓冲与容洞参数（`backBufferLength` / `maxBufferHole` / `nudgeMaxRetry`），且 `NETWORK_ERROR` / `bufferStalledError` 与长期 `waiting` 卡死缺少跳洞/重拉/看门狗自愈。
 - **修复状态**：已修复代码并补齐单测，待真桌面实测后归档。
+
+### BUG-023 · 多套 WebView2 进程树与常驻服务内存偏高
+- **模块**：性能 / 内存专项（`src/MainWindow.cs`、`src/Sources.cs`、`src/VideoCastWallpaper.cs`、`src/LyricOverlay.cs`、`src/ReaderFloat.cs`、`src/Core.cs`）
+- **现象**：`MainWindow.cs`、`Sources.cs`、`VideoCastWallpaper.cs` 创建了 3 套独立的 `CoreWebView2Environment`，多拉起多套 Chromium 浏览器 + GPU + 网络进程（额外占用约 150–300 MB 内存）；控制面板隐藏到托盘或歌词/阅读器等辅窗不用时未主动休眠；仅用壁纸不听歌时 Node 边车仍常驻占用约 50 MB 内存。
+- **优化方向**：
+  1. 合并共享 `CoreWebView2Environment`（确实需要隔离的场景才按需创建、用完释放）。
+  2. 控制面板隐藏到托盘、歌词/阅读器等辅窗不用时，主动调用 WebView2 `TrySuspendAsync()` 让渲染进程休眠。
+  3. 只用壁纸不听歌时，支持 Node 边车按需懒启动。
+
+### BUG-024 · 音游壁纸“假死”交互体验
+- **模块**：§3.7 音游壁纸与宿主引导（`src/RhythmEngine.cs`、`wallpapers/音游-霓虹轨道/index.html`、`wallpapers/音游-歌词律动/index.html`、`ui/`）
+- **现象**：用户切到音游壁纸时，因 `rhythm_enabled` 默认为 `0` 且需要二次进入游玩态，叠加未使用 Loom 内置播放器放歌时无明显提示，导致内测用户误以为音游壁纸无反应或功能损坏。
+- **预期与排查线索**：
+  1. 当 `rhythm_enabled=0` 且切到支持音游的壁纸时，在面板或壁纸右下角提供清晰的**一键开启并进入游玩**引导（而非静态提示）。
+  2. 未播放音乐时明确提示“需使用 Loom 内置音乐播放”，杜绝“以为坏了”的反馈。
+
+### BUG-025 · 桌面投放追剧切换下一集灵动岛进度条未归零 & 暂停态嗅探排查
+- **模块**：§3.4B 灵动岛 × §3.5 桌面投放 / 嗅探（`src/VideoCastWallpaper.cs`、`src/DynamicIsland.cs`、`src/DynamicIslandWindow.cs`、`src/VideoSniffer.cs`、`src/MainWindow.Video.cs`）
+- **现象**：
+  1. 桌面投放追剧时，在灵动岛切换下一集后，进度条没有从头开始归零。
+  2. 怀疑此前部分影视网页嗅探失败的原因，可能是网页打开/切换新一集后默认处于暂停状态、未触发播放请求或媒体事件。
+- **排查线索**：
+  - 核查桌面投放切集时灵动岛播放状态快照（`positionMs` / `durationMs`）的重置与推送时机。
+  - 核查 `VideoSniffer.cs` 离屏加载网页嗅探时，对默认暂停（未自动 `play()`）页面的触发与监听逻辑。
 
 ---
 
