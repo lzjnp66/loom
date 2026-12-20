@@ -64,6 +64,10 @@ namespace PenguinWall
 
         private bool _dragging;
         private bool _aiChatEnabled = true;
+        private bool _gazeEnabled = true;
+        private bool _lipSyncEnabled = true;
+        private double _lastGazeX = 99.0;
+        private double _lastGazeY = 99.0;
         private bool _chatInputOpen;
         private POINT _dragStartCursorPx;
         private POINT _dragPrevCursorPx;
@@ -125,6 +129,7 @@ namespace PenguinWall
             root.Background = Brushes.Transparent;
             root.Children.Add(_view);
             Content = root;
+            AiUiTunerBridge.AiUiTunerWpfBridge.Attach(this); // [AI-UI-TUNER-TEMP]
 
             _hitTestTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
             _hitTestTimer.Interval = TimeSpan.FromMilliseconds(50);
@@ -236,8 +241,63 @@ namespace PenguinWall
         public void SetSkin(PetSkinManifest skin)
         {
             _skin = skin;
+            _lastGazeX = 99.0;
+            _lastGazeY = 99.0;
             ApplyWindowSize();
+            SyncAuxTimers();
             if (_pageReady && _hostVisible && !_suspended) PushThemeMessage();
+        }
+
+        private bool ShouldTrackGaze()
+        {
+            return _gazeEnabled && _motion && _skin != null
+                && string.Equals(_skin.Renderer, "live2d", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void SetGazeEnabled(bool enabled)
+        {
+            if (_gazeEnabled == enabled) return;
+            _gazeEnabled = enabled;
+            _lastGazeX = 99.0;
+            _lastGazeY = 99.0;
+            SyncAuxTimers();
+            if (!enabled && _pageReady && _hostVisible && !_suspended)
+            {
+                Dictionary<string, object> gMsg = new Dictionary<string, object>();
+                gMsg["type"] = "petGaze";
+                gMsg["x"] = 0.0;
+                gMsg["y"] = 0.0;
+                Post(gMsg);
+            }
+            if (_pageReady && _hostVisible && !_suspended) PushThemeMessage();
+        }
+
+        public void SetLipSyncEnabled(bool enabled)
+        {
+            if (_lipSyncEnabled == enabled) return;
+            _lipSyncEnabled = enabled;
+            if (!enabled && _pageReady && _hostVisible && !_suspended)
+            {
+                Dictionary<string, object> lMsg = new Dictionary<string, object>();
+                lMsg["type"] = "petLipSync";
+                lMsg["level"] = 0.0;
+                lMsg["speaking"] = false;
+                Post(lMsg);
+            }
+            if (_pageReady && _hostVisible && !_suspended) PushThemeMessage();
+        }
+
+        public void PushLipSync(double level, bool speaking)
+        {
+            if (!_lipSyncEnabled || !_pageReady || !_hostVisible || _suspended) return;
+            double clamped = level;
+            if (clamped < 0.0) clamped = 0.0;
+            else if (clamped > 1.0) clamped = 1.0;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "petLipSync";
+            msg["level"] = Math.Round(clamped, 3);
+            msg["speaking"] = speaking;
+            Post(msg);
         }
 
         public void SetClickThroughLocked(bool locked)
@@ -247,13 +307,9 @@ namespace PenguinWall
             if (locked)
             {
                 if (_chatInputOpen) SetChatInputMode(false, true);
-                _hitTestTimer.Stop();
                 ApplyClickThroughBit(true);
             }
-            else
-            {
-                SyncAuxTimers();
-            }
+            SyncAuxTimers();
         }
 
         public void SetAiChatEnabled(bool enabled)
@@ -576,16 +632,6 @@ namespace PenguinWall
         private void UpdateDynamicClickThrough()
         {
             if (_disposed || !_hostVisible || _suspended) return;
-            if (_clickThroughLocked)
-            {
-                if (!_clickThroughApplied) ApplyClickThroughBit(true);
-                return;
-            }
-            if (_dragging)
-            {
-                if (_clickThroughApplied) ApplyClickThroughBit(false);
-                return;
-            }
 
             POINT curPx;
             if (!Native.GetCursorPos(out curPx)) return;
@@ -594,23 +640,56 @@ namespace PenguinWall
             double curDipX = curPx.X / sx;
             double curDipY = curPx.Y / sy;
 
-            const double pad = 24.0;
-            bool nearWindow = curDipX >= Left - pad && curDipX <= Left + Width + pad
-                && curDipY >= Top - pad && curDipY <= Top + Height + pad;
-
-            bool inInteractive = false;
-            if (nearWindow)
+            if (_clickThroughLocked)
             {
-                double localX = curDipX - Left;
-                double localY = curDipY - Top;
-                inInteractive = DesktopPetPolicy.IsPointInInteractiveRegion(
-                    localX, localY, _hitBox, _bubbleRect, _bubbleVisible);
+                if (!_clickThroughApplied) ApplyClickThroughBit(true);
+            }
+            else if (_dragging)
+            {
+                if (_clickThroughApplied) ApplyClickThroughBit(false);
+            }
+            else
+            {
+                const double pad = 24.0;
+                bool nearWindow = curDipX >= Left - pad && curDipX <= Left + Width + pad
+                    && curDipY >= Top - pad && curDipY <= Top + Height + pad;
+
+                bool inInteractive = false;
+                if (nearWindow)
+                {
+                    double localX = curDipX - Left;
+                    double localY = curDipY - Top;
+                    inInteractive = DesktopPetPolicy.IsPointInInteractiveRegion(
+                        localX, localY, _hitBox, _bubbleRect, _bubbleVisible);
+                }
+
+                bool wantThrough = DesktopPetPolicy.ShouldEnableClickThrough(false, nearWindow, inInteractive);
+                if (wantThrough != _clickThroughApplied)
+                {
+                    ApplyClickThroughBit(wantThrough);
+                }
             }
 
-            bool wantThrough = DesktopPetPolicy.ShouldEnableClickThrough(false, nearWindow, inInteractive);
-            if (wantThrough != _clickThroughApplied)
+            if (ShouldTrackGaze() && _pageReady)
             {
-                ApplyClickThroughBit(wantThrough);
+                double anchorX = Left + Width * 0.5;
+                double anchorY = Top + Height * 0.44;
+                double gx = (curDipX - anchorX) / 420.0;
+                double gy = (anchorY - curDipY) / 420.0;
+                if (gx < -1.0) gx = -1.0;
+                else if (gx > 1.0) gx = 1.0;
+                if (gy < -1.0) gy = -1.0;
+                else if (gy > 1.0) gy = 1.0;
+                if (Math.Abs(gx - _lastGazeX) > 0.015 || Math.Abs(gy - _lastGazeY) > 0.015)
+                {
+                    _lastGazeX = gx;
+                    _lastGazeY = gy;
+                    Dictionary<string, object> gMsg = new Dictionary<string, object>();
+                    gMsg["type"] = "petGaze";
+                    gMsg["x"] = Math.Round(gx, 3);
+                    gMsg["y"] = Math.Round(gy, 3);
+                    Post(gMsg);
+                }
             }
         }
 
@@ -622,15 +701,15 @@ namespace PenguinWall
                 _wanderTimer.Stop();
                 return;
             }
-            if (!_clickThroughLocked)
+            if (!_clickThroughLocked || ShouldTrackGaze())
             {
                 if (!_hitTestTimer.IsEnabled) _hitTestTimer.Start();
             }
             else
             {
                 _hitTestTimer.Stop();
-                ApplyClickThroughBit(true);
             }
+            if (_clickThroughLocked) ApplyClickThroughBit(true);
 
             if (_motion && !_rhythmEdgeActive)
             {
@@ -1133,6 +1212,8 @@ namespace PenguinWall
             msg["visible"] = _hostVisible;
             msg["accent"] = _accentHex;
             msg["aiChatEnabled"] = _aiChatEnabled;
+            msg["gazeTracking"] = _gazeEnabled;
+            msg["lipSync"] = _lipSyncEnabled;
             if (_skin != null)
             {
                 msg["skinManifest"] = _skin.RawJson;
@@ -1149,6 +1230,8 @@ namespace PenguinWall
             msg["motion"] = _motion;
             msg["accent"] = _accentHex;
             msg["aiChatEnabled"] = _aiChatEnabled;
+            msg["gazeTracking"] = _gazeEnabled;
+            msg["lipSync"] = _lipSyncEnabled;
             if (_skin != null)
             {
                 msg["skinManifest"] = _skin.RawJson;

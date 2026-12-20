@@ -257,6 +257,7 @@
   }
 
   var WIDGET_SCALE_OPTIONS = [75, 90, 100, 115, 125, 150];
+  var PET_SCALE_OPTIONS = [75, 90, 100, 115, 125, 150, 175, 200];
   var WIDGET_KIND_LABELS = {
     widget: "桌面小组件",
     engine: "交互引擎",
@@ -335,7 +336,7 @@
         '<button type="button" class="btn tiny primary" data-pet-action="pat">摸摸头</button>' +
         '<button type="button" class="btn tiny" data-pet-action="feed">喂小鱼干</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="resetPosition">归位任务栏</button>' +
-        '<button type="button" class="btn tiny ghost" data-pet-action="importSkin">导入皮肤…</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="importSkin" title="支持 Live2D (.model3.json)、压缩包 (.zip)、动态图 (.gif/.webp) 与 skin.json">导入皮肤…</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="rescanSkins">扫描皮肤</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="openSkinsFolder">皮肤目录</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="testVoice">试听语音</button>' +
@@ -353,10 +354,11 @@
       '<div class="rhythm-inline-grid">' +
         '<label class="rhythm-inline-field"><span>桌宠皮肤</span>' +
           '<select id="setPetSkin">' + skins.map(function (sk) {
-            return '<option value="' + esc(sk.id) + '"' + (sk.id === curSkin ? " selected" : "") + ">" + esc(sk.name || sk.id) + "</option>";
+            var rTag = sk.renderer === "live2d" ? " [Live2D]" : (sk.renderer === "animated" ? " [动图]" : "");
+            return '<option value="' + esc(sk.id) + '"' + (sk.id === curSkin ? " selected" : "") + ">" + esc((sk.name || sk.id) + rTag) + "</option>";
           }).join("") + "</select></label>" +
         '<label class="rhythm-inline-field"><span>缩放比例</span>' +
-          '<select id="setPetScale">' + WIDGET_SCALE_OPTIONS.map(function (sc) {
+          '<select id="setPetScale">' + PET_SCALE_OPTIONS.map(function (sc) {
             return '<option value="' + sc + '"' + (curScale === sc ? " selected" : "") + ">" + sc + "%</option>";
           }).join("") + "</select></label>" +
         '<label class="rhythm-inline-field"><span>语音槽位</span>' +
@@ -371,6 +373,10 @@
           switchHtml("setPetClickThrough", !!p.clickThrough, true) + "</label>" +
         '<label class="rhythm-inline-field"><span>允许 AI 气泡对话</span>' +
           switchHtml("setPetAiChat", p.aiChatEnabled !== false, true) + "</label>" +
+        '<label class="rhythm-inline-field"><span>鼠标视线追踪</span>' +
+          switchHtml("setPetGaze", p.gazeTracking !== false, true) + "</label>" +
+        '<label class="rhythm-inline-field"><span>口型同步</span>' +
+          switchHtml("setPetLipSync", p.lipSync !== false, true) + "</label>" +
       "</div>" +
     "</div>";
   }
@@ -554,6 +560,8 @@
     bindVal("setPetHotkey", "petHotkey");
     bindCheck("setPetClickThrough", "petClickThrough");
     bindCheck("setPetAiChat", "petAiChatEnabled");
+    bindCheck("setPetGaze", "petGazeTracking");
+    bindCheck("setPetLipSync", "petLipSync");
     var pChat = $("petQuickChatInput");
     if (pChat) {
       pChat.onkeydown = function (ev) {

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
@@ -27,6 +28,7 @@ namespace PenguinWall
         public string Author = "";
         public string Renderer = "spritesheet";
         public string FolderPath = "";
+        public string Live2DModelPath = "";
         public int FrameWidth = 160;
         public int FrameHeight = 160;
         public Rect HitBox = new Rect(46, 98, 148, 168);
@@ -67,7 +69,7 @@ namespace PenguinWall
         public const int MinWidth = 180;
         public const int MinHeight = 200;
         public const int MinScale = 75;
-        public const int MaxScale = 150;
+        public const int MaxScale = 200;
         public const double GravityPxPerSec2 = 1650.0;
         public const double AirDragPerSec = 1.6;
         public const double WallRestitution = 0.45;
@@ -77,7 +79,8 @@ namespace PenguinWall
         private static readonly Regex SkinIdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.Compiled);
         private static readonly HashSet<string> AllowedAssetExts = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            ".png", ".webp", ".gif", ".svg", ".json", ".wav"
+            ".png", ".webp", ".gif", ".svg", ".json", ".wav",
+            ".moc3", ".jpg", ".jpeg", ".mp3", ".ogg"
         };
 
         [StructLayout(LayoutKind.Sequential)]
@@ -116,6 +119,61 @@ namespace PenguinWall
             string s = (raw ?? "").Trim().ToLowerInvariant();
             if (s.Length == 0) return "";
             return SkinIdPattern.IsMatch(s) ? s : "";
+        }
+
+        public static bool IsAllowedSkinAssetExtension(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            string ext = Path.GetExtension(path);
+            return !string.IsNullOrEmpty(ext) && AllowedAssetExts.Contains(ext);
+        }
+
+        public static string BuildSafeSkinId(string rawName, string fallbackPrefix)
+        {
+            string raw = (rawName ?? "").Trim();
+            string prefix = Regex.Replace((fallbackPrefix ?? "skin").Trim().ToLowerInvariant(), "[^a-z0-9]+", "");
+            if (prefix.Length == 0) prefix = "skin";
+            if (prefix.Length > 12) prefix = prefix.Substring(0, 12);
+
+            string slug = Regex.Replace(raw.ToLowerInvariant(), "[^a-z0-9_-]+", "-").Trim('-', '_');
+            if (slug.Length > 48) slug = slug.Substring(0, 48).Trim('-', '_');
+            string checkedSlug = SanitizeSkinId(slug);
+            if (checkedSlug.Length > 0) return checkedSlug;
+
+            string hashHex = "00000000";
+            try
+            {
+                using (SHA256 sha = SHA256.Create())
+                {
+                    byte[] bytes = Encoding.UTF8.GetBytes(raw.Length > 0 ? raw : prefix);
+                    byte[] digest = sha.ComputeHash(bytes);
+                    StringBuilder sb = new StringBuilder(8);
+                    for (int i = 0; i < 4; i++) sb.Append(digest[i].ToString("x2", CultureInfo.InvariantCulture));
+                    hashHex = sb.ToString();
+                }
+            }
+            catch (Exception) { }
+            return SanitizeSkinId(prefix + "-" + hashHex);
+        }
+
+        public static bool IsSafeZipEntryPath(string entryFullName, out string normalizedRel)
+        {
+            normalizedRel = "";
+            if (string.IsNullOrEmpty(entryFullName)) return false;
+            if (entryFullName.IndexOf('\0') >= 0) return false;
+            if (entryFullName.IndexOf(':') >= 0) return false;
+            if (entryFullName.StartsWith("/", StringComparison.Ordinal) || entryFullName.StartsWith("\\", StringComparison.Ordinal)) return false;
+
+            string slash = entryFullName.Replace('\\', '/');
+            string[] parts = slash.Split(new char[] { '/' }, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 0) return false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string seg = parts[i];
+                if (seg == "." || seg == ".." || seg.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+            }
+            normalizedRel = string.Join("/", parts);
+            return normalizedRel.Length > 0;
         }
 
         public static bool IsSafeSkinAssetPath(string skinDir, string relPath, out string fullPath)
@@ -475,36 +533,56 @@ namespace PenguinWall
                     if (root == null) continue;
                     if (!seen.Add(id)) continue;
 
-                    Dictionary<string, object> statesRaw = Dict(root, "states");
-                    if (statesRaw == null || statesRaw.Count == 0)
-                    {
-                        Log.Write("pet: skip skin without states: " + id);
-                        continue;
-                    }
+                    string renderer = (Str(root, "renderer") ?? "spritesheet").Trim().ToLowerInvariant();
+                    if (renderer == "gif" || renderer == "image") renderer = "animated";
 
                     Dictionary<string, PetSkinStateInfo> parsedStates =
                         new Dictionary<string, PetSkinStateInfo>(StringComparer.OrdinalIgnoreCase);
-                    bool allAssetsSafe = true;
-                    foreach (KeyValuePair<string, object> kv in statesRaw)
+                    string live2dModelRel = "";
+
+                    if (renderer == "live2d")
                     {
-                        Dictionary<string, object> sd = kv.Value as Dictionary<string, object>;
-                        if (sd == null) continue;
-                        string relSheet = (Str(sd, "sheet") ?? "").Trim();
-                        string fullSheet;
-                        if (!DesktopPetPolicy.IsSafeSkinAssetPath(dir, relSheet, out fullSheet) || !File.Exists(fullSheet))
+                        Dictionary<string, object> l2d = Dict(root, "live2d");
+                        string rawModel = (Str(l2d, "model") ?? "").Trim();
+                        string l2dErr;
+                        if (!ValidateLive2DModelFiles(dir, rawModel, out l2dErr))
                         {
-                            Log.Write("pet: skip skin '" + id + "' due to unsafe/missing asset '" + relSheet + "'");
-                            allAssetsSafe = false;
-                            break;
+                            Log.Write("pet: skip live2d skin '" + id + "': " + l2dErr);
+                            continue;
                         }
-                        PetSkinStateInfo info = new PetSkinStateInfo();
-                        info.Sheet = relSheet.Replace('\\', '/');
-                        info.Frames = Math.Max(1, Int(sd, "frames", 1));
-                        info.Fps = Math.Max(1, Math.Min(60, Int(sd, "fps", 6)));
-                        info.Loop = Bool(sd, "loop", true);
-                        parsedStates[kv.Key] = info;
+                        live2dModelRel = rawModel.Replace('\\', '/');
                     }
-                    if (!allAssetsSafe || parsedStates.Count == 0) continue;
+                    else
+                    {
+                        Dictionary<string, object> statesRaw = Dict(root, "states");
+                        if (statesRaw == null || statesRaw.Count == 0)
+                        {
+                            Log.Write("pet: skip skin without states: " + id);
+                            continue;
+                        }
+
+                        bool allAssetsSafe = true;
+                        foreach (KeyValuePair<string, object> kv in statesRaw)
+                        {
+                            Dictionary<string, object> sd = kv.Value as Dictionary<string, object>;
+                            if (sd == null) continue;
+                            string relSheet = (Str(sd, "sheet") ?? "").Trim();
+                            string fullSheet;
+                            if (!DesktopPetPolicy.IsSafeSkinAssetPath(dir, relSheet, out fullSheet) || !File.Exists(fullSheet))
+                            {
+                                Log.Write("pet: skip skin '" + id + "' due to unsafe/missing asset '" + relSheet + "'");
+                                allAssetsSafe = false;
+                                break;
+                            }
+                            PetSkinStateInfo info = new PetSkinStateInfo();
+                            info.Sheet = relSheet.Replace('\\', '/');
+                            info.Frames = Math.Max(1, Int(sd, "frames", 1));
+                            info.Fps = Math.Max(1, Math.Min(60, Int(sd, "fps", 6)));
+                            info.Loop = Bool(sd, "loop", true);
+                            parsedStates[kv.Key] = info;
+                        }
+                        if (!allAssetsSafe || parsedStates.Count == 0) continue;
+                    }
 
                     PetSkinManifest m = new PetSkinManifest();
                     m.Id = id;
@@ -512,8 +590,9 @@ namespace PenguinWall
                     if (m.Name.Length == 0) m.Name = id;
                     m.Version = (Str(root, "version") ?? "1.0.0").Trim();
                     m.Author = (Str(root, "author") ?? "").Trim();
-                    m.Renderer = (Str(root, "renderer") ?? "spritesheet").Trim().ToLowerInvariant();
+                    m.Renderer = renderer;
                     m.FolderPath = Path.GetFullPath(dir);
+                    m.Live2DModelPath = live2dModelRel;
                     m.FrameWidth = Math.Max(32, Int(root, "frameWidth", 160));
                     m.FrameHeight = Math.Max(32, Int(root, "frameHeight", 160));
                     Dictionary<string, object> hb = Dict(root, "hitBox");
@@ -630,116 +709,180 @@ namespace PenguinWall
             }
         }
 
-        public static bool ImportSkinFolder(string sourceDir, string petDir, out string importedId, out string error)
+        public static string CombineRelPath(string relDir, string childRel)
         {
-            importedId = "";
-            error = "";
-            if (string.IsNullOrEmpty(sourceDir) || !Directory.Exists(sourceDir))
-            {
-                error = "皮肤源目录不存在";
-                return false;
-            }
-            string manifestPath = Path.Combine(sourceDir, "skin.json");
-            if (!File.Exists(manifestPath))
-            {
-                error = "所选目录缺少 skin.json";
-                return false;
-            }
+            string c = (childRel ?? "").Trim().Replace('\\', '/');
+            if (c.Length == 0) return "";
+            if (string.IsNullOrEmpty(relDir)) return c;
+            string d = relDir.Trim().Replace('\\', '/').Trim('/');
+            return d.Length == 0 ? c : (d + "/" + c);
+        }
 
+        public static bool CollectLive2DReferences(
+            string modelJsonText,
+            string modelRelDir,
+            out List<string> requiredRelPaths,
+            out List<string> optionalRelPaths,
+            out Dictionary<string, object> rawModelJson,
+            out string error)
+        {
+            requiredRelPaths = new List<string>();
+            optionalRelPaths = new List<string>();
+            rawModelJson = null;
+            error = "";
+            if (string.IsNullOrEmpty(modelJsonText))
+            {
+                error = "Live2D model3.json 内容为空";
+                return false;
+            }
             try
             {
                 JavaScriptSerializer json = new JavaScriptSerializer();
-                json.MaxJsonLength = 2 * 1024 * 1024;
-                string raw = File.ReadAllText(manifestPath, new UTF8Encoding(false));
-                Dictionary<string, object> root = json.Deserialize<Dictionary<string, object>>(raw);
-                if (root == null)
-                {
-                    error = "skin.json 解析失败";
-                    return false;
-                }
-
-                string folderFallback = Path.GetFileName(sourceDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                string id = DesktopPetPolicy.SanitizeSkinId(Str(root, "id"));
-                if (id.Length == 0) id = DesktopPetPolicy.SanitizeSkinId(folderFallback);
-                if (id.Length == 0)
-                {
-                    error = "皮肤 ID 无效（仅支持小写字母、数字、- 和 _）";
-                    return false;
-                }
-
-                Dictionary<string, object> statesRaw = Dict(root, "states");
-                if (statesRaw == null || statesRaw.Count == 0)
-                {
-                    error = "skin.json 缺少有效的 states 动作定义";
-                    return false;
-                }
-
-                List<KeyValuePair<string, string>> filesToCopy = new List<KeyValuePair<string, string>>();
-                foreach (KeyValuePair<string, object> kv in statesRaw)
-                {
-                    Dictionary<string, object> sd = kv.Value as Dictionary<string, object>;
-                    if (sd == null) continue;
-                    string relSheet = (Str(sd, "sheet") ?? "").Trim();
-                    string fullSrc;
-                    if (!DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, relSheet, out fullSrc) || !File.Exists(fullSrc))
-                    {
-                        error = "皮肤资源校验失败或缺失：" + relSheet;
-                        return false;
-                    }
-                    filesToCopy.Add(new KeyValuePair<string, string>(relSheet.Replace('/', Path.DirectorySeparatorChar), fullSrc));
-                }
-                if (filesToCopy.Count == 0)
-                {
-                    error = "skin.json 未包含有效的动作贴图";
-                    return false;
-                }
-
-                string sfxSrcDir = Path.Combine(sourceDir, "sfx");
-                if (Directory.Exists(sfxSrcDir))
-                {
-                    string[] wavs = Directory.GetFiles(sfxSrcDir, "*.wav", SearchOption.TopDirectoryOnly);
-                    for (int i = 0; i < wavs.Length; i++)
-                    {
-                        string relWav = Path.Combine("sfx", Path.GetFileName(wavs[i]));
-                        string fullWav;
-                        if (DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, relWav, out fullWav) && File.Exists(fullWav))
-                        {
-                            filesToCopy.Add(new KeyValuePair<string, string>(relWav, fullWav));
-                        }
-                    }
-                }
-
-                string skinsRoot = DefaultSkinsDir(petDir);
-                string targetDir = Path.Combine(skinsRoot, id);
-                Directory.CreateDirectory(targetDir);
-
-                string targetManifest = Path.Combine(targetDir, "skin.json");
-                if (!string.Equals(Path.GetFullPath(manifestPath), Path.GetFullPath(targetManifest), StringComparison.OrdinalIgnoreCase))
-                {
-                    File.Copy(manifestPath, targetManifest, true);
-                }
-
-                for (int i = 0; i < filesToCopy.Count; i++)
-                {
-                    string relNative = filesToCopy[i].Key;
-                    string srcFile = filesToCopy[i].Value;
-                    string dstFile = Path.Combine(targetDir, relNative);
-                    string dstParent = Path.GetDirectoryName(dstFile);
-                    if (!string.IsNullOrEmpty(dstParent)) Directory.CreateDirectory(dstParent);
-                    if (!string.Equals(Path.GetFullPath(srcFile), Path.GetFullPath(dstFile), StringComparison.OrdinalIgnoreCase))
-                    {
-                        File.Copy(srcFile, dstFile, true);
-                    }
-                }
-
-                importedId = id;
-                return true;
+                json.MaxJsonLength = 4 * 1024 * 1024;
+                rawModelJson = json.Deserialize<Dictionary<string, object>>(modelJsonText);
             }
             catch (Exception ex)
             {
-                error = "导入皮肤失败：" + ex.Message;
+                error = "Live2D model3.json 解析失败：" + ex.Message;
                 return false;
             }
+            if (rawModelJson == null)
+            {
+                error = "Live2D model3.json 格式无效";
+                return false;
+            }
+            Dictionary<string, object> refs = Dict(rawModelJson, "FileReferences");
+            if (refs == null)
+            {
+                error = "model3.json 缺少 FileReferences 字段";
+                return false;
+            }
+
+            string moc = (Str(refs, "Moc") ?? "").Trim();
+            if (moc.Length == 0 || !moc.EndsWith(".moc3", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "model3.json 缺少有效的 .moc3 文件引用";
+                return false;
+            }
+            requiredRelPaths.Add(CombineRelPath(modelRelDir, moc));
+
+            object texObj;
+            if (!refs.TryGetValue("Textures", out texObj) || texObj == null)
+            {
+                error = "model3.json 缺少 Textures 贴图列表";
+                return false;
+            }
+            System.Collections.ArrayList texList = texObj as System.Collections.ArrayList;
+            object[] texArr = texObj as object[];
+            if (texList != null)
+            {
+                for (int i = 0; i < texList.Count; i++)
+                {
+                    string tp = Convert.ToString(texList[i] ?? "", CultureInfo.InvariantCulture).Trim();
+                    if (tp.Length > 0) requiredRelPaths.Add(CombineRelPath(modelRelDir, tp));
+                }
+            }
+            else if (texArr != null)
+            {
+                for (int i = 0; i < texArr.Length; i++)
+                {
+                    string tp = Convert.ToString(texArr[i] ?? "", CultureInfo.InvariantCulture).Trim();
+                    if (tp.Length > 0) requiredRelPaths.Add(CombineRelPath(modelRelDir, tp));
+                }
+            }
+            if (requiredRelPaths.Count < 2)
+            {
+                error = "model3.json 至少需要 1 张有效贴图";
+                return false;
+            }
+
+            string[] singleOptKeys = new string[] { "Physics", "Pose", "DisplayInfo", "UserData" };
+            for (int i = 0; i < singleOptKeys.Length; i++)
+            {
+                string opt = (Str(refs, singleOptKeys[i]) ?? "").Trim();
+                if (opt.Length > 0) optionalRelPaths.Add(CombineRelPath(modelRelDir, opt));
+            }
+
+            List<Dictionary<string, object>> exprItems = DictList(refs, "Expressions");
+            for (int i = 0; i < exprItems.Count; i++)
+            {
+                string ef = (Str(exprItems[i], "File") ?? "").Trim();
+                if (ef.Length > 0) optionalRelPaths.Add(CombineRelPath(modelRelDir, ef));
+            }
+
+            Dictionary<string, object> motions = Dict(refs, "Motions");
+            if (motions != null)
+            {
+                foreach (KeyValuePair<string, object> mkv in motions)
+                {
+                    List<Dictionary<string, object>> mList = AsDictList(mkv.Value);
+                    for (int i = 0; i < mList.Count; i++)
+                    {
+                        string mf = (Str(mList[i], "File") ?? "").Trim();
+                        if (mf.Length > 0) optionalRelPaths.Add(CombineRelPath(modelRelDir, mf));
+                        string ms = (Str(mList[i], "Sound") ?? "").Trim();
+                        if (ms.Length > 0) optionalRelPaths.Add(CombineRelPath(modelRelDir, ms));
+                    }
+                }
+            }
+            return true;
+        }
+
+        public static bool ValidateLive2DModelFiles(string skinDir, string relModelPath, out string error)
+        {
+            error = "";
+            if (string.IsNullOrEmpty(relModelPath) || !relModelPath.EndsWith(".model3.json", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "live2d.model 必须是安全的 .model3.json 相对路径";
+                return false;
+            }
+            string fullModel;
+            if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, relModelPath, out fullModel) || !File.Exists(fullModel))
+            {
+                error = "Live2D model3.json 缺失或路径不安全：" + relModelPath;
+                return false;
+            }
+            string modelRelDir = Path.GetDirectoryName(relModelPath.Replace('/', Path.DirectorySeparatorChar)) ?? "";
+            modelRelDir = modelRelDir.Replace('\\', '/');
+            string text;
+            try { text = File.ReadAllText(fullModel, new UTF8Encoding(false)); }
+            catch (Exception ex)
+            {
+                error = "读取 model3.json 失败：" + ex.Message;
+                return false;
+            }
+
+            List<string> reqPaths;
+            List<string> optPaths;
+            Dictionary<string, object> rawModel;
+            if (!CollectLive2DReferences(text, modelRelDir, out reqPaths, out optPaths, out rawModel, out error))
+            {
+                return false;
+            }
+            for (int i = 0; i < reqPaths.Count; i++)
+            {
+                string fullReq;
+                if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, reqPaths[i], out fullReq) || !File.Exists(fullReq))
+                {
+                    error = "Live2D 必需资源缺失或路径不安全：" + reqPaths[i];
+                    return false;
+                }
+            }
+            for (int i = 0; i < optPaths.Count; i++)
+            {
+                string fullOpt;
+                if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, optPaths[i], out fullOpt))
+                {
+                    error = "Live2D 可选资源路径不安全：" + optPaths[i];
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static bool ImportSkinFolder(string sourceDir, string petDir, out string importedId, out string error)
+        {
+            return DesktopPetSkinImporter.ImportSkinFromPath(sourceDir, petDir, out importedId, out error);
         }
 
         private static string Str(Dictionary<string, object> d, string key)
@@ -784,12 +927,51 @@ namespace PenguinWall
             catch (Exception) { return fallback; }
         }
 
-        private static Dictionary<string, object> Dict(Dictionary<string, object> d, string key)
+        internal static Dictionary<string, object> Dict(Dictionary<string, object> d, string key)
         {
             if (d == null) return null;
             object v;
             if (!d.TryGetValue(key, out v)) return null;
             return v as Dictionary<string, object>;
+        }
+
+        internal static List<Dictionary<string, object>> DictList(Dictionary<string, object> d, string key)
+        {
+            if (d == null) return new List<Dictionary<string, object>>();
+            object v;
+            if (!d.TryGetValue(key, out v)) return new List<Dictionary<string, object>>();
+            return AsDictList(v);
+        }
+
+        internal static List<Dictionary<string, object>> AsDictList(object v)
+        {
+            List<Dictionary<string, object>> res = new List<Dictionary<string, object>>();
+            if (v == null) return res;
+            System.Collections.ArrayList al = v as System.Collections.ArrayList;
+            if (al != null)
+            {
+                for (int i = 0; i < al.Count; i++)
+                {
+                    Dictionary<string, object> item = al[i] as Dictionary<string, object>;
+                    if (item != null) res.Add(item);
+                }
+                return res;
+            }
+            object[] arr = v as object[];
+            if (arr != null)
+            {
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    Dictionary<string, object> item = arr[i] as Dictionary<string, object>;
+                    if (item != null) res.Add(item);
+                }
+            }
+            return res;
+        }
+
+        internal static string StrPub(Dictionary<string, object> d, string key)
+        {
+            return Str(d, key);
         }
     }
 }

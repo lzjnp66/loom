@@ -27,6 +27,7 @@ namespace PenguinWall
         public Func<bool> IsReaderTtsBusy;
         public Func<string> GetReaderVoiceName;
         public Func<int> GetReaderTtsRate;
+        public Action<double, bool> LipSyncChanged;
 
         public string Mode { get { return _mode; } }
         public bool HasSynthInstance { get { return _synth != null; } }
@@ -115,6 +116,10 @@ namespace PenguinWall
                     {
                         _synth = new SpeechSynthesizer();
                         _synth.SetOutputToDefaultAudioDevice();
+                        _synth.SpeakStarted += delegate { RaiseLipSync(0.35, true); };
+                        _synth.VisemeReached += delegate(object s, VisemeReachedEventArgs ev) { RaiseLipSync(MapVisemeToOpen(ev.Viseme), true); };
+                        _synth.SpeakProgress += delegate { RaiseLipSync(0.55, true); };
+                        _synth.SpeakCompleted += delegate { RaiseLipSync(0.0, false); };
                     }
                     if (_synth.State == SynthesizerState.Paused) _synth.Resume();
                     _synth.SpeakAsyncCancelAll();
@@ -166,6 +171,26 @@ namespace PenguinWall
                     catch (Exception) { }
                 }
             }
+            RaiseLipSync(0.0, false);
+        }
+
+        private void RaiseLipSync(double level, bool speaking)
+        {
+            Action<double, bool> cb = LipSyncChanged;
+            if (cb == null) return;
+            double clamped = level;
+            if (clamped < 0.0) clamped = 0.0;
+            else if (clamped > 1.0) clamped = 1.0;
+            try { cb(clamped, speaking); }
+            catch (Exception) { }
+        }
+
+        private static double MapVisemeToOpen(int viseme)
+        {
+            if (viseme == 0) return 0.0;
+            if (viseme == 1 || viseme == 2 || viseme == 4 || viseme == 9 || viseme == 10 || viseme == 11) return 0.90;
+            if (viseme == 3 || viseme == 5 || viseme == 6 || viseme == 8 || viseme == 12) return 0.62;
+            return 0.35;
         }
 
         public static string SanitizeCueName(string raw)

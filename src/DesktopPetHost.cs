@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Windows;
 using System.Windows.Interop;
@@ -38,6 +39,8 @@ namespace PenguinWall
         private bool _clickThrough;
         private int _scale = 100;
         private bool _aiChatEnabled = true;
+        private bool _gazeTracking = true;
+        private bool _lipSync = true;
         private string _voiceMode = "off";
         private string _hotkey = "off";
         private bool _motion = true;
@@ -90,6 +93,13 @@ namespace PenguinWall
 
             _state = DesktopPetStore.LoadState(storePath);
             RefreshSkinsInternal();
+            _audio.LipSyncChanged = delegate(double level, bool speaking)
+            {
+                DispatchUi(delegate
+                {
+                    if (_window != null) _window.PushLipSync(level, speaking);
+                });
+            };
         }
 
         public bool Enabled { get { return _enabled; } }
@@ -98,6 +108,8 @@ namespace PenguinWall
         public bool ClickThrough { get { return _clickThrough; } }
         public int Scale { get { return _scale; } }
         public bool AiChatEnabled { get { return _aiChatEnabled; } }
+        public bool GazeTracking { get { return _gazeTracking; } }
+        public bool LipSync { get { return _lipSync; } }
         public string VoiceMode { get { return _voiceMode; } }
         public string Hotkey { get { return _hotkey; } }
         public int BusSubscriptionCount { get { return _busSubs.Count; } }
@@ -116,11 +128,29 @@ namespace PenguinWall
             bool motion,
             bool webViewSuspend)
         {
+            Configure(enabled, skinId, clickThrough, scale, aiChatEnabled, voiceMode, hotkey, motion, webViewSuspend, true, true);
+        }
+
+        public void Configure(
+            bool enabled,
+            string skinId,
+            bool clickThrough,
+            int scale,
+            bool aiChatEnabled,
+            string voiceMode,
+            string hotkey,
+            bool motion,
+            bool webViewSuspend,
+            bool gazeTracking,
+            bool lipSync)
+        {
             _enabled = enabled;
             _skinId = ResolveValidSkinId(skinId);
             _clickThrough = clickThrough;
             _scale = DesktopPetPolicy.ClampScale(scale);
             _aiChatEnabled = aiChatEnabled;
+            _gazeTracking = gazeTracking;
+            _lipSync = lipSync;
             _voiceMode = DesktopPetPolicy.NormalizeVoiceMode(voiceMode);
             string hk = (hotkey ?? "off").Trim();
             _hotkey = hk.Length > 0 ? hk : "off";
@@ -134,7 +164,12 @@ namespace PenguinWall
                 return;
             }
             EnsureRuntime();
-            if (_window != null) _window.SetAiChatEnabled(_aiChatEnabled);
+            if (_window != null)
+            {
+                _window.SetAiChatEnabled(_aiChatEnabled);
+                _window.SetGazeEnabled(_gazeTracking);
+                _window.SetLipSyncEnabled(_lipSync);
+            }
         }
 
         public string SetEnabled(bool enabled)
@@ -229,6 +264,32 @@ namespace PenguinWall
                 _config.Save();
             }
             if (_window != null) _window.SetAiChatEnabled(enabled);
+            RaiseChanged();
+        }
+
+        public void SetGazeTracking(bool enabled)
+        {
+            if (_gazeTracking == enabled) return;
+            _gazeTracking = enabled;
+            if (_config != null)
+            {
+                _config.Set("pet_gaze_tracking", enabled);
+                _config.Save();
+            }
+            if (_window != null) _window.SetGazeEnabled(enabled);
+            RaiseChanged();
+        }
+
+        public void SetLipSync(bool enabled)
+        {
+            if (_lipSync == enabled) return;
+            _lipSync = enabled;
+            if (_config != null)
+            {
+                _config.Set("pet_lip_sync", enabled);
+                _config.Save();
+            }
+            if (_window != null) _window.SetLipSyncEnabled(enabled);
             RaiseChanged();
         }
 
@@ -389,16 +450,23 @@ namespace PenguinWall
 
         public bool ImportSkinFromFolder(string sourceDir, out string message)
         {
+            return ImportSkinFromPath(sourceDir, out message);
+        }
+
+        public bool ImportSkinFromPath(string sourcePath, out string message)
+        {
             string importedId;
             string error;
-            if (!DesktopPetStore.ImportSkinFolder(sourceDir, _petDir, out importedId, out error))
+            if (!DesktopPetSkinImporter.ImportSkinFromPath(sourcePath, _petDir, out importedId, out error))
             {
                 message = error;
                 return false;
             }
             RefreshSkinsInternal();
             SetSkin(importedId);
-            message = "已导入并启用皮肤「" + importedId + "」";
+            PetSkinManifest sm = FindSkin(importedId);
+            string display = sm != null && sm.Name.Length > 0 ? sm.Name : importedId;
+            message = "已导入并启用皮肤「" + display + "」";
             return true;
         }
 
@@ -537,6 +605,10 @@ namespace PenguinWall
             d["scale"] = _scale;
             d["clickThrough"] = _clickThrough;
             d["aiChatEnabled"] = _aiChatEnabled;
+            d["gazeTracking"] = _gazeTracking;
+            d["lipSync"] = _lipSync;
+            PetSkinManifest activeSkin = FindSkin(_skinId);
+            d["currentRenderer"] = activeSkin != null ? activeSkin.Renderer : "spritesheet";
             d["voiceMode"] = _voiceMode;
             d["hotkey"] = _hotkey;
             d["affection"] = _state != null ? _state.Affection : 0;
@@ -599,6 +671,8 @@ namespace PenguinWall
                 win.FeedRequested += delegate { Feed(); };
                 win.ChatRequested += delegate(string text) { SendChat(text); };
                 win.SetAiChatEnabled(_aiChatEnabled);
+                win.SetGazeEnabled(_gazeTracking);
+                win.SetLipSyncEnabled(_lipSync);
 
                 _window = win;
                 if (_fullscreenOrLocked || _bossHidden)
@@ -925,7 +999,7 @@ namespace PenguinWall
             try
             {
                 // 1. Scale / voice / skin ID policy
-                if (DesktopPetPolicy.ClampScale(10) != 75 || DesktopPetPolicy.ClampScale(300) != 150)
+                if (DesktopPetPolicy.ClampScale(10) != 75 || DesktopPetPolicy.ClampScale(300) != 200)
                     failures.Add("ClampScale out of bounds");
                 if (DesktopPetPolicy.NormalizeVoiceMode("TTS") != "tts" || DesktopPetPolicy.NormalizeVoiceMode("bad") != "off")
                     failures.Add("NormalizeVoiceMode mismatch");
@@ -1139,6 +1213,74 @@ namespace PenguinWall
                     if (chatHost.ChatTurnCount != 6 || snap.Count != 12 || snap[0]["content"] != "第2句")
                         failures.Add("SendChat 6-turn history cap mismatch: turns=" + chatHost.ChatTurnCount + " snap=" + snap.Count);
                 }
+
+                // 8. Live2D (.model3.json), animated GIF/WebP, ZIP import, Zip-Slip rejection & CJK safe ID
+                string cjkId = DesktopPetPolicy.BuildSafeSkinId("白猫 模型", "l2d");
+                if (DesktopPetPolicy.SanitizeSkinId(cjkId).Length == 0 || !cjkId.StartsWith("l2d-", StringComparison.Ordinal))
+                    failures.Add("BuildSafeSkinId failed for CJK name: " + cjkId);
+
+                string extL2d = Path.Combine(tempDir, "ext-l2d");
+                Directory.CreateDirectory(Path.Combine(extL2d, "tex"));
+                string model3File = Path.Combine(extL2d, "白猫.model3.json");
+                File.WriteAllBytes(Path.Combine(extL2d, "hero.moc3"), new byte[] { 0x4D, 0x4F, 0x43, 0x33 });
+                File.WriteAllBytes(Path.Combine(extL2d, "tex", "t0.png"), new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+                File.WriteAllText(model3File,
+                    "{\"Version\":3,\"FileReferences\":{\"Moc\":\"hero.moc3\",\"Textures\":[\"tex/t0.png\"],\"Motions\":{\"Idle\":[{\"File\":\"idle.motion3.json\"}],\"TapHead\":[{\"File\":\"tap.motion3.json\"}]}}}");
+                string l2dId;
+                string l2dErr;
+                if (!DesktopPetSkinImporter.ImportSkinFromPath(model3File, petDir, out l2dId, out l2dErr))
+                    failures.Add("ImportSkinFromPath failed for Live2D model3: " + l2dErr);
+
+                string extGif = Path.Combine(tempDir, "bounce.gif");
+                File.WriteAllBytes(extGif, new byte[] { 0x47, 0x49, 0x46, 0x38, 0x39, 0x61 });
+                string gifId;
+                string gifErr;
+                if (!DesktopPetSkinImporter.ImportSkinFromPath(extGif, petDir, out gifId, out gifErr))
+                    failures.Add("ImportSkinFromPath failed for GIF: " + gifErr);
+
+                string goodZip = Path.Combine(tempDir, "sample-l2d.zip");
+                using (FileStream zfs = new FileStream(goodZip, FileMode.Create, FileAccess.Write))
+                using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry e1 = za.CreateEntry("MyCat/MyCat.model3.json");
+                    using (StreamWriter sw = new StreamWriter(e1.Open(), new UTF8Encoding(false)))
+                    {
+                        sw.Write("{\"Version\":3,\"FileReferences\":{\"Moc\":\"cat.moc3\",\"Textures\":[\"cat.png\"]}}");
+                    }
+                    ZipArchiveEntry e2 = za.CreateEntry("MyCat/cat.moc3");
+                    using (Stream s = e2.Open()) { s.Write(new byte[] { 0x4D, 0x4F, 0x43, 0x33 }, 0, 4); }
+                    ZipArchiveEntry e3 = za.CreateEntry("MyCat/cat.png");
+                    using (Stream s = e3.Open()) { s.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, 0, 4); }
+                }
+                string zipId;
+                string zipErr;
+                if (!DesktopPetSkinImporter.ImportSkinFromPath(goodZip, petDir, out zipId, out zipErr))
+                    failures.Add("ImportSkinFromPath failed for valid Live2D zip: " + zipErr);
+
+                string evilZip = Path.Combine(tempDir, "evil-slip.zip");
+                using (FileStream zfs = new FileStream(evilZip, FileMode.Create, FileAccess.Write))
+                using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry bad = za.CreateEntry("../../escape.png");
+                    using (Stream s = bad.Open()) { s.Write(new byte[] { 1, 2, 3 }, 0, 3); }
+                }
+                string evilId;
+                string evilErr;
+                if (DesktopPetSkinImporter.ImportSkinFromPath(evilZip, petDir, out evilId, out evilErr))
+                    failures.Add("ImportSkinFromPath accepted Zip-Slip archive");
+
+                List<PetSkinManifest> allAfter = DesktopPetStore.DiscoverSkins(petDir);
+                bool sawL2d = false;
+                bool sawGif = false;
+                bool sawZip = false;
+                foreach (PetSkinManifest sm in allAfter)
+                {
+                    if (sm.Id == l2dId && sm.Renderer == "live2d" && sm.Name == "白猫") sawL2d = true;
+                    if (sm.Id == gifId && sm.Renderer == "animated") sawGif = true;
+                    if (sm.Id == zipId && sm.Renderer == "live2d") sawZip = true;
+                }
+                if (!sawL2d || !sawGif || !sawZip)
+                    failures.Add("DiscoverSkins missing imported skins: l2d=" + sawL2d + " gif=" + sawGif + " zip=" + sawZip);
             }
             catch (Exception ex)
             {

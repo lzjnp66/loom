@@ -1,0 +1,18 @@
+Live2D Cubism Core (live2dcubismcore.min.js)
+Copyright (C) 2019-2026 Live2D Inc. All rights reserved.
+
+This file is proprietary software owned by Live2D Inc. and corresponds to the
+"Redistributable Code" under the Live2D Proprietary Software License Agreement.
+
+Official license agreements:
+- English:  https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_en.html
+- Japanese: https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_jp.html
+- Chinese:  https://www.live2d.com/eula/live2d-proprietary-software-license-agreement_cn.html
+
+Release license notice (Cubism SDK Release License):
+All business users with annual gross revenue exceeding 10,000,000 JPY for the
+most recent fiscal year must obtain a Cubism SDK Release License when
+publishing an application containing Live2D Cubism Core:
+- https://www.live2d.com/en/download/cubism-sdk/release-license/
+
+Source: https://cubism.live2d.com/sdk-web/cubismcore/live2dcubismcore.min.js

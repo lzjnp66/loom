@@ -156,6 +156,12 @@ namespace PenguinWall
                 case "setAiChat":
                     _engine.DesktopPet.SetAiChatEnabled(Bool(message, "enabled"));
                     break;
+                case "setGazeTracking":
+                    _engine.DesktopPet.SetGazeTracking(Bool(message, "enabled"));
+                    break;
+                case "setLipSync":
+                    _engine.DesktopPet.SetLipSync(Bool(message, "enabled"));
+                    break;
                 case "setVoiceMode":
                     _engine.DesktopPet.SetVoiceMode(Str(message, "voiceMode"));
                     break;
@@ -216,13 +222,12 @@ namespace PenguinWall
         {
             using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
             {
-                dialog.Title = "导入企鹅桌宠皮肤（选择皮肤目录中的 skin.json）";
-                dialog.Filter = "桌宠皮肤清单 (skin.json)|skin.json|所有文件 (*.*)|*.*";
+                dialog.Title = "导入桌宠皮肤（Live2D 模型 / 压缩包 / 动态图 / skin.json）";
+                dialog.Filter = "所有支持的桌宠皮肤 (*.model3.json;skin.json;*.zip;*.gif;*.webp)|*.model3.json;skin.json;*.zip;*.gif;*.webp|Live2D 模型 (*.model3.json)|*.model3.json|皮肤压缩包 (*.zip)|*.zip|动态图片 (*.gif;*.webp)|*.gif;*.webp|桌宠皮肤清单 (skin.json)|skin.json";
                 if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
 
-                string srcDir = Path.GetDirectoryName(dialog.FileName);
                 string msg;
-                bool ok = _engine.DesktopPet.ImportSkinFromFolder(srcDir, out msg);
+                bool ok = _engine.DesktopPet.ImportSkinFromPath(dialog.FileName, out msg);
                 Toast(msg, ok ? "info" : "warn");
             }
         }

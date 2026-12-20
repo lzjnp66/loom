@@ -657,6 +657,14 @@ namespace PenguinWall
                     _engine.DesktopPet.SetAiChatEnabled(Bool(message, "value"));
                     break;
 
+                case "petGazeTracking":
+                    _engine.DesktopPet.SetGazeTracking(Bool(message, "value"));
+                    break;
+
+                case "petLipSync":
+                    _engine.DesktopPet.SetLipSync(Bool(message, "value"));
+                    break;
+
                 case "petVoiceMode":
                     _engine.DesktopPet.SetVoiceMode(Str(message, "value"));
                     break;

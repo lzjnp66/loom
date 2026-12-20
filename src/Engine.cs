@@ -625,6 +625,8 @@ namespace PenguinWall
             bool petAiChat = Config.GetBool("pet_ai_chat_enabled", true);
             string petVoice = Config.Get("pet_voice_mode", "off") ?? "off";
             string petHotkey = Config.Get("pet_hotkey", "off") ?? "off";
+            bool petGaze = Config.GetBool("pet_gaze_tracking", true);
+            bool petLipSync = Config.GetBool("pet_lip_sync", true);
             DesktopPet.Configure(
                 petEnabled,
                 petSkin,
@@ -634,7 +636,9 @@ namespace PenguinWall
                 petVoice,
                 petHotkey,
                 UiMotion,
-                WebViewSuspend);
+                WebViewSuspend,
+                petGaze,
+                petLipSync);
             if (petEnabled)
             {
                 DesktopPet.SetWallpaperColor(SampleWallpaperHex(Current));

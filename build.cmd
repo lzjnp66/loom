@@ -24,6 +24,8 @@ if not exist "%ROOT%lib\loom-audio.exe" call "%ROOT%src\audio-tool\build-audio-t
  /r:"%FW%\System.Drawing.dll" ^
  /r:"%FW%\System.Windows.Forms.dll" ^
  /r:"%FW%\System.Web.Extensions.dll" ^
+ /r:"%FW%\System.IO.Compression.dll" ^
+ /r:"%FW%\System.IO.Compression.FileSystem.dll" ^
  /r:"%FW%\System.Security.dll" ^
  /r:"%FW%\System.Xaml.dll" ^
  /r:"%FW%\WPF\WindowsBase.dll" ^

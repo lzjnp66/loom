@@ -16,9 +16,12 @@
       <button id="petChatSend" class="pet-chat-send" type="submit" aria-label="发送">发</button>
       <button id="petChatClose" class="pet-chat-close" type="button" aria-label="关闭输入框">×</button>
     </form>
+    <canvas id="petGlCanvas" class="pet-canvas pet-gl-canvas" width="240" height="280" aria-hidden="true" hidden></canvas>
+    <img id="petMediaImg" class="pet-media-img" alt="" draggable="false" hidden>
     <canvas id="petCanvas" class="pet-canvas" width="240" height="280" aria-label="企鹅伴侣桌宠"></canvas>
   </div>
   <script src="pet-renderer.js"></script>
+  <script src="pet-live2d.js"></script>
   <script src="pet.js"></script>
 </body>
 </html>

@@ -25,6 +25,8 @@
     visible: true,
     suspended: false,
     aiChatEnabled: true,
+    gazeTracking: true,
+    lipSync: true,
     chatOpen: false,
     chatBusy: false,
     accent: "#5CE1E6",
@@ -196,6 +198,8 @@
     var rType = skinObj.renderer || "spritesheet";
     if (renderer) renderer.dispose();
     renderer = window.PetRendererFactory.create(rType);
+    renderer.setOptions({ gazeTracking: state.gazeTracking, lipSync: state.lipSync });
+    renderer.setVisibility(state.visible, state.suspended);
     renderer.loadSkin(skinObj, baseUrl);
     renderer.setState(resolvePose(), state.facing);
     syncHitBoxToHost();
@@ -311,12 +315,16 @@
       id: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
+      lastX: e.clientX,
+      lastY: e.clientY,
       moved: false
     };
   });
 
   window.addEventListener("pointermove", function (e) {
     if (!pointer || e.pointerId !== pointer.id) return;
+    pointer.lastX = e.clientX;
+    pointer.lastY = e.clientY;
     if ((e.buttons & 1) === 0) {
       finishPointer(true);
       return;
@@ -339,6 +347,8 @@
   function finishPointer(cancelled) {
     if (!pointer) return;
     var wasMoved = pointer.moved;
+    var tapX = pointer.lastX;
+    var tapY = pointer.lastY;
     pointer = null;
     if (wasMoved) {
       state.dragging = false;
@@ -346,6 +356,9 @@
       if (window.penguinPet) window.penguinPet.dragEnd();
       applyPose(resolvePose(), 0, state.facing);
     } else if (!cancelled) {
+      if (renderer && typeof renderer.onTap === "function") {
+        renderer.onTap(tapX, tapY, Math.max(180, window.innerWidth || 240), Math.max(200, window.innerHeight || 280));
+      }
       if (window.penguinPet) window.penguinPet.action("pat");
       applyPose("happy", 1800, state.facing);
       spawnParticles("heart", 5);
@@ -422,9 +435,12 @@
       state.motion = msg.motion !== false;
       state.visible = msg.visible !== false;
       state.aiChatEnabled = msg.aiChatEnabled !== false;
+      if (typeof msg.gazeTracking === "boolean") state.gazeTracking = msg.gazeTracking;
+      if (typeof msg.lipSync === "boolean") state.lipSync = msg.lipSync;
       state.accent = msg.accent || state.accent;
       document.documentElement.style.setProperty("--pet-accent", state.accent);
       if (msg.skinManifest) loadSkinManifest(msg.skinManifest, msg.skinBaseUrl || "");
+      else renderer.setOptions({ gazeTracking: state.gazeTracking, lipSync: state.lipSync });
       resizeCanvas();
       ensureLoop();
     });
@@ -436,11 +452,26 @@
         state.aiChatEnabled = msg.aiChatEnabled;
         if (!state.aiChatEnabled) closeChatForm(false);
       }
+      if (typeof msg.gazeTracking === "boolean") state.gazeTracking = msg.gazeTracking;
+      if (typeof msg.lipSync === "boolean") state.lipSync = msg.lipSync;
       if (msg.accent) {
         state.accent = msg.accent;
         document.documentElement.style.setProperty("--pet-accent", state.accent);
       }
       if (msg.skinManifest) loadSkinManifest(msg.skinManifest, msg.skinBaseUrl || "");
+      else renderer.setOptions({ gazeTracking: state.gazeTracking, lipSync: state.lipSync });
+      ensureLoop();
+    });
+
+    window.penguinPet.on("petGaze", function (msg) {
+      if (!msg || !renderer || typeof renderer.setGaze !== "function") return;
+      renderer.setGaze(Number(msg.x) || 0, Number(msg.y) || 0);
+      ensureLoop();
+    });
+
+    window.penguinPet.on("petLipSync", function (msg) {
+      if (!msg || !renderer || typeof renderer.setLipSync !== "function") return;
+      renderer.setLipSync(Number(msg.level) || 0, !!msg.speaking);
       ensureLoop();
     });
 
@@ -489,6 +520,9 @@
       if (!msg) return;
       state.visible = msg.visible !== false;
       state.suspended = !!msg.suspended;
+      if (renderer && typeof renderer.setVisibility === "function") {
+        renderer.setVisibility(state.visible, state.suspended);
+      }
       if (!state.visible || state.suspended) {
         closeChatForm(false);
         stopLoop();
@@ -517,6 +551,9 @@
       if (msg.ok) {
         applyPose("happy", 1800, state.facing);
         spawnParticles("heart", 5);
+        if (state.lipSync && renderer && typeof renderer.triggerSpeechEnvelope === "function") {
+          renderer.triggerSpeechEnvelope(Math.min(3200, Math.max(1200, String(msg.reply || "").length * 65)));
+        }
         showBubble(msg.reply || "", 5500);
       } else {
         showBubble(msg.reply || "小企鹅暂时连不上 AI~", 4200);

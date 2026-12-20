@@ -35,6 +35,32 @@ html, body {
   height: 100%;
   display: block;
   cursor: grab;
+  z-index: 1;
+}
+
+.pet-gl-canvas {
+  z-index: 0;
+  pointer-events: none;
+  cursor: default;
+}
+
+.pet-gl-canvas[hidden],
+.pet-media-img[hidden] {
+  display: none;
+}
+
+.pet-media-img {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  width: 72%;
+  height: 64%;
+  object-fit: contain;
+  object-position: center bottom;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
 }
 
 .pet-root.dragging .pet-canvas {
