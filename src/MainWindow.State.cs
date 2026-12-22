@@ -213,6 +213,7 @@ namespace PenguinWall
             settings["desktopWidgets"] = _engine.DesktopWidgets.PanelPayload();
             settings["rhythm"] = _engine.Rhythm != null ? _engine.Rhythm.PanelPayload() : new Dictionary<string, object>();
             settings["pet"] = _engine.DesktopPet != null ? _engine.DesktopPet.PanelPayload() : new Dictionary<string, object>();
+            settings["lyricTapper"] = _engine.LyricTapper != null ? _engine.LyricTapper.PanelPayload() : new Dictionary<string, object>();
             settings["wallpaperAudioEnabled"] = _engine.WallpaperAudioEnabled;
             settings["wallpaperAudioMuteReason"] = _engine.WallpaperAudioMuteReason;
             settings["videoThumbs"] = _engine.VideoThumbsEnabled;

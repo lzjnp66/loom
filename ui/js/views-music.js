@@ -599,7 +599,8 @@
       queue: message.queue || [],
       index: typeof message.index === "number" ? message.index : -1,
       core: !!message.core,
-      queueLabel: message.queueLabel || ""
+      queueLabel: message.queueLabel || "",
+      speed: (typeof message.speed === "number" && isFinite(message.speed) && message.speed > 0) ? message.speed : 1
     };
     // 权威快照（换歌/暂停/seek 确认）：基准立即吸附（§5.4）。唯一例外：seek 刚发出、
     // 内核 Seek 后立刻回的快照可能还带旧位置（播放器 seek 未落地）——同歌且离目标远就
@@ -645,6 +646,7 @@
     S.music.positionMs = pos;
     if (tick.durationMs) S.music.durationMs = tick.durationMs;
     S.music.playing = !!tick.playing;
+    S.music.speed = (typeof tick.speed === "number" && isFinite(tick.speed) && tick.speed > 0) ? tick.speed : 1;
     if (S.music.playing !== wasPlaying) applyMoodAccent();
     PW.setTickBase(pos, S.music.playing);   // tick 只给基准，位置交给 rAF 插值（§5.1）
     if (!motionAllowed()) {

@@ -22,7 +22,7 @@
 
   // ---------------------------------------------------------------- clock
 
-  var clock = { pos: 0, at: 0, playing: false, duration: 0, seen: false };
+  var clock = { pos: 0, at: 0, playing: false, duration: 0, speed: 1, seen: false };
   // M25（§8.9）：累计收到的 penguin-clock 条数，随 ack 上报（可选字段，老内核不认识就忽略）。
   // 内核把它追加进 drift 日志，验收据此量桌面页实收帧率；插值算法本身与频率无关，不变。
   var clocks = 0;
@@ -34,19 +34,22 @@
   function position() {
     if (!clock.seen) return 0;
     if (!clock.playing) return clock.pos;
-    return clock.pos + (now() - clock.at);
+    return clock.pos + (now() - clock.at) * (clock.speed || 1);
   }
 
   function setClock(message) {
     var prevPos = clock.pos;
     var prevPlaying = clock.playing;
     var prevDuration = clock.duration;
+    var prevSpeed = clock.speed;
     var prevMotion = motionIni;
     var wasSeen = clock.seen;
 
     var pos = Number(message.positionMs) || 0;
     clock.duration = Number(message.durationMs) || 0;
     clock.playing = !!message.playing;
+    var spd = Number(message.speed);
+    clock.speed = (isFinite(spd) && spd > 0) ? spd : 1;
     // A seek or a pause lands here: trust the host, never our own accumulated time.
     clock.pos = pos;
     clock.at = now();
@@ -56,7 +59,7 @@
       motionIni = message.motion !== 0 && message.motion !== false;
     var audioChanged = updateAudio(message);
     var changed = !wasSeen || clock.pos !== prevPos || clock.playing !== prevPlaying
-      || clock.duration !== prevDuration || motionIni !== prevMotion || audioChanged;
+      || clock.duration !== prevDuration || clock.speed !== prevSpeed || motionIni !== prevMotion || audioChanged;
     if (doc && (clock.playing || changed || !audioSettled())) {
       dirty = true;
       scheduleDraw();

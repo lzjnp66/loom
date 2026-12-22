@@ -792,6 +792,7 @@ namespace PenguinWall
 
         private void OnEngineLyricDocChanged()
         {
+            if (_tapperPreviewApplying) return;
             Dictionary<string, object> doc = _engine.LyricDoc;
             if (doc == null || LineCount(doc) <= 0) return;
             if (_panelLyric != null && LineCount(_panelLyric) > 0) return;
@@ -883,6 +884,7 @@ namespace PenguinWall
             payload["queueLabel"] = _queueLabel ?? "";
             payload["index"] = _queueIndex;
             payload["core"] = _engine.Core != null;
+            if (Math.Abs(music.SpeedRatio - 1.0) > 0.001) payload["speed"] = Math.Round(music.SpeedRatio, 3);
             return payload;
         }
 
@@ -910,6 +912,7 @@ namespace PenguinWall
             tick["durationMs"] = music.DurationMs;
             tick["playing"] = music.Playing;
             tick["clockHz"] = _engine.ClockHz;   // M25: diagnostics only; the panel never derives its rate from it
+            if (Math.Abs(music.SpeedRatio - 1.0) > 0.001) tick["speed"] = Math.Round(music.SpeedRatio, 3);
             // M22 (§2.4 同源): the panel reads the SAME cached frames through the SAME
             // FrameAt as the desktop layers - one analysis, one audioIndex rule everywhere.
             _engine.Audio.AddFields(tick, music.PositionMs);

@@ -128,6 +128,10 @@ namespace PenguinWall
                     PetCommand(message);
                     break;
 
+                case "lyricTapper":
+                    LyricTapperCommand(message);
+                    break;
+
                 case "iconSnapshotSave":
                 {
                     IconSnapshot created;

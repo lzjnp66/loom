@@ -58,6 +58,8 @@ namespace PenguinWall
         private DateTime _lastHealthRebuild = DateTime.MinValue;
         private VideoPlaybackSpec _videoCastSpec;
         private VideoCastWallpaper _videoCastSource;
+        private readonly Dictionary<string, int> _tempClockRequests =
+            new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private bool _videoSuppressLyrics;
         private readonly object _readerBridgeGate = new object();
 
@@ -198,6 +200,8 @@ namespace PenguinWall
                     return Rhythm != null && Rhythm.Enabled;
                 if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase))
                     return DesktopPet != null && DesktopPet.Enabled;
+                if (string.Equals(id, "lyric-tapper", StringComparison.OrdinalIgnoreCase))
+                    return LyricTapper != null && LyricTapper.Enabled;
                 return false;
             };
             DesktopWidgets.ExternalRunningCheck = delegate(string id)
@@ -206,6 +210,8 @@ namespace PenguinWall
                     return Rhythm != null && Rhythm.Active;
                 if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase))
                     return DesktopPet != null && DesktopPet.Running;
+                if (string.Equals(id, "lyric-tapper", StringComparison.OrdinalIgnoreCase))
+                    return LyricTapper != null && LyricTapper.Running;
                 return false;
             };
             DesktopWidgets.ExternalToggleHandler = delegate(string id, bool on)
@@ -214,6 +220,8 @@ namespace PenguinWall
                     return Rhythm.SetEnabled(on);
                 if (string.Equals(id, "penguin-pet", StringComparison.OrdinalIgnoreCase) && DesktopPet != null)
                     return DesktopPet.SetEnabled(on);
+                if (string.Equals(id, "lyric-tapper", StringComparison.OrdinalIgnoreCase) && LyricTapper != null)
+                    return on ? LyricTapper.Open("widgets-panel") : LyricTapper.Close("widgets-panel");
                 return null;
             };
 
@@ -224,6 +232,12 @@ namespace PenguinWall
                 DesktopPetStore.DefaultPetDir(),
                 Path.Combine(CoreSidecar.Folder(), "desktop-pet.json"));
             DesktopPet.Changed += delegate { RaiseChanged(); };
+
+            LyricTapper = new LyricTapperHost(dispatcher, config, DesktopWidgetStore.DefaultWidgetsDir());
+            LyricTapper.Changed += delegate { RaiseChanged(); };
+            LyricTapper.SetTempClockHz = delegate(int hz) { SetTemporaryClockHz("lyric-tapper", hz); };
+            LyricTapper.ClearTempClockHz = delegate { ClearTemporaryClockHz("lyric-tapper"); };
+            LyricTapper.ResetSpeed = delegate { if (Music != null) Music.SetSpeedRatio(1.0); };
         }
 
         /// <summary>
@@ -274,13 +288,15 @@ namespace PenguinWall
         {
             // M22: a --music request made before the file opened learns its duration here.
             Audio.NoteDuration(durationMs);
-            foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs);
+            double speed = Music != null ? Music.SpeedRatio : 1.0;
+            foreach (Surface surface in _surfaces) surface.SetClock(positionMs, playing, durationMs, speed);
             // The overlay follows the SAME clock - no second timer, no extra /v1/lyric ask.
-            if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs);
+            if (_overlay != null) _overlay.SetClock(positionMs, playing, durationMs, speed);
             if (DynamicIsland != null && DynamicIsland.Enabled) DynamicIsland.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (DesktopWidgets != null && DesktopWidgets.Enabled) DesktopWidgets.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (DesktopPet != null && DesktopPet.Enabled) DesktopPet.OnMusicTick(positionMs, playing, durationMs, Audio);
             if (Rhythm != null && Rhythm.Active) Rhythm.OnMusicTick(positionMs, playing, durationMs, Audio);
+            if (LyricTapper != null && LyricTapper.Running) LyricTapper.OnMusicTick(positionMs, playing, durationMs, speed, Audio);
         }
 
         public event Action Changed;          // library / selection / playlist changed
@@ -360,6 +376,7 @@ namespace PenguinWall
         public PluginEventBus EventBus { get; private set; }
         public RhythmEngine Rhythm { get; private set; }
         public DesktopPetHost DesktopPet { get; private set; }
+        public LyricTapperHost LyricTapper { get; private set; }
         public bool VideoCastActive { get; private set; }
         public string VideoCastScreenDevice { get; private set; }
         public VideoCastWallpaper ActiveVideoCast { get { return _videoCastSource; } }
@@ -378,15 +395,37 @@ namespace PenguinWall
 
         public void SetTemporaryClockHz(int hz)
         {
-            hz = NormalizeClockHz(hz);
-            Music.SetClockHz(hz);
-            foreach (Surface surface in _surfaces) surface.SetClockHz(hz);
+            SetTemporaryClockHz("rhythm", hz);
         }
 
         public void ClearTemporaryClockHz()
         {
-            Music.SetClockHz(ClockHz);
-            foreach (Surface surface in _surfaces) surface.SetClockHz(ClockHz);
+            ClearTemporaryClockHz("rhythm");
+        }
+
+        public void SetTemporaryClockHz(string owner, int hz)
+        {
+            string key = string.IsNullOrEmpty(owner) ? "default" : owner;
+            _tempClockRequests[key] = NormalizeClockHz(hz);
+            ApplyEffectiveClockHz();
+        }
+
+        public void ClearTemporaryClockHz(string owner)
+        {
+            string key = string.IsNullOrEmpty(owner) ? "default" : owner;
+            if (_tempClockRequests.Remove(key)) ApplyEffectiveClockHz();
+        }
+
+        private void ApplyEffectiveClockHz()
+        {
+            int effective = ClockHz;
+            foreach (int req in _tempClockRequests.Values)
+            {
+                if (req > effective) effective = req;
+            }
+            if (Music != null) Music.SetClockHz(effective);
+            foreach (Surface surface in _surfaces) surface.SetClockHz(effective);
+            if (_overlay != null) _overlay.SetClockHz(effective);
         }
 
         public WallpaperItem Current
@@ -2174,6 +2213,7 @@ namespace PenguinWall
             if (DynamicIsland != null) DynamicIsland.SetMotion(on);
             if (DesktopWidgets != null) DesktopWidgets.SetMotion(on);
             if (DesktopPet != null) DesktopPet.SetMotion(on);
+            if (LyricTapper != null) LyricTapper.SetMotion(on);
             Log.Write("ui: motion " + (on ? "on" : "off") + " (ui_motion=" + (on ? "1" : "0") + ")");
         }
 
@@ -2234,6 +2274,7 @@ namespace PenguinWall
             if (DynamicIsland != null) DynamicIsland.SetMoodColor(hex);
             if (DesktopWidgets != null) DesktopWidgets.SetMoodColor(hex);
             if (DesktopPet != null) DesktopPet.SetMoodColor(hex);
+            if (LyricTapper != null) LyricTapper.SetMoodColor(hex);
         }
 
         public void SetDesktopShelfEnabled(bool on)
@@ -3007,6 +3048,7 @@ namespace PenguinWall
             if (DynamicIsland != null) DynamicIsland.Dispose();
             if (DesktopWidgets != null) DesktopWidgets.Dispose();
             if (DesktopPet != null) DesktopPet.Dispose();
+            if (LyricTapper != null) LyricTapper.Dispose();
             if (Rhythm != null) Rhythm.Dispose();
             if (DesktopIcons != null) DesktopIcons.Dispose();
             if (Audio != null) Audio.Dispose();

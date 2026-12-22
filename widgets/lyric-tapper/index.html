@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>Loom 歌词打歌台</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="shell" id="shell">
+    <!-- 顶部 42px 拖拽控制栏 -->
+    <header class="topbar" id="topbar">
+      <div class="drag-zone" id="dragZone" title="按住拖动窗口">
+        <span class="status-dot" id="statusDot"></span>
+        <div class="track-meta">
+          <span class="track-title" id="trackTitle">等待曲目同步…</span>
+          <span class="track-sub" id="trackSub">播放一首音乐或粘贴歌词即可开始</span>
+        </div>
+        <span class="pill progress-pill" id="progressPill">已打 0/0 句</span>
+      </div>
+      <div class="top-actions">
+        <button type="button" class="chip-btn active" id="btnPreview" title="实时推送逐字扫光至桌面/置顶歌词（未保存关窗自动回滚）">桌面预览</button>
+        <button type="button" class="chip-btn active" id="btnTopmost" title="保持打歌台窗口置顶">置顶</button>
+        <button type="button" class="icon-btn" id="btnShortcuts" title="快捷键速查表 (?)">?</button>
+        <button type="button" class="icon-btn" id="btnMinimize" title="最小化">—</button>
+        <button type="button" class="icon-btn close-btn" id="btnClose" title="关闭（零开销，未保存草稿自动保留）">×</button>
+      </div>
+    </header>
+
+    <!-- 草稿恢复横幅 -->
+    <div class="draft-banner" id="draftBanner" hidden>
+      <span id="draftBannerText">检测到这首歌有未完成的打歌草稿，是否继续编辑？</span>
+      <div class="draft-banner-ops">
+        <button type="button" class="btn tiny primary" id="btnRestoreDraft">恢复草稿</button>
+        <button type="button" class="btn tiny ghost" id="btnDiscardDraft">忽略并清除</button>
+      </div>
+    </div>
+
+    <!-- 主体双栏 -->
+    <main class="workspace">
+      <!-- 左侧 236px 歌词行清单 -->
+      <aside class="sidebar">
+        <div class="sidebar-tools">
+          <button type="button" class="btn tiny" id="btnEditAll">贴词 / 编辑</button>
+          <button type="button" class="btn tiny ghost" id="btnImportFile">导入文本…</button>
+        </div>
+        <div class="line-list" id="lineList" role="listbox" aria-label="歌词行清单"></div>
+      </aside>
+
+      <!-- 右侧双模工作区 -->
+      <section class="editor">
+        <div class="mode-bar">
+          <div class="mode-tabs" role="tablist" aria-label="工作模式">
+            <button type="button" role="tab" class="mode-tab active" data-mode="tap" aria-selected="true">节拍打歌</button>
+            <button type="button" role="tab" class="mode-tab" data-mode="timeline" aria-selected="false">时间轴精修</button>
+          </div>
+          <div class="tap-tuning">
+            <label class="inline-ctrl" title="人类听到节拍后按下键盘的反应提前补偿，推荐 -60ms">
+              <span>延迟补偿</span>
+              <input type="range" id="rngLatency" min="-250" max="150" step="5" value="-60">
+              <b class="mono" id="lblLatency">-60ms</b>
+            </label>
+            <div class="seg" role="group" aria-label="打点模式">
+              <button type="button" class="seg-btn active" data-tap-mode="hold" title="按住≥80ms松手锁定拖尾字长；轻点自动衔接下一字">按住定长</button>
+              <button type="button" class="seg-btn" data-tap-mode="split" title="每次敲击立刻推进到下一字，快节奏利器">快敲切分</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 节拍打歌舞台 -->
+        <div class="stage" id="tapStage">
+          <div class="stage-prev" id="stagePrev"></div>
+          <div class="stage-current" id="stageCurrent"></div>
+          <div class="stage-trans" id="stageTrans"></div>
+          <div class="stage-next" id="stageNext"></div>
+          <div class="stage-actions">
+            <button type="button" class="btn tiny" id="btnTapHit" title="也可用键盘 Space / F / J 敲击">敲字 (Space/F/J)</button>
+            <button type="button" class="btn tiny ghost" id="btnCutTail" title="气口 / 句尾落刀封尾 (K / D)">封尾 (K/D)</button>
+            <button type="button" class="btn tiny ghost" id="btnUndoWord" title="撤回上一字 (Backspace)">撤回一字</button>
+            <button type="button" class="btn tiny ghost" id="btnResetLine" title="清空本句并跳至开唱前 1.2s (R)">重打本句 (R)</button>
+            <button type="button" class="btn tiny ghost" id="btnUndoStack" title="撤销 (Ctrl+Z)" disabled>撤销</button>
+            <button type="button" class="btn tiny ghost" id="btnRedoStack" title="重做 (Ctrl+Y)" disabled>重做</button>
+          </div>
+        </div>
+
+        <!-- 人声能量波形时间轴 -->
+        <div class="timeline-panel" id="timelinePanel">
+          <div class="timeline-head">
+            <span class="tl-label" id="tlStatus">波形时间轴 · 等待音频分析…</span>
+            <div class="tl-controls">
+              <button type="button" class="btn tiny ghost" id="btnShiftLineBack" title="本句整体提前 50ms">本句 -50ms</button>
+              <button type="button" class="btn tiny ghost" id="btnShiftLineFwd" title="本句整体延后 50ms">本句 +50ms</button>
+              <button type="button" class="btn tiny ghost" id="btnShiftAllBack" title="全曲整体提前 50ms">全曲 -50ms</button>
+              <button type="button" class="btn tiny ghost" id="btnShiftAllFwd" title="全曲整体延后 50ms">全曲 +50ms</button>
+              <label class="inline-ctrl">
+                <span>缩放</span>
+                <input type="range" id="rngZoom" min="60" max="360" step="10" value="140">
+              </label>
+            </div>
+          </div>
+          <div class="canvas-wrap" id="canvasWrap">
+            <canvas id="timelineCanvas"></canvas>
+          </div>
+          <div class="word-inspector" id="wordInspector">
+            <span class="wi-word" id="wiWord">未选中词块</span>
+            <span class="mono wi-time" id="wiTime">—</span>
+            <div class="wi-ops">
+              <button type="button" class="btn tiny ghost" id="btnStartMinus" title="字起点 -20ms">起-20</button>
+              <button type="button" class="btn tiny ghost" id="btnStartPlus" title="字起点 +20ms">起+20</button>
+              <button type="button" class="btn tiny ghost" id="btnEndMinus" title="字终点 -20ms">终-20</button>
+              <button type="button" class="btn tiny ghost" id="btnEndPlus" title="字终点 +20ms">终+20</button>
+              <button type="button" class="btn tiny ghost" id="btnSplitWord" title="将选中词块一分为二">拆词</button>
+              <button type="button" class="btn tiny ghost" id="btnMergeWord" title="与后一个词块合并">合词</button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- 底部 50px 播控与交付栏 -->
+    <footer class="footer">
+      <div class="transport">
+        <button type="button" class="btn tiny ghost" id="btnSeekBack" title="后退 2 秒 (←)">-2s</button>
+        <button type="button" class="btn tiny primary play-btn" id="btnPlayPause" title="播放 / 暂停 (P / Tab)">播放</button>
+        <button type="button" class="chip-btn" id="btnLoopLine" title="单句循环 (L)">单句循环</button>
+        <div class="speed-group" role="group" aria-label="播放倍速">
+          <button type="button" class="spd-btn" data-speed="0.5" title="1">0.5x</button>
+          <button type="button" class="spd-btn" data-speed="0.75" title="2">0.75x</button>
+          <button type="button" class="spd-btn" data-speed="0.85" title="3">0.85x</button>
+          <button type="button" class="spd-btn active" data-speed="1" title="4">1.0x</button>
+        </div>
+        <span class="mono clock-readout" id="clockReadout">00:00.00 / 00:00.00</span>
+      </div>
+      <div class="deliver">
+        <span class="toast-inline" id="statusToast"></span>
+        <button type="button" class="btn tiny ghost" id="btnSaveDraft">存草稿</button>
+        <button type="button" class="btn tiny primary" id="btnSaveManual" title="永久保存至手工歌词库并立即生效 (Ctrl+S)">保存并应用</button>
+        <button type="button" class="btn tiny" id="btnExportMenu" popovertarget="exportPopover">导出 ▾</button>
+        <div id="exportPopover" popover class="export-popover">
+          <button type="button" data-export="yrc">导出逐字 YRC (.yrc)</button>
+          <button type="button" data-export="elrc">导出增强 LRC (.lrc)</button>
+          <button type="button" data-export="lrc">导出标准 LRC (.lrc)</button>
+          <button type="button" data-export="json">导出结构 JSON (.json)</button>
+          <hr>
+          <button type="button" class="danger-item" id="btnResetManual">恢复平台自动歌词</button>
+        </div>
+      </div>
+    </footer>
+
+    <div class="resize-grip" id="resizeGrip" title="拖拽调整窗口大小"></div>
+  </div>
+
+  <!-- 原生 Dialog：贴词 / 编辑全文 -->
+  <dialog id="editDialog" closedby="any" class="tapper-dialog">
+    <form method="dialog" class="dialog-body">
+      <h3>粘贴纯文本或编辑全文歌词</h3>
+      <p class="dialog-hint">支持纯文本（每行一句，可选 <code>原文 || 译文</code>）、标准/增强 LRC、YRC 或 Lyra JSON。</p>
+      <textarea id="editTextarea" spellcheck="false" placeholder="在这里粘贴歌词…&#10;例如：&#10;你好世界 || Hello world&#10;今晚的风很轻"></textarea>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn ghost">取消</button>
+        <button type="button" id="btnApplyEditText" class="btn primary">载入到打歌台</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 原生 Dialog：快捷键速查 -->
+  <dialog id="helpDialog" closedby="any" class="tapper-dialog">
+    <form method="dialog" class="dialog-body">
+      <h3>快捷键速查表</h3>
+      <div class="shortcut-grid">
+        <div><kbd>Space</kbd> / <kbd>F</kbd> / <kbd>J</kbd></div><div>敲击当前字（按住≥80ms 锁尾音）</div>
+        <div><kbd>K</kbd> / <kbd>D</kbd></div><div>气口 / 句尾落刀封尾</div>
+        <div><kbd>Backspace</kbd></div><div>撤回上一字并回退光标</div>
+        <div><kbd>R</kbd></div><div>重打本句（回退至开唱前 1.2s）</div>
+        <div><kbd>P</kbd> / <kbd>Tab</kbd></div><div>播放 / 暂停</div>
+        <div><kbd>←</kbd> / <kbd>→</kbd></div><div>快退 / 快进 2s（按 Shift ±0.2s）</div>
+        <div><kbd>↑</kbd> / <kbd>↓</kbd></div><div>切换上一句 / 下一句</div>
+        <div><kbd>L</kbd></div><div>开关单句循环</div>
+        <div><kbd>1</kbd>–<kbd>4</kbd></div><div>切换 0.5x / 0.75x / 0.85x / 1.0x</div>
+        <div><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></div><div>撤销 / 重做（60 步）</div>
+        <div><kbd>Ctrl</kbd>+<kbd>S</kbd></div><div>正式保存并应用</div>
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="ok" class="btn primary">知道了</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="tapper-core.js"></script>
+  <script src="tapper.js"></script>
+</body>
+</html>

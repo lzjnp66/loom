@@ -46,6 +46,7 @@ namespace PenguinWall
         private int _hz = 25;            // nominal clock rate; Engine hands the ini value over (M25)
         private double _volume = 0.8;
         private double _duckScale = 1.0;
+        private double _speedRatio = 1.0;
 
         public MusicEngine(Dispatcher dispatcher, Settings config)
         {
@@ -59,6 +60,10 @@ namespace PenguinWall
                 {
                     _seekZeroOnOpen = false;
                     try { _player.Position = TimeSpan.Zero; } catch (Exception) { }
+                }
+                if (Math.Abs(_speedRatio - 1.0) > 0.001)
+                {
+                    try { _player.SpeedRatio = _speedRatio; } catch (Exception) { }
                 }
                 Log.Write(string.Format(CultureInfo.InvariantCulture,
                     "music: opened duration={0} hasAudio={1} target={2}",
@@ -161,6 +166,30 @@ namespace PenguinWall
         public int EffectiveVolumePercent
         {
             get { return (int)Math.Round(_volume * _duckScale * 100); }
+        }
+
+        public double SpeedRatio
+        {
+            get { return _speedRatio; }
+        }
+
+        public double SetSpeedRatio(double ratio)
+        {
+            if (double.IsNaN(ratio) || double.IsInfinity(ratio)) ratio = 1.0;
+            if (ratio < 0.5) ratio = 0.5;
+            if (ratio > 1.25) ratio = 1.25;
+            bool changed = Math.Abs(_speedRatio - ratio) > 0.0001;
+            _speedRatio = ratio;
+            if (_opened)
+            {
+                try { _player.SpeedRatio = _speedRatio; }
+                catch (Exception ex) { Log.Write("music: speed failed: " + ex.Message); }
+            }
+            if (changed)
+            {
+                Log.Write(string.Format(CultureInfo.InvariantCulture, "music: speed={0:0.###}", _speedRatio));
+            }
+            return _speedRatio;
         }
 
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -288,6 +317,7 @@ namespace PenguinWall
             _policyPaused = false;
             _autoplayPending = false;
             _seekZeroOnOpen = false;
+            _speedRatio = 1.0;
             _ticks = 0;
             NotifyPlayingChanged();
         }
@@ -307,6 +337,7 @@ namespace PenguinWall
             _fallbackTried = false;
             _userPaused = false;
             _policyPaused = false;
+            _speedRatio = 1.0;
             _opened = false;
             _ticks = 0;
             if (TargetOpened != null) TargetOpened();

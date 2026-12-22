@@ -261,7 +261,8 @@
   var WIDGET_KIND_LABELS = {
     widget: "桌面小组件",
     engine: "交互引擎",
-    pet: "桌面伴侣"
+    pet: "桌面伴侣",
+    tool: "交互工作台"
   };
   var WIDGET_CAP_LABELS = {
     music: "音乐联动",
@@ -274,6 +275,7 @@
     readercontrol: "阅读播控",
     rhythm: "音游引擎",
     lyric: "逐字歌词",
+    lyricedit: "逐字校对",
     pet: "桌宠伴侣",
     aichat: "AI 对话",
     voiceslot: "语音槽位"
@@ -421,6 +423,7 @@
         var kindLabel = WIDGET_KIND_LABELS[kind] || "桌面小组件";
         var isEngine = kind === "engine";
         var isPet = kind === "pet";
+        var isTool = kind === "tool";
         var rhythm = s.rhythm || {};
         var pet = s.pet || {};
         var scaleVal = Number(w.scale) || 100;
@@ -429,8 +432,13 @@
           ? (w.running ? "游玩中" : (w.enabled ? "已启用" : "已停用（零开销）"))
           : (isPet
             ? (w.running ? (pet.clickThrough ? "运行中 · 穿透锁定" : "运行中") : (w.enabled ? "已启用" : "已停用（零开销）"))
-            : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用")));
-        var actionsHtml = (isEngine || isPet)
+            : (isTool
+              ? (w.running ? "运行中" : "按需打开（零开销）")
+              : (w.running ? "运行中" : (w.enabled ? "已启用（宿主未开）" : "已停用"))));
+        var actionsHtml = (isTool && w.id === "lyric-tapper")
+          ? '<button type="button" class="btn tiny ' + (w.running ? "ghost" : "primary") + '" data-lyric-tapper="' + (w.running ? "close" : "open") + '">' +
+              (w.running ? "关闭打歌台" : "打开打歌台") + "</button>"
+          : ((isEngine || isPet)
           ? ((isEngine && w.id === "rhythm-engine" && !w.enabled
               ? '<button type="button" class="btn tiny primary" data-rhythm-action="enableAndEnter">一键开启并进入游玩</button>'
               : "") +
@@ -447,7 +455,7 @@
             '<button type="button" class="btn tiny ' + (w.pinned ? "primary" : "ghost") + '" data-widget-pin="' + esc(w.id) + '" data-pinned="' + (w.pinned ? "1" : "0") + '">' +
               (w.pinned ? "取消置顶" : "置顶显示") + "</button>" +
             '<button type="button" class="btn tiny ghost" data-widget-reload="' + esc(w.id) + '">重载</button>' +
-            '<button type="button" class="btn tiny ghost" data-widget-reset="' + esc(w.id) + '">重置位置</button>';
+            '<button type="button" class="btn tiny ghost" data-widget-reset="' + esc(w.id) + '">重置位置</button>');
 
         return '<div class="shelf-card' + (w.running ? " pinned" : "") + '">' +
           '<div class="shelf-card-head">' +

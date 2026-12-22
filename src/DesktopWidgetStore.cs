@@ -80,22 +80,22 @@ namespace PenguinWall
         public const int MinScale = 75;
         public const int MaxScale = 150;
         public const int MinWidgetWidth = 120;
-        public const int MaxWidgetWidth = 960;
+        public const int MaxWidgetWidth = 1280;
         public const int MinWidgetHeight = 80;
-        public const int MaxWidgetHeight = 720;
+        public const int MaxWidgetHeight = 900;
 
         private static readonly Regex IdPattern = new Regex("^[a-z0-9][a-z0-9_-]{0,47}$", RegexOptions.Compiled);
 
         private static readonly HashSet<string> AllowedCapabilities = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "music", "musiccontrol", "mood", "motion", "audio", "clock", "reader", "readercontrol",
-            "rhythm", "lyric", "pet", "aichat", "voiceslot"
+            "rhythm", "lyric", "lyricedit", "pet", "aichat", "voiceslot"
         };
 
         public static string NormalizeKind(string raw)
         {
             string s = (raw ?? "").Trim().ToLowerInvariant();
-            if (s == "engine" || s == "pet") return s;
+            if (s == "engine" || s == "pet" || s == "tool") return s;
             return "widget";
         }
 

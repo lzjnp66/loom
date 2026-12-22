@@ -105,6 +105,13 @@
     var isManual = src.wordSync === "manual";
     var expDis = hasLines ? "" : " disabled";
     var impDis = track ? "" : " disabled";
+    var tapperEnabled = !(S.settings && S.settings.lyricTapper && S.settings.lyricTapper.enabled === false);
+    var needWordSync = !hasLines || src.wordByWord === false || (!src.wordSync && src.providerId !== "manual");
+    var tapperBtn = tapperEnabled
+      ? (needWordSync
+          ? '<button class="btn tiny primary" data-lyric-tapper="1"' + impDis + ' title="该歌曲暂无逐字歌词，打开打歌台手工跟唱校对">打歌校对</button>'
+          : '<button class="btn tiny ghost" data-lyric-tapper="1"' + impDis + ' title="在打歌台中微调逐字时间戳或歌词文本">打歌精修</button>')
+      : "";
     return '<div class="lsrc">' +
       '<span class="ls-label">歌词文件</span>' +
       '<button class="btn tiny ghost" data-lyric-export="lrc"' + expDis + ' title="导出标准行级 .lrc（含标题/歌手与翻译）">导出 LRC</button>' +
@@ -113,6 +120,7 @@
       '<button class="btn tiny ghost" data-lyric-export="json"' + expDis + ' title="导出完整结构 .json（供无损再导入）">导出 JSON</button>' +
       '<button class="btn tiny" data-lyric-import="1"' + impDis + ' title="从本地导入外部做好的 .yrc / .lrc / .krc / .vtt / .json 歌词并独立保存">导入歌词…</button>' +
       (isManual ? '<button class="btn tiny ghost" data-lyric-reset="1" title="移除当前这首歌的手工歌词，恢复平台自动获取">恢复自动</button>' : "") +
+      tapperBtn +
       "</div>";
   }
 
@@ -325,7 +333,8 @@
   /** 插值位置：playing 时基准 + 本地流逝，暂停冻结在权威位置（§5.1，和桌面层同一套）。 */
   function interpPos() {
     if (!ui.tickBase.seen) return 0;
-    var pos = ui.tickBase.playing ? ui.tickBase.pos + (nowMs() - ui.tickBase.at) : ui.tickBase.pos;
+    var spd = (S.music && typeof S.music.speed === "number" && isFinite(S.music.speed) && S.music.speed > 0) ? S.music.speed : 1;
+    var pos = ui.tickBase.playing ? ui.tickBase.pos + (nowMs() - ui.tickBase.at) * spd : ui.tickBase.pos;
     var duration = PW.musicDuration();
     if (pos < 0) pos = 0;
     if (duration > 0 && pos > duration) pos = duration;
@@ -433,6 +442,12 @@
     var resetBtn = event.target.closest("[data-lyric-reset]");
     if (resetBtn && !resetBtn.disabled) {
       send({ cmd: "lyricManualReset" });
+      return;
+    }
+    var tapperBtn = event.target.closest("[data-lyric-tapper]");
+    if (tapperBtn && !tapperBtn.disabled) {
+      var tapAct = tapperBtn.getAttribute("data-lyric-tapper") === "close" ? "close" : "open";
+      send({ cmd: "lyricTapper", action: tapAct });
       return;
     }
     var dlQ = event.target.closest("[data-dl-quality]");

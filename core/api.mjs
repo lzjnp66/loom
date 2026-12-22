@@ -482,6 +482,7 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           const key = lyricKeyOf(source, id);
           const titleKey = normalizeTitleKey(body.title || body.name || '');
           writeManual(store, key, normalized, titleKey);
+          if (body.clearDraft === true) removeDraft(store, key);
           send(res, 200, {
             ok: true,
             key,
@@ -508,6 +509,72 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           }
           const key = lyricKeyOf(source, id);
           const removed = removeManual(store, key);
+          send(res, 200, { ok: true, key, removed });
+          return;
+        }
+
+        // ---- 打歌台草稿：懒建表 lyric_draft，与正式歌词物理隔离 -----------------
+        case '/v1/lyric/draft': {
+          if (!lyricManualIo) {
+            send(res, 503, { ok: false, error: '歌词导入导出功能已关闭（lyric_manual_io=0）' });
+            return;
+          }
+          if (req.method === 'GET') {
+            const source = String(url.searchParams.get('source') || '').trim();
+            const id = String(url.searchParams.get('id') || '').trim();
+            if (!source || !id) {
+              send(res, 400, { ok: false, error: 'source 和 id 都要给' });
+              return;
+            }
+            const key = lyricKeyOf(source, id);
+            const row = readDraft(store, key);
+            send(res, 200, {
+              ok: true,
+              key,
+              draft: row ? row.draft : null,
+              updatedAt: row ? row.updatedAt : 0,
+            });
+            return;
+          }
+          if (req.method === 'POST') {
+            const body = await readJson(req, 4 * 1024 * 1024);
+            if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+            const source = String(body.source || '').trim();
+            const id = String(body.id || '').trim();
+            if (!source || !id) {
+              send(res, 400, { ok: false, error: 'source 和 id 都要给' });
+              return;
+            }
+            if (!body.draft || typeof body.draft !== 'object' || !Array.isArray(body.draft.lines)) {
+              send(res, 400, { ok: false, error: 'draft 必须是包含 lines 数组的对象' });
+              return;
+            }
+            const key = lyricKeyOf(source, id);
+            const titleKey = normalizeTitleKey(body.title || body.name || '');
+            const updatedAt = writeDraft(store, key, body.draft, titleKey);
+            send(res, 200, { ok: true, key, updatedAt });
+            return;
+          }
+          send(res, 405, { ok: false, error: '这个路由只收 GET 或 POST' });
+          return;
+        }
+
+        case '/v1/lyric/draft/delete': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!lyricManualIo) {
+            send(res, 503, { ok: false, error: '歌词导入导出功能已关闭（lyric_manual_io=0）' });
+            return;
+          }
+          const body = await readJson(req, 64 * 1024);
+          if (!body) { send(res, 400, { ok: false, error: '请求体不是 JSON' }); return; }
+          const source = String(body.source || '').trim();
+          const id = String(body.id || '').trim();
+          if (!source || !id) {
+            send(res, 400, { ok: false, error: 'source 和 id 都要给' });
+            return;
+          }
+          const key = lyricKeyOf(source, id);
+          const removed = removeDraft(store, key);
           send(res, 200, { ok: true, key, removed });
           return;
         }
@@ -2029,6 +2096,23 @@ function writeManual(store, key, doc, titleKey) {
 function removeManual(store, key) {
   if (!store || typeof store.deleteManualLyric !== 'function') return false;
   return store.deleteManualLyric(key);
+}
+
+function readDraft(store, key) {
+  if (!store || typeof store.getLyricDraft !== 'function') return null;
+  return store.getLyricDraft(key);
+}
+
+function writeDraft(store, key, draftObj, titleKey) {
+  if (!store || typeof store.putLyricDraft !== 'function') {
+    throw new Error('当前存储不支持歌词草稿');
+  }
+  return store.putLyricDraft(key, draftObj, titleKey);
+}
+
+function removeDraft(store, key) {
+  if (!store || typeof store.deleteLyricDraft !== 'function') return false;
+  return store.deleteLyricDraft(key);
 }
 
 function hasPlayableLines(text) {

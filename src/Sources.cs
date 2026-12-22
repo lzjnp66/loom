@@ -82,6 +82,11 @@ namespace PenguinWall
         {
         }
 
+        public virtual void SetClock(double positionMs, bool playing, double durationMs, double speedRatio)
+        {
+            SetClock(positionMs, playing, durationMs);
+        }
+
         /// <summary>
         /// M25: nominal clock message rate (ini clock_hz), assigned by the engine when the source
         /// is built and on SetClockHz. Lyric-aware pages get it as the clockHz field so they never
@@ -1112,12 +1117,20 @@ namespace PenguinWall
             Post(message);
         }
 
+        private double _clockSpeedRatio = 1.0;
+
         /// <summary>Called from the engine's music tick: clock_hz messages a second (default 30), one per surface.</summary>
         public override void SetClock(double positionMs, bool playing, double durationMs)
+        {
+            SetClock(positionMs, playing, durationMs, 1.0);
+        }
+
+        public override void SetClock(double positionMs, bool playing, double durationMs, double speedRatio)
         {
             _positionMs = positionMs;
             _playing = playing;
             _durationMs = durationMs;
+            _clockSpeedRatio = (double.IsNaN(speedRatio) || double.IsInfinity(speedRatio) || speedRatio <= 0) ? 1.0 : speedRatio;
             // M22 (v1 §5.5): the gate was "lyrics on and ready"; now it is "lyrics on OR the
             // page subscribed to audio". --no-audio (Audio.WantsClock false) restores the
             // old gate exactly. No lyrics and no subscription: not one clock message, as before.
@@ -1139,6 +1152,7 @@ namespace PenguinWall
             // M34: the user's pause switch (additive, old renderers ignore it). The renderer
             // combines it with its own prefers-reduced-motion matchMedia - either one stops motion.
             message["motion"] = Motion ? 1 : 0;
+            if (Math.Abs(_clockSpeedRatio - 1.0) > 0.001) message["speed"] = Math.Round(_clockSpeedRatio, 3);
             // M22: optional audio fields, only for subscribers (additive, old renderers ignore
             // them; the contract stays penguin.lyric/1). Same cached frames as the panel tick.
             if (_audioSubscribed && Audio != null) Audio.AddFields(message, _positionMs);

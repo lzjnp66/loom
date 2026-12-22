@@ -79,7 +79,12 @@ namespace PenguinWall
         /// <summary>Called from the engine's existing music tick - no second clock.</summary>
         public void SetClock(double positionMs, bool playing, double durationMs)
         {
-            foreach (LyricOverlayWindow window in _windows) window.SetClock(positionMs, playing, durationMs);
+            SetClock(positionMs, playing, durationMs, 1.0);
+        }
+
+        public void SetClock(double positionMs, bool playing, double durationMs, double speedRatio)
+        {
+            foreach (LyricOverlayWindow window in _windows) window.SetClock(positionMs, playing, durationMs, speedRatio);
         }
 
         /// <summary>M25: both lyric layers eat the same clock, so both carry the same clockHz.</summary>
@@ -149,6 +154,7 @@ namespace PenguinWall
         private double _positionMs;
         private bool _playing;
         private double _durationMs;
+        private double _speedRatio = 1.0;
         private int _clockHz = 30;      // M25: nominal rate, handed over by the engine
         private Audio _audio;           // M22: the engine's analysis cache (null until SetAudio)
         private bool _motion = true;    // M34: the user's pause switch (ini ui_motion)
@@ -477,9 +483,15 @@ namespace PenguinWall
 
         public void SetClock(double positionMs, bool playing, double durationMs)
         {
+            SetClock(positionMs, playing, durationMs, 1.0);
+        }
+
+        public void SetClock(double positionMs, bool playing, double durationMs, double speedRatio)
+        {
             _positionMs = positionMs;
             _playing = playing;
             _durationMs = durationMs;
+            _speedRatio = (double.IsNaN(speedRatio) || double.IsInfinity(speedRatio) || speedRatio <= 0) ? 1.0 : speedRatio;
             if (_pageReady && _shown) PostClock();
         }
 
@@ -612,6 +624,7 @@ namespace PenguinWall
             message["durationMs"] = Math.Round(_durationMs, 1);
             message["clockHz"] = _clockHz;   // M25: same shape as WebWallpaper.PostClock
             message["motion"] = _motion ? 1 : 0;   // M34: same shape as WebWallpaper.PostClock
+            if (Math.Abs(_speedRatio - 1.0) > 0.001) message["speed"] = Math.Round(_speedRatio, 3);
             // M22: the overlay hosts a lyric renderer - subscribed by default, same fields
             // (and the same cached frames) as the desktop layer and the panel tick.
             if (_audio != null) _audio.AddFields(message, _positionMs);

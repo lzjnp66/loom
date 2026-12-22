@@ -18,6 +18,7 @@ namespace PenguinWall
         public bool WidgetsSelfTest;
         public bool NoPet;
         public bool PetSelfTest;
+        public bool TapperSelfTest;
         public bool VideoV3SelfTest;
         public bool ReaderR3SelfTest;
         public bool NoDialog;
@@ -120,6 +121,7 @@ namespace PenguinWall
                 else if (a == "--widgets-selftest") o.WidgetsSelfTest = true;
                 else if (a == "--no-pet") o.NoPet = true;
                 else if (a == "--pet-selftest") o.PetSelfTest = true;
+                else if (a == "--tapper-selftest") o.TapperSelfTest = true;
                 else if (a == "--video-v3-selftest") o.VideoV3SelfTest = true;
                 else if (a == "--reader-r3-selftest") o.ReaderR3SelfTest = true;
                 else if (a == "--no-we-library") o.NoWallpaperEngineLibrary = true;

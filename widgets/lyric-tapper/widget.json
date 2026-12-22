@@ -1,0 +1,16 @@
+{
+  "id": "lyric-tapper",
+  "kind": "tool",
+  "name": "歌词打歌台",
+  "version": "1.0.0",
+  "author": "Loom",
+  "description": "面向无逐字歌词曲目的节拍打歌与波形时间轴逐字校对工作台，关闭即零开销。",
+  "entry": "index.html",
+  "width": 960,
+  "height": 620,
+  "minWidth": 720,
+  "minHeight": 480,
+  "defaultEnabled": false,
+  "capabilities": ["music", "musiccontrol", "lyric", "lyricedit", "audio", "mood", "motion"],
+  "defaultPosition": { "anchor": "center", "offsetX": 0, "offsetY": 0 }
+}

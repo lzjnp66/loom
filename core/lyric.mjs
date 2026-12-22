@@ -727,6 +727,93 @@ export function normalizeManualDoc(input, options = {}) {
 }
 
 /**
+ * Pure CJK/kana/hangul/Latin-word tokenizer shared conceptually with widgets/lyric-tapper/tapper-core.js.
+ * Guarantee: for any input string, tokenizeLyricText(text).join('') === String(text ?? '').
+ */
+export function tokenizeLyricText(text) {
+  const str = String(text == null ? '' : text);
+  if (!str) return [];
+
+  const isCjk = (ch) => /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uAC00-\uD7AF]/.test(ch);
+  const isWordChar = (ch) => /[A-Za-z0-9]/.test(ch);
+  const isJoiner = (ch) => ch === "'" || ch === '\u2019' || ch === '-';
+  const isSpace = (ch) => ch === ' ' || ch === '\t';
+  const isOpenPunct = (ch) => '([{（【《「『“‘'.indexOf(ch) >= 0;
+  const isClosePunct = (ch) => ',.!?;:~…，。！？、；：）】》」』”’)]}'.indexOf(ch) >= 0;
+
+  const tokens = [];
+  let pendingPrefix = '';
+  let i = 0;
+
+  while (i < str.length) {
+    const ch = str[i];
+
+    if (isSpace(ch)) {
+      let sp = '';
+      while (i < str.length && isSpace(str[i])) { sp += str[i]; i++; }
+      if (tokens.length > 0 && !pendingPrefix) tokens[tokens.length - 1] += sp;
+      else pendingPrefix += sp;
+      continue;
+    }
+
+    if (isOpenPunct(ch)) {
+      pendingPrefix += ch;
+      i++;
+      continue;
+    }
+
+    if (isClosePunct(ch)) {
+      let punct = '';
+      while (i < str.length && (isClosePunct(str[i]) || isSpace(str[i]))) {
+        punct += str[i];
+        i++;
+      }
+      if (tokens.length > 0 && !pendingPrefix) tokens[tokens.length - 1] += punct;
+      else pendingPrefix += punct;
+      continue;
+    }
+
+    let core = '';
+    if (isCjk(ch)) {
+      core = ch;
+      i++;
+    } else if (isWordChar(ch)) {
+      while (i < str.length) {
+        const c = str[i];
+        if (isWordChar(c)) {
+          core += c;
+          i++;
+        } else if (isJoiner(c) && i + 1 < str.length && isWordChar(str[i + 1])) {
+          core += c;
+          i++;
+        } else {
+          break;
+        }
+      }
+    } else {
+      core = ch;
+      i++;
+    }
+
+    let trail = '';
+    while (i < str.length && isSpace(str[i])) {
+      trail += str[i];
+      i++;
+    }
+
+    tokens.push(pendingPrefix + core + trail);
+    pendingPrefix = '';
+  }
+
+  if (pendingPrefix) {
+    if (tokens.length > 0) tokens[tokens.length - 1] += pendingPrefix;
+    else tokens.push(pendingPrefix);
+  }
+
+  return tokens;
+}
+
+/**
  * Pure-memory parser for local sibling lyric files (.yrc / .lrc / .krc / .vtt / lyra.lyric.v1 .json).
  * Unlike normalizeManualDoc, this preserves authentic `wordByWord` (plain LRC stays false so it
  * lights the whole line honestly rather than faking word-level sweep) and never writes to SQLite.

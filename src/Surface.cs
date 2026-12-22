@@ -303,8 +303,13 @@ namespace PenguinWall
         /// <summary>Forwards the audio clock to whatever this screen is showing.</summary>
         public void SetClock(double positionMs, bool playing, double durationMs)
         {
+            SetClock(positionMs, playing, durationMs, 1.0);
+        }
+
+        public void SetClock(double positionMs, bool playing, double durationMs, double speedRatio)
+        {
             if (_content == null || Suspended) return;
-            _content.SetClock(positionMs, playing, durationMs);
+            _content.SetClock(positionMs, playing, durationMs, speedRatio);
         }
 
         /// <summary>M25: nominal clock rate for the page's clockHz field; no rebuild, no reload.</summary>

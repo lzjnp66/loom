@@ -516,6 +516,7 @@ namespace PenguinWall
         /// </summary>
         private void SendLyricDoc()
         {
+            SyncLyricTapperFormalLyric();
             if (!_uiReady) return;
             if (_panelDormant) { _dirtyLyric = true; _suppressedPushes++; return; }
             Dictionary<string, object> message = new Dictionary<string, object>();

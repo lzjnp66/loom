@@ -248,6 +248,75 @@ namespace PenguinWall
             return true;
         }
 
+        /// <summary>
+        /// Exports a downsampled waveform envelope directly from the cached M22 frames (zero extra decode)
+        /// for the lyric-tapper timeline: full-band energy, vocal core mid-band (bands[2..5]), and beat timestamps.
+        /// </summary>
+        public Dictionary<string, object> BuildEnvelopePayload(int maxPoints)
+        {
+            if (maxPoints < 64) maxPoints = 64;
+            if (maxPoints > 2400) maxPoints = 2400;
+
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            if (_frames == null || _fps <= 0 || _frameCount <= 0)
+            {
+                payload["ready"] = false;
+                payload["status"] = _status ?? "idle";
+                payload["trackKey"] = _key ?? "";
+                return payload;
+            }
+
+            int step = Math.Max(1, (int)Math.Ceiling((double)_frameCount / maxPoints));
+            List<int> energyList = new List<int>((_frameCount / step) + 2);
+            List<int> vocalList = new List<int>((_frameCount / step) + 2);
+            List<double> beatsList = new List<double>();
+
+            for (int i = 0; i < _frameCount; i += step)
+            {
+                int end = i + step;
+                if (end > _frameCount) end = _frameCount;
+                int maxEnergy = 0;
+                int maxVocal = 0;
+                for (int j = i; j < end; j++)
+                {
+                    int off = j * 10;
+                    if (off + 9 >= _frames.Length) break;
+                    int e = _frames[off + 8];
+                    int v = (_frames[off + 2] + _frames[off + 3] + _frames[off + 4] + _frames[off + 5]) / 4;
+                    if (e > maxEnergy) maxEnergy = e;
+                    if (v > maxVocal) maxVocal = v;
+                }
+                energyList.Add(maxEnergy);
+                vocalList.Add(maxVocal);
+            }
+
+            for (int i = 0; i < _frameCount; i++)
+            {
+                int off = i * 10;
+                if (off + 9 >= _frames.Length) break;
+                if (_frames[off + 9] != 0)
+                {
+                    beatsList.Add(Math.Round(i * 1000.0 / _fps, 1));
+                }
+            }
+
+            double effFps = (double)_fps / step;
+            double durMs = _durationMs > 0 ? Math.Round(_durationMs, 1) : Math.Round(_frameCount * 1000.0 / _fps, 1);
+
+            payload["ready"] = true;
+            payload["status"] = _status ?? "ready";
+            payload["trackKey"] = _key ?? "";
+            payload["fps"] = _fps;
+            payload["effectiveFps"] = Math.Round(effFps, 3);
+            payload["durationMs"] = durMs;
+            payload["bpm"] = _bpm;
+            payload["frameCount"] = _frameCount;
+            payload["energy"] = energyList.ToArray();
+            payload["vocal"] = vocalList.ToArray();
+            payload["beatsMs"] = beatsList.ToArray();
+            return payload;
+        }
+
         // ---------------------------------------------------------------- request/poll loop
 
         private void Pump()

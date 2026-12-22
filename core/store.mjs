@@ -86,6 +86,15 @@ create table if not exists lyric_manual (
   updated_at integer not null
 );`;
 
+// 懒建表：没存过打歌台草稿时不动既有 core.db 表结构（保持历史 Z5 表数基线）。
+const DRAFT_LYRIC_DDL = `
+create table if not exists lyric_draft (
+  track_id   text primary key,
+  title_key  text not null default '',
+  draft      text not null,
+  updated_at integer not null
+);`;
+
 // 懒建表：首次使用影视栏目写入操作时才建 4 张表；未用/关闭时 core.db 保持零变化。
 const VIDEO_DDL = `
 create table if not exists video_history (
@@ -212,6 +221,19 @@ export function openStore(file) {
     manualTableReady = true;
   }
 
+  let draftTableReady = false;
+  function hasDraftTable() {
+    if (draftTableReady) return true;
+    const row = db.prepare("select 1 from sqlite_master where type = 'table' and name = 'lyric_draft'").get();
+    if (row) { draftTableReady = true; return true; }
+    return false;
+  }
+  function ensureDraftTable() {
+    if (draftTableReady) return;
+    db.exec(DRAFT_LYRIC_DDL);
+    draftTableReady = true;
+  }
+
   let videoTablesReady = false;
   function hasVideoTables() {
     if (videoTablesReady) return true;
@@ -291,6 +313,37 @@ export function openStore(file) {
     deleteManualLyric(trackId) {
       if (!hasManualTable()) return false;
       const info = db.prepare('delete from lyric_manual where track_id = ?').run(String(trackId));
+      return Number(info.changes) > 0;
+    },
+
+    getLyricDraft(trackId) {
+      if (!hasDraftTable()) return null;
+      const row = db.prepare('select draft, title_key, updated_at from lyric_draft where track_id = ?').get(String(trackId));
+      if (!row) return null;
+      try {
+        return {
+          draft: JSON.parse(row.draft),
+          titleKey: row.title_key || '',
+          updatedAt: Number(row.updated_at) || 0,
+        };
+      } catch {
+        return null;
+      }
+    },
+
+    putLyricDraft(trackId, draftObj, titleKey = '') {
+      ensureDraftTable();
+      const updatedAt = Date.now();
+      db.prepare('insert into lyric_draft(track_id, title_key, draft, updated_at) values(?, ?, ?, ?) '
+               + 'on conflict(track_id) do update set title_key = excluded.title_key, '
+               + 'draft = excluded.draft, updated_at = excluded.updated_at')
+        .run(String(trackId), String(titleKey || ''), JSON.stringify(draftObj), updatedAt);
+      return updatedAt;
+    },
+
+    deleteLyricDraft(trackId) {
+      if (!hasDraftTable()) return false;
+      const info = db.prepare('delete from lyric_draft where track_id = ?').run(String(trackId));
       return Number(info.changes) > 0;
     },
 

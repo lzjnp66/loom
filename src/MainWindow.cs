@@ -279,6 +279,7 @@ namespace PenguinWall
                 _panelSuspendGen++;
                 if (_panelSuspendTimer != null) _panelSuspendTimer.Stop();
                 if (_musicTimer != null) _musicTimer.Stop();
+                if (_engine != null && _engine.LyricTapper != null) _engine.LyricTapper.Close("app-exit");
                 if (_preview != null) _preview.Dispose();
                 DisposeVideoSniffer();
                 DisposeReaderTts();
@@ -363,6 +364,7 @@ namespace PenguinWall
             HookDesktopWidgetEvents();
             HookRhythmEvents();
             HookDesktopPetEvents();
+            HookLyricTapperEvents();
             HookVideoCoreEvents();
 
             // A finished track advances the queue even when nobody is looking at the panel.
