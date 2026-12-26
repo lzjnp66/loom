@@ -338,7 +338,7 @@
         '<button type="button" class="btn tiny primary" data-pet-action="pat">摸摸头</button>' +
         '<button type="button" class="btn tiny" data-pet-action="feed">喂小鱼干</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="resetPosition">归位任务栏</button>' +
-        '<button type="button" class="btn tiny ghost" data-pet-action="importSkin" title="支持 Live2D (.model3.json)、压缩包 (.zip)、动态图 (.gif/.webp) 与 skin.json">导入皮肤…</button>' +
+        '<button type="button" class="btn tiny ghost" data-pet-action="importSkin" title="支持 Live2D (.model3.json)、OpenRig (rig.json)、压缩包 (.zip)、动态图 (.gif/.webp) 与 skin.json">导入皮肤…</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="rescanSkins">扫描皮肤</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="openSkinsFolder">皮肤目录</button>' +
         '<button type="button" class="btn tiny ghost" data-pet-action="testVoice">试听语音</button>' +
@@ -356,7 +356,7 @@
       '<div class="rhythm-inline-grid">' +
         '<label class="rhythm-inline-field"><span>桌宠皮肤</span>' +
           '<select id="setPetSkin">' + skins.map(function (sk) {
-            var rTag = sk.renderer === "live2d" ? " [Live2D]" : (sk.renderer === "animated" ? " [动图]" : "");
+            var rTag = sk.renderer === "live2d" ? " [Live2D]" : (sk.renderer === "openrig" ? " [OpenRig]" : (sk.renderer === "animated" ? " [动图]" : ""));
             return '<option value="' + esc(sk.id) + '"' + (sk.id === curSkin ? " selected" : "") + ">" + esc((sk.name || sk.id) + rTag) + "</option>";
           }).join("") + "</select></label>" +
         '<label class="rhythm-inline-field"><span>缩放比例</span>' +

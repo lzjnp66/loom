@@ -10,7 +10,7 @@ namespace PenguinWall
 {
     /// <summary>
     /// Loom 桌宠多格式皮肤导入器（严格 C# 5，零临时目录，零移动/删除用户文件）：
-    /// 支持 skin.json 清单目录、Live2D .model3.json 文件夹、动态 .gif/.webp 图片以及 .zip 压缩包流式直解。
+    /// 支持 skin.json 清单目录、Live2D .model3.json、OpenRig rig.json、动态 .gif/.webp 图片以及 .zip 压缩包流式直解。
     /// </summary>
     internal static class DesktopPetSkinImporter
     {
@@ -59,6 +59,10 @@ namespace PenguinWall
             {
                 return ImportLive2DModelFile(full, petDir, out importedId, out error);
             }
+            if (IsOpenRigFileName(fileName))
+            {
+                return ImportOpenRigFile(full, petDir, out importedId, out error);
+            }
             if (fileName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
                 return ImportZipArchive(full, petDir, out importedId, out error);
@@ -68,7 +72,7 @@ namespace PenguinWall
                 return ImportAnimatedImageFile(full, petDir, out importedId, out error);
             }
 
-            error = "不支持的皮肤文件格式（支持 skin.json、.model3.json、.zip、.gif、.webp）";
+            error = "不支持的皮肤文件格式（支持 skin.json、.model3.json、rig.json、.zip、.gif、.webp）";
             return false;
         }
 
@@ -99,6 +103,20 @@ namespace PenguinWall
                     }
                 }
 
+                string topRig = FindOpenRigFileInDir(sourceDir);
+                if (topRig != null)
+                {
+                    return ImportOpenRigFile(topRig, petDir, out importedId, out error);
+                }
+                for (int i = 0; i < subDirs.Length; i++)
+                {
+                    string subRig = FindOpenRigFileInDir(subDirs[i]);
+                    if (subRig != null)
+                    {
+                        return ImportOpenRigFile(subRig, petDir, out importedId, out error);
+                    }
+                }
+
                 string[] gifs = Directory.GetFiles(sourceDir, "*.gif", SearchOption.TopDirectoryOnly);
                 string[] webps = Directory.GetFiles(sourceDir, "*.webp", SearchOption.TopDirectoryOnly);
                 List<string> anims = new List<string>();
@@ -115,7 +133,7 @@ namespace PenguinWall
                 return false;
             }
 
-            error = "所选目录缺少 skin.json、Live2D 模型（.model3.json）或动态图（.gif/.webp）";
+            error = "所选目录缺少 skin.json、Live2D 模型（.model3.json）、OpenRig 模型（rig.json）或动态图（.gif/.webp）";
             return false;
         }
 
@@ -152,6 +170,7 @@ namespace PenguinWall
 
                 string renderer = (DesktopPetStore.StrPub(root, "renderer") ?? "spritesheet").Trim().ToLowerInvariant();
                 if (renderer == "gif" || renderer == "image") renderer = "animated";
+                if (renderer == "orig") renderer = "openrig";
 
                 List<KeyValuePair<string, string>> filesToCopy = new List<KeyValuePair<string, string>>();
                 if (renderer == "live2d")
@@ -177,6 +196,28 @@ namespace PenguinWall
                     }
                     AddUniqueDiskCopies(sourceDir, reqPaths, true, filesToCopy);
                     AddUniqueDiskCopies(sourceDir, optPaths, false, filesToCopy);
+                }
+                else if (renderer == "openrig")
+                {
+                    Dictionary<string, object> orig = DesktopPetStore.Dict(root, "openrig");
+                    string relRig = (DesktopPetStore.StrPub(orig, "rig") ?? "").Trim().Replace('\\', '/');
+                    if (!DesktopPetStore.ValidateOpenRigFiles(sourceDir, relRig, out error))
+                    {
+                        return false;
+                    }
+                    string fullRig;
+                    DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, relRig, out fullRig);
+                    filesToCopy.Add(new KeyValuePair<string, string>(relRig.Replace('/', Path.DirectorySeparatorChar), fullRig));
+
+                    string rigText = File.ReadAllText(fullRig, new UTF8Encoding(false));
+                    string rigRelDir = (Path.GetDirectoryName(relRig.Replace('/', Path.DirectorySeparatorChar)) ?? "").Replace('\\', '/');
+                    List<string> reqPaths;
+                    Dictionary<string, object> rawRig;
+                    if (!DesktopPetStore.CollectOpenRigReferences(rigText, rigRelDir, out reqPaths, out rawRig, out error))
+                    {
+                        return false;
+                    }
+                    AddUniqueDiskCopies(sourceDir, reqPaths, true, filesToCopy);
                 }
                 else
                 {
@@ -305,6 +346,62 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 error = "导入 Live2D 模型失败：" + ex.Message;
+                return false;
+            }
+        }
+
+        private static bool ImportOpenRigFile(string rigFilePath, string petDir, out string importedId, out string error)
+        {
+            importedId = "";
+            error = "";
+            try
+            {
+                string sourceDir = Path.GetDirectoryName(rigFilePath);
+                string rigText = File.ReadAllText(rigFilePath, new UTF8Encoding(false));
+                List<string> reqPaths;
+                Dictionary<string, object> rawRig;
+                if (!DesktopPetStore.CollectOpenRigReferences(rigText, "", out reqPaths, out rawRig, out error))
+                {
+                    return false;
+                }
+
+                Dictionary<string, object> meta = DesktopPetStore.Dict(rawRig, "meta");
+                string displayName = (DesktopPetStore.StrPub(meta, "name") ?? "").Trim();
+                if (displayName.Length == 0)
+                {
+                    displayName = Path.GetFileName((sourceDir ?? "").TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                }
+                if (displayName.Length == 0) displayName = "OpenRig Model";
+
+                List<KeyValuePair<string, string>> copies = new List<KeyValuePair<string, string>>();
+                copies.Add(new KeyValuePair<string, string>(Path.Combine("model", "rig.json"), rigFilePath));
+                for (int i = 0; i < reqPaths.Count; i++)
+                {
+                    string fullReq;
+                    if (!DesktopPetPolicy.IsSafeSkinAssetPath(sourceDir, reqPaths[i], out fullReq) || !File.Exists(fullReq))
+                    {
+                        error = "OpenRig 必需资源校验失败或缺失：" + reqPaths[i];
+                        return false;
+                    }
+                    AddUniquePair(copies, Path.Combine("model", reqPaths[i].Replace('/', Path.DirectorySeparatorChar)), fullReq);
+                }
+                CollectSiblingSfxWavs(sourceDir, copies);
+
+                string id = DesktopPetPolicy.BuildSafeSkinId(displayName, "orig");
+                string targetDir = Path.Combine(DesktopPetStore.DefaultSkinsDir(petDir), id);
+                Directory.CreateDirectory(targetDir);
+                for (int i = 0; i < copies.Count; i++)
+                {
+                    CopyFileSafe(copies[i].Value, Path.Combine(targetDir, copies[i].Key));
+                }
+
+                WriteJsonFile(Path.Combine(targetDir, "skin.json"), BuildOpenRigSkinManifest(id, displayName, "model/rig.json", rawRig));
+                importedId = id;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = "导入 OpenRig 模型失败：" + ex.Message;
                 return false;
             }
         }
@@ -522,13 +619,22 @@ namespace PenguinWall
                         return ExtractLive2DFromZip(entryMap, bestModel3, zipPath, petDir, out importedId, out error);
                     }
 
+                    string bestOpenRig = FindShallowestMatch(allRelPaths, delegate(string p)
+                    {
+                        return IsOpenRigFileName(GetRelFileName(p));
+                    });
+                    if (bestOpenRig != null)
+                    {
+                        return ExtractOpenRigFromZip(entryMap, bestOpenRig, zipPath, petDir, out importedId, out error);
+                    }
+
                     string bestAnimDir = FindShallowestAnimDir(allRelPaths);
                     if (bestAnimDir != null)
                     {
                         return ExtractAnimatedFromZip(entryMap, allRelPaths, bestAnimDir, zipPath, petDir, out importedId, out error);
                     }
 
-                    error = "压缩包内未找到 skin.json、Live2D 模型（.model3.json）或动态图（.gif/.webp）";
+                    error = "压缩包内未找到 skin.json、Live2D 模型（.model3.json）、OpenRig 模型（rig.json）或动态图（.gif/.webp）";
                     return false;
                 }
             }
@@ -571,6 +677,7 @@ namespace PenguinWall
 
             string renderer = (DesktopPetStore.StrPub(root, "renderer") ?? "spritesheet").Trim().ToLowerInvariant();
             if (renderer == "gif" || renderer == "image") renderer = "animated";
+            if (renderer == "orig") renderer = "openrig";
 
             List<KeyValuePair<string, ZipArchiveEntry>> plan = new List<KeyValuePair<string, ZipArchiveEntry>>();
             plan.Add(new KeyValuePair<string, ZipArchiveEntry>("skin.json", entryMap[skinJsonRel]));
@@ -601,6 +708,31 @@ namespace PenguinWall
                 }
                 if (!QueueZipAssets(entryMap, rootPrefix, reqPaths, true, "", plan, out error)) return false;
                 if (!QueueZipAssets(entryMap, rootPrefix, optPaths, false, "", plan, out error)) return false;
+            }
+            else if (renderer == "openrig")
+            {
+                Dictionary<string, object> orig = DesktopPetStore.Dict(root, "openrig");
+                string relRig = (DesktopPetStore.StrPub(orig, "rig") ?? "").Trim().Replace('\\', '/');
+                string zipRigKey = DesktopPetStore.CombineRelPath(rootPrefix, relRig);
+                ZipArchiveEntry rigEntry;
+                if (!relRig.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                    || !DesktopPetPolicy.IsAllowedSkinAssetExtension(relRig)
+                    || !entryMap.TryGetValue(zipRigKey, out rigEntry))
+                {
+                    error = "压缩包内缺少有效的 OpenRig rig.json：" + relRig;
+                    return false;
+                }
+                plan.Add(new KeyValuePair<string, ZipArchiveEntry>(relRig, rigEntry));
+
+                string rigText = ReadZipEntryText(rigEntry);
+                string rigRelDir = GetRelDir(relRig);
+                List<string> reqPaths;
+                Dictionary<string, object> rawRig;
+                if (!DesktopPetStore.CollectOpenRigReferences(rigText, rigRelDir, out reqPaths, out rawRig, out error))
+                {
+                    return false;
+                }
+                if (!QueueZipAssets(entryMap, rootPrefix, reqPaths, true, "", plan, out error)) return false;
             }
             else
             {
@@ -683,6 +815,49 @@ namespace PenguinWall
             Dictionary<string, object> manifest = BuildLive2DSkinManifest(id, displayName, "model/" + modelFileName, rawModel);
             WriteJsonFile(Path.Combine(targetDir, "skin.json"), manifest);
 
+            importedId = id;
+            return true;
+        }
+
+        private static bool ExtractOpenRigFromZip(
+            Dictionary<string, ZipArchiveEntry> entryMap,
+            string rigRel,
+            string zipPath,
+            string petDir,
+            out string importedId,
+            out string error)
+        {
+            importedId = "";
+            error = "";
+            string rootPrefix = GetRelDir(rigRel);
+            string rigText = ReadZipEntryText(entryMap[rigRel]);
+            List<string> reqPaths;
+            Dictionary<string, object> rawRig;
+            if (!DesktopPetStore.CollectOpenRigReferences(rigText, "", out reqPaths, out rawRig, out error))
+            {
+                return false;
+            }
+
+            Dictionary<string, object> meta = DesktopPetStore.Dict(rawRig, "meta");
+            string displayName = (DesktopPetStore.StrPub(meta, "name") ?? "").Trim();
+            if (displayName.Length == 0)
+            {
+                displayName = rootPrefix.Length > 0
+                    ? GetRelFileName(rootPrefix)
+                    : (Path.GetFileNameWithoutExtension(zipPath) ?? "OpenRig Model");
+            }
+
+            List<KeyValuePair<string, ZipArchiveEntry>> plan = new List<KeyValuePair<string, ZipArchiveEntry>>();
+            plan.Add(new KeyValuePair<string, ZipArchiveEntry>("model/rig.json", entryMap[rigRel]));
+            if (!QueueZipAssets(entryMap, rootPrefix, reqPaths, true, "model", plan, out error)) return false;
+            QueueZipSfxWavs(entryMap, rootPrefix, plan);
+
+            string id = DesktopPetPolicy.BuildSafeSkinId(displayName, "orig");
+            string targetDir = Path.Combine(DesktopPetStore.DefaultSkinsDir(petDir), id);
+            Directory.CreateDirectory(targetDir);
+            if (!FlushZipPlan(plan, targetDir, out error)) return false;
+
+            WriteJsonFile(Path.Combine(targetDir, "skin.json"), BuildOpenRigSkinManifest(id, displayName, "model/rig.json", rawRig));
             importedId = id;
             return true;
         }
@@ -876,6 +1051,58 @@ namespace PenguinWall
             return root;
         }
 
+        private static Dictionary<string, object> BuildOpenRigSkinManifest(
+            string id,
+            string displayName,
+            string relRigPath,
+            Dictionary<string, object> rawRig)
+        {
+            Dictionary<string, object> root = new Dictionary<string, object>();
+            root["id"] = id;
+            root["name"] = displayName;
+            root["version"] = "1.0.0";
+            root["author"] = "";
+            root["renderer"] = "openrig";
+            root["hitBox"] = MakeRectDict(34, 72, 172, 200);
+
+            Dictionary<string, object> orig = new Dictionary<string, object>();
+            orig["rig"] = relRigPath.Replace('\\', '/');
+            orig["scale"] = 1.0;
+            orig["offsetX"] = 0;
+            orig["offsetY"] = 0;
+            orig["gazeTracking"] = true;
+            orig["lipSync"] = true;
+            orig["useAtlas"] = true;
+            orig["presetMap"] = InferOpenRigPresetMap(rawRig);
+            root["openrig"] = orig;
+            return root;
+        }
+
+        private static Dictionary<string, object> InferOpenRigPresetMap(Dictionary<string, object> rawRig)
+        {
+            Dictionary<string, object> map = new Dictionary<string, object>();
+            Dictionary<string, object> presets = DesktopPetStore.Dict(rawRig, "presets");
+            if (presets == null || presets.Count == 0) return map;
+
+            List<string> keys = new List<string>(presets.Keys);
+            string idle = PickGroup(keys, new string[] { "default", "idle" }, "");
+            if (idle.Length > 0)
+            {
+                map["idle"] = idle;
+                map["listen"] = PickGroup(keys, new string[] { "listen", "music", "default", "idle" }, idle);
+                map["walk"] = PickGroup(keys, new string[] { "walk", "move", "default", "idle" }, idle);
+            }
+            string happy = PickGroup(keys, new string[] { "smile", "happy", "joy", "cheer", "wave" }, "");
+            if (happy.Length > 0) map["happy"] = happy;
+            string cheer = PickGroup(keys, new string[] { "wave", "cheer", "excited", "happy", "smile" }, happy);
+            if (cheer.Length > 0) map["cheer"] = cheer;
+            string drag = PickGroup(keys, new string[] { "shy", "surprised", "panic", "shock", "angry", "blink" }, "");
+            if (drag.Length > 0) map["drag"] = drag;
+            string talk = PickGroup(keys, new string[] { "talk", "speak", "smile", "happy" }, "");
+            if (talk.Length > 0) map["talk"] = talk;
+            return map;
+        }
+
         private static Dictionary<string, object> BuildAnimatedSkinManifest(
             string id,
             string displayName,
@@ -1056,8 +1283,24 @@ namespace PenguinWall
         private static JavaScriptSerializer CreateJson()
         {
             JavaScriptSerializer json = new JavaScriptSerializer();
-            json.MaxJsonLength = 4 * 1024 * 1024;
+            json.MaxJsonLength = 8 * 1024 * 1024;
             return json;
+        }
+
+        private static bool IsOpenRigFileName(string fileName)
+        {
+            if (string.IsNullOrEmpty(fileName)) return false;
+            return string.Equals(fileName, "rig.json", StringComparison.OrdinalIgnoreCase)
+                || fileName.EndsWith(".openrig.json", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string FindOpenRigFileInDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
+            string exact = Path.Combine(dir, "rig.json");
+            if (File.Exists(exact)) return exact;
+            string[] matches = Directory.GetFiles(dir, "*.openrig.json", SearchOption.TopDirectoryOnly);
+            return matches.Length > 0 ? matches[0] : null;
         }
 
         private static string StripModel3Suffix(string fileName)

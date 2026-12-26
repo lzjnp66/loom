@@ -29,6 +29,7 @@ namespace PenguinWall
         public string Renderer = "spritesheet";
         public string FolderPath = "";
         public string Live2DModelPath = "";
+        public string OpenRigPath = "";
         public int FrameWidth = 160;
         public int FrameHeight = 160;
         public Rect HitBox = new Rect(46, 98, 148, 168);
@@ -535,10 +536,12 @@ namespace PenguinWall
 
                     string renderer = (Str(root, "renderer") ?? "spritesheet").Trim().ToLowerInvariant();
                     if (renderer == "gif" || renderer == "image") renderer = "animated";
+                    if (renderer == "orig") renderer = "openrig";
 
                     Dictionary<string, PetSkinStateInfo> parsedStates =
                         new Dictionary<string, PetSkinStateInfo>(StringComparer.OrdinalIgnoreCase);
                     string live2dModelRel = "";
+                    string openRigRel = "";
 
                     if (renderer == "live2d")
                     {
@@ -551,6 +554,18 @@ namespace PenguinWall
                             continue;
                         }
                         live2dModelRel = rawModel.Replace('\\', '/');
+                    }
+                    else if (renderer == "openrig")
+                    {
+                        Dictionary<string, object> orig = Dict(root, "openrig");
+                        string rawRig = (Str(orig, "rig") ?? "").Trim();
+                        string origErr;
+                        if (!ValidateOpenRigFiles(dir, rawRig, out origErr))
+                        {
+                            Log.Write("pet: skip openrig skin '" + id + "': " + origErr);
+                            continue;
+                        }
+                        openRigRel = rawRig.Replace('\\', '/');
                     }
                     else
                     {
@@ -593,6 +608,7 @@ namespace PenguinWall
                     m.Renderer = renderer;
                     m.FolderPath = Path.GetFullPath(dir);
                     m.Live2DModelPath = live2dModelRel;
+                    m.OpenRigPath = openRigRel;
                     m.FrameWidth = Math.Max(32, Int(root, "frameWidth", 160));
                     m.FrameHeight = Math.Max(32, Int(root, "frameHeight", 160));
                     Dictionary<string, object> hb = Dict(root, "hitBox");
@@ -874,6 +890,117 @@ namespace PenguinWall
                 if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, optPaths[i], out fullOpt))
                 {
                     error = "Live2D 可选资源路径不安全：" + optPaths[i];
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        public static bool CollectOpenRigReferences(
+            string rigJsonText,
+            string rigRelDir,
+            out List<string> requiredRelPaths,
+            out Dictionary<string, object> rawRigJson,
+            out string error)
+        {
+            requiredRelPaths = new List<string>();
+            rawRigJson = null;
+            error = "";
+            if (string.IsNullOrEmpty(rigJsonText))
+            {
+                error = "OpenRig rig.json 内容为空";
+                return false;
+            }
+            try
+            {
+                JavaScriptSerializer json = new JavaScriptSerializer();
+                json.MaxJsonLength = 8 * 1024 * 1024;
+                rawRigJson = json.Deserialize<Dictionary<string, object>>(rigJsonText);
+            }
+            catch (Exception ex)
+            {
+                error = "OpenRig rig.json 解析失败：" + ex.Message;
+                return false;
+            }
+            if (rawRigJson == null)
+            {
+                error = "OpenRig rig.json 格式无效";
+                return false;
+            }
+            Dictionary<string, object> assets = Dict(rawRigJson, "assets");
+            if (assets == null || assets.Count == 0)
+            {
+                error = "rig.json 缺少有效的 assets 贴图定义";
+                return false;
+            }
+            object nodesObj;
+            List<Dictionary<string, object>> nodes = rawRigJson.TryGetValue("nodes", out nodesObj)
+                ? AsDictList(nodesObj)
+                : new List<Dictionary<string, object>>();
+            if (nodes.Count == 0)
+            {
+                error = "rig.json 缺少有效的 nodes 图层节点";
+                return false;
+            }
+
+            foreach (KeyValuePair<string, object> kv in assets)
+            {
+                Dictionary<string, object> assetDef = kv.Value as Dictionary<string, object>;
+                string rawPath = (Str(assetDef, "path") ?? "").Trim();
+                if (rawPath.Length == 0)
+                {
+                    error = "rig.json 资源项缺少 path：" + kv.Key;
+                    return false;
+                }
+                if (rawPath.StartsWith("data:", StringComparison.OrdinalIgnoreCase)
+                    || rawPath.IndexOf("://", StringComparison.Ordinal) >= 0
+                    || rawPath.StartsWith("/", StringComparison.Ordinal)
+                    || rawPath.StartsWith("\\", StringComparison.Ordinal)
+                    || rawPath.IndexOf("..", StringComparison.Ordinal) >= 0
+                    || Path.IsPathRooted(rawPath))
+                {
+                    error = "rig.json 资源路径不安全或不支持外链：" + rawPath;
+                    return false;
+                }
+                requiredRelPaths.Add(CombineRelPath(rigRelDir, rawPath));
+            }
+            return true;
+        }
+
+        public static bool ValidateOpenRigFiles(string skinDir, string relRigPath, out string error)
+        {
+            error = "";
+            if (string.IsNullOrEmpty(relRigPath) || !relRigPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                error = "openrig.rig 必须是安全的 .json 相对路径";
+                return false;
+            }
+            string fullRig;
+            if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, relRigPath, out fullRig) || !File.Exists(fullRig))
+            {
+                error = "OpenRig rig.json 缺失或路径不安全：" + relRigPath;
+                return false;
+            }
+            string rigRelDir = (Path.GetDirectoryName(relRigPath.Replace('/', Path.DirectorySeparatorChar)) ?? "").Replace('\\', '/');
+            string text;
+            try { text = File.ReadAllText(fullRig, new UTF8Encoding(false)); }
+            catch (Exception ex)
+            {
+                error = "读取 rig.json 失败：" + ex.Message;
+                return false;
+            }
+            List<string> reqPaths;
+            Dictionary<string, object> rawRig;
+            if (!CollectOpenRigReferences(text, rigRelDir, out reqPaths, out rawRig, out error))
+            {
+                return false;
+            }
+            for (int i = 0; i < reqPaths.Count; i++)
+            {
+                string fullReq;
+                if (!DesktopPetPolicy.IsSafeSkinAssetPath(skinDir, reqPaths[i], out fullReq) || !File.Exists(fullReq))
+                {
+                    error = "OpenRig 必需资源缺失或路径不安全：" + reqPaths[i];
                     return false;
                 }
             }

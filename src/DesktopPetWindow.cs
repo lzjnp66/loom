@@ -251,7 +251,8 @@ namespace PenguinWall
         private bool ShouldTrackGaze()
         {
             return _gazeEnabled && _motion && _skin != null
-                && string.Equals(_skin.Renderer, "live2d", StringComparison.OrdinalIgnoreCase);
+                && (string.Equals(_skin.Renderer, "live2d", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(_skin.Renderer, "openrig", StringComparison.OrdinalIgnoreCase));
         }
 
         public void SetGazeEnabled(bool enabled)

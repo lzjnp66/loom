@@ -1281,6 +1281,56 @@ namespace PenguinWall
                 }
                 if (!sawL2d || !sawGif || !sawZip)
                     failures.Add("DiscoverSkins missing imported skins: l2d=" + sawL2d + " gif=" + sawGif + " zip=" + sawZip);
+
+                // 9. OpenRig (rig.json) folder import, ZIP wrapper strip, preset inference & traversal rejection
+                string extOrig = Path.Combine(tempDir, "ext-openrig");
+                Directory.CreateDirectory(Path.Combine(extOrig, "assets", "layers"));
+                File.WriteAllBytes(Path.Combine(extOrig, "assets", "layers", "head.png"), new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+                string origFile = Path.Combine(extOrig, "rig.json");
+                File.WriteAllText(origFile,
+                    "{\"schemaVersion\":\"0.4.0\",\"meta\":{\"name\":\"大肥鱼\",\"canvas\":{\"width\":512,\"height\":512}},\"assets\":{\"head\":{\"path\":\"assets/layers/head.png\",\"width\":64,\"height\":64}},\"parameters\":[],\"nodes\":[{\"id\":\"head\",\"type\":\"mesh\",\"name\":\"head\",\"assetId\":\"head\",\"position\":[0,0],\"pivot\":[0.5,0.5],\"rotation\":0,\"scale\":[1,1],\"opacity\":1,\"drawOrder\":0,\"visible\":true,\"blendMode\":\"normal\",\"zDepth\":0,\"parentId\":null,\"meshSpec\":{\"kind\":\"grid\",\"cols\":2,\"rows\":2}}],\"keyforms\":[],\"modifiers\":[],\"physics\":[],\"glue\":[],\"presets\":{\"default\":{},\"smile\":{\"ParamEyeLOpen\":0},\"wave\":{\"ParamAngleZ\":8},\"shy\":{\"ParamBlush\":1}}}");
+                string origId;
+                string origErr;
+                if (!DesktopPetSkinImporter.ImportSkinFromPath(origFile, petDir, out origId, out origErr))
+                    failures.Add("ImportSkinFromPath failed for OpenRig rig.json: " + origErr);
+
+                string origZip = Path.Combine(tempDir, "sample-openrig.zip");
+                using (FileStream zfs = new FileStream(origZip, FileMode.Create, FileAccess.Write))
+                using (ZipArchive za = new ZipArchive(zfs, ZipArchiveMode.Create))
+                {
+                    ZipArchiveEntry r1 = za.CreateEntry("WrapperRig/rig.json");
+                    using (StreamWriter sw = new StreamWriter(r1.Open(), new UTF8Encoding(false)))
+                    {
+                        sw.Write("{\"schemaVersion\":\"0.4.0\",\"meta\":{\"name\":\"ZipFish\",\"canvas\":{\"width\":512,\"height\":512}},\"assets\":{\"body\":{\"path\":\"assets/body.png\",\"width\":64,\"height\":64}},\"parameters\":[],\"nodes\":[{\"id\":\"body\",\"type\":\"mesh\",\"name\":\"body\",\"assetId\":\"body\",\"position\":[0,0],\"pivot\":[0.5,0.5],\"rotation\":0,\"scale\":[1,1],\"opacity\":1,\"drawOrder\":0,\"visible\":true,\"blendMode\":\"normal\",\"zDepth\":0,\"parentId\":null,\"meshSpec\":{\"kind\":\"grid\",\"cols\":2,\"rows\":2}}],\"keyforms\":[],\"modifiers\":[],\"physics\":[],\"glue\":[],\"presets\":{\"default\":{},\"smile\":{\"ParamMouthForm\":1},\"wave\":{\"ParamWave\":1}}}");
+                    }
+                    ZipArchiveEntry r2 = za.CreateEntry("WrapperRig/assets/body.png");
+                    using (Stream s = r2.Open()) { s.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47 }, 0, 4); }
+                }
+                string origZipId;
+                string origZipErr;
+                if (!DesktopPetSkinImporter.ImportSkinFromPath(origZip, petDir, out origZipId, out origZipErr))
+                    failures.Add("ImportSkinFromPath failed for valid OpenRig zip: " + origZipErr);
+
+                string badOrigDir = Path.Combine(tempDir, "bad-openrig");
+                Directory.CreateDirectory(badOrigDir);
+                string badOrigFile = Path.Combine(badOrigDir, "rig.json");
+                File.WriteAllText(badOrigFile,
+                    "{\"schemaVersion\":\"0.4.0\",\"meta\":{\"name\":\"Bad\"},\"assets\":{\"bad\":{\"path\":\"../escape.png\",\"width\":64,\"height\":64}},\"nodes\":[{\"id\":\"bad\",\"type\":\"mesh\"}]}");
+                string badOrigId;
+                string badOrigErr;
+                if (DesktopPetSkinImporter.ImportSkinFromPath(badOrigFile, petDir, out badOrigId, out badOrigErr))
+                    failures.Add("ImportSkinFromPath accepted traversal OpenRig rig.json");
+
+                List<PetSkinManifest> allAfterOrig = DesktopPetStore.DiscoverSkins(petDir);
+                bool sawOrig = false;
+                bool sawOrigZip = false;
+                foreach (PetSkinManifest sm in allAfterOrig)
+                {
+                    if (sm.Id == origId && sm.Renderer == "openrig" && sm.Name == "大肥鱼" && sm.OpenRigPath == "model/rig.json") sawOrig = true;
+                    if (sm.Id == origZipId && sm.Renderer == "openrig" && sm.Name == "ZipFish") sawOrigZip = true;
+                }
+                if (!sawOrig || !sawOrigZip)
+                    failures.Add("DiscoverSkins missing imported OpenRig skins: folder=" + sawOrig + " zip=" + sawOrigZip);
             }
             catch (Exception ex)
             {

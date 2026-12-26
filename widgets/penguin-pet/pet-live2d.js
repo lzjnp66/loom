@@ -817,6 +817,17 @@
       } catch (e) { }
       this._gl = null;
     }
+    if (this._glCanvas && this._glCanvas.parentNode && typeof document !== "undefined" && typeof document.createElement === "function") {
+      var fresh = document.createElement("canvas");
+      fresh.id = this._glCanvas.id || "petGlCanvas";
+      fresh.className = this._glCanvas.className || "pet-canvas pet-gl-canvas";
+      fresh.width = this._glCanvas.width || 240;
+      fresh.height = this._glCanvas.height || 280;
+      if (fresh.setAttribute) fresh.setAttribute("aria-hidden", "true");
+      fresh.hidden = true;
+      this._glCanvas.parentNode.replaceChild(fresh, this._glCanvas);
+      this._glCanvas = fresh;
+    }
     global.PetRenderer.prototype.dispose.call(this);
   };
 

@@ -222,8 +222,8 @@ namespace PenguinWall
         {
             using (WF.OpenFileDialog dialog = new WF.OpenFileDialog())
             {
-                dialog.Title = "导入桌宠皮肤（Live2D 模型 / 压缩包 / 动态图 / skin.json）";
-                dialog.Filter = "所有支持的桌宠皮肤 (*.model3.json;skin.json;*.zip;*.gif;*.webp)|*.model3.json;skin.json;*.zip;*.gif;*.webp|Live2D 模型 (*.model3.json)|*.model3.json|皮肤压缩包 (*.zip)|*.zip|动态图片 (*.gif;*.webp)|*.gif;*.webp|桌宠皮肤清单 (skin.json)|skin.json";
+                dialog.Title = "导入桌宠皮肤（Live2D / OpenRig / 压缩包 / 动态图 / skin.json）";
+                dialog.Filter = "所有支持的桌宠皮肤 (*.model3.json;rig.json;*.openrig.json;skin.json;*.zip;*.gif;*.webp)|*.model3.json;rig.json;*.openrig.json;skin.json;*.zip;*.gif;*.webp|Live2D 模型 (*.model3.json)|*.model3.json|OpenRig 模型 (rig.json;*.openrig.json)|rig.json;*.openrig.json|皮肤压缩包 (*.zip)|*.zip|动态图片 (*.gif;*.webp)|*.gif;*.webp|桌宠皮肤清单 (skin.json)|skin.json";
                 if (Dialogs.ShowCommonDialog(dialog, this) != WF.DialogResult.OK) return;
 
                 string msg;

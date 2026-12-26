@@ -391,6 +391,12 @@
         }
         return new Live2DRenderer();
       }
+      if (norm === "openrig" || norm === "orig") {
+        if (typeof global.LoomOpenRigRenderer === "function") {
+          return new global.LoomOpenRigRenderer();
+        }
+        return new SpriteSheetRenderer();
+      }
       return new SpriteSheetRenderer();
     }
   };
