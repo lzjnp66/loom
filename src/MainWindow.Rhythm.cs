@@ -28,6 +28,12 @@ namespace PenguinWall
             };
             _engine.Rhythm.HotkeySyncNeeded = SyncRhythmHotkey;
             _engine.Rhythm.RequestOpenMusicView = delegate { Raise(); SendOpenMusicTab(); };
+            _engine.Rhythm.SetWallpaperProperty = delegate(string key, object value)
+            {
+                if (string.IsNullOrEmpty(key) || !_engine.SetProperty(key, value)) return false;
+                SendPropertyState(key);
+                return true;
+            };
 
             if (_engine.Core != null)
             {

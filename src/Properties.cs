@@ -27,7 +27,9 @@ namespace PenguinWall
         public string Default = "";
         public List<string> Options = new List<string>();
 
-        public bool IsSlider { get { return Type == "slider" || Type == "range" || Type == "number"; } }
+        public bool IsSlider { get { return Type == "slider" || Type == "range"; } }
+        public bool IsNumber { get { return Type == "number"; } }
+        public bool IsNumeric { get { return IsSlider || IsNumber; } }
         public bool IsToggle { get { return Type == "toggle" || Type == "bool" || Type == "checkbox"; } }
         public bool IsSelect { get { return Type == "select" || Type == "choice"; } }
 
@@ -36,7 +38,7 @@ namespace PenguinWall
             Dictionary<string, object> payload = new Dictionary<string, object>();
             payload["key"] = Key;
             payload["label"] = string.IsNullOrEmpty(Label) ? Key : Label;
-            payload["type"] = IsSlider ? "slider" : (IsToggle ? "toggle" : (IsSelect ? "select" : "text"));
+            payload["type"] = IsNumber ? "number" : (IsSlider ? "slider" : (IsToggle ? "toggle" : (IsSelect ? "select" : "text")));
             payload["min"] = Min;
             payload["max"] = Max;
             payload["step"] = Step;
@@ -110,7 +112,7 @@ namespace PenguinWall
                 string lower = text.Trim().ToLowerInvariant();
                 return lower == "1" || lower == "true" || lower == "on" || lower == "yes";
             }
-            if (property.IsSlider)
+            if (property.IsNumeric)
             {
                 double number;
                 if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) return null;
@@ -134,7 +136,7 @@ namespace PenguinWall
                 string lower = (text ?? "").Trim().ToLowerInvariant();
                 return lower == "1" || lower == "true" || lower == "on" || lower == "yes";
             }
-            if (property.IsSlider)
+            if (property.IsNumeric)
             {
                 double number;
                 if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) return number;

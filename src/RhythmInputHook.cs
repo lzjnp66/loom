@@ -18,6 +18,7 @@ namespace PenguinWall
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
 
+        private const int VK_TAB = 0x09;
         private const int VK_ESCAPE = 0x1B;
         private const int VK_CONTROL = 0x11;
         private const int VK_MENU = 0x12;
@@ -51,10 +52,13 @@ namespace PenguinWall
         private uint[] _laneVks = new uint[0];
         private string[] _laneKeys = new string[0];
         private bool[] _pressed = new bool[0];
+        private bool _fpsMode;
+        private bool _tabDown;
         private bool _disposed;
 
         public event Action<int, uint, string, bool, double> KeyEdge;
         public event Action EscapePressed;
+        public event Action TabPressed;
 
         public RhythmInputHook(Dispatcher dispatcher)
         {
@@ -79,6 +83,8 @@ namespace PenguinWall
             Uninstall();
             if (laneVks == null || laneVks.Length == 0) return false;
 
+            _fpsMode = false;
+            _tabDown = false;
             _laneVks = (uint[])laneVks.Clone();
             _laneKeys = laneKeys != null && laneKeys.Length == _laneVks.Length
                 ? (string[])laneKeys.Clone()
@@ -101,6 +107,27 @@ namespace PenguinWall
             return true;
         }
 
+        public bool InstallFpsMode()
+        {
+            if (_disposed) return false;
+            Uninstall();
+            _fpsMode = true;
+            _tabDown = false;
+            _laneVks = new uint[0];
+            _laneKeys = new string[0];
+            _pressed = new bool[0];
+
+            IntPtr hMod = Native.GetModuleHandle(null);
+            _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, hMod, 0);
+            if (_hook == IntPtr.Zero)
+            {
+                Log.Write("rhythm: SetWindowsHookEx(WH_KEYBOARD_LL fps) failed err=" + Marshal.GetLastWin32Error());
+                return false;
+            }
+            Log.Write("rhythm: WH_KEYBOARD_LL installed (fps-mouse)");
+            return true;
+        }
+
         public void Uninstall()
         {
             if (_hook != IntPtr.Zero)
@@ -110,6 +137,8 @@ namespace PenguinWall
                 _hook = IntPtr.Zero;
                 Log.Write("rhythm: WH_KEYBOARD_LL uninstalled");
             }
+            _fpsMode = false;
+            _tabDown = false;
             if (_pressed != null)
             {
                 for (int i = 0; i < _pressed.Length; i++) _pressed[i] = false;
@@ -135,11 +164,66 @@ namespace PenguinWall
             if (!isDown && !isUp)
                 return CallNextHookEx(_hook, nCode, wParam, lParam);
 
-            if (IsModifierDown())
-                return CallNextHookEx(_hook, nCode, wParam, lParam);
-
             KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
             uint vk = info.vkCode;
+
+            if (_fpsMode)
+            {
+                if (vk == VK_LWIN || vk == VK_RWIN)
+                {
+                    if (isDown && _dispatcher != null)
+                    {
+                        Action escWin = EscapePressed;
+                        if (escWin != null) _dispatcher.BeginInvoke(DispatcherPriority.Send, escWin);
+                    }
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
+                }
+                if (vk == VK_TAB)
+                {
+                    bool altDown = (Native.GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+                    if (altDown)
+                    {
+                        if (isDown && _dispatcher != null)
+                        {
+                            Action escAlt = EscapePressed;
+                            if (escAlt != null) _dispatcher.BeginInvoke(DispatcherPriority.Send, escAlt);
+                        }
+                        return CallNextHookEx(_hook, nCode, wParam, lParam);
+                    }
+                    if (!IsModifierDown())
+                    {
+                        if (isDown)
+                        {
+                            if (!_tabDown)
+                            {
+                                _tabDown = true;
+                                if (_dispatcher != null)
+                                {
+                                    Action tab = TabPressed;
+                                    if (tab != null) _dispatcher.BeginInvoke(DispatcherPriority.Send, tab);
+                                }
+                            }
+                            return (IntPtr)1;
+                        }
+                        _tabDown = false;
+                        return (IntPtr)1;
+                    }
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
+                }
+                if (vk == VK_ESCAPE)
+                {
+                    if (isDown && _dispatcher != null)
+                    {
+                        Action escFps = EscapePressed;
+                        if (escFps != null) _dispatcher.BeginInvoke(DispatcherPriority.Send, escFps);
+                    }
+                    return (IntPtr)1;
+                }
+                return CallNextHookEx(_hook, nCode, wParam, lParam);
+            }
+
+            if (IsModifierDown())
+                return CallNextHookEx(_hook, nCode, wParam, lParam);
 
             if (vk == VK_ESCAPE)
             {

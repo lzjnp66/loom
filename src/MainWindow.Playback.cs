@@ -601,6 +601,7 @@ namespace PenguinWall
                 }
             }
             _engine.SetTaskbarMoodColor(hex);
+            if (_engine.Rhythm != null) _engine.Rhythm.SetAccentColor(hex);
         }
 
         /// <summary>

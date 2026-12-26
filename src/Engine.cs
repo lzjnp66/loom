@@ -1768,6 +1768,7 @@ namespace PenguinWall
             }
             _propValues[property.Key] = coerced;
             foreach (Surface surface in _surfaces) surface.SetProperty(property.Key, coerced);
+            if (Rhythm != null) Rhythm.SyncStageProperty(property.Key, coerced);
             SaveProperties();
             Log.Write("props: " + property.Key + " = " + Convert.ToString(coerced, CultureInfo.InvariantCulture)
                       + " (surfaces=" + _surfaces.Count + ")");

@@ -595,7 +595,7 @@ select {
 .props-label { flex: 0 0 78px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .props-row input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--accent); }
 .props-row input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px; }
-.props-row input[type="text"], .props-row select {
+.props-row input[type="text"], .props-row input[type="number"], .props-row select {
   flex: 1 1 auto;
   min-width: 0;
   padding: 5px 8px;
@@ -606,7 +606,8 @@ select {
   font-family: inherit;
   font-size: 12.5px;
 }
-.props-value { flex: 0 0 46px; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.props-value, .props-row input[type="number"] { font-variant-numeric: tabular-nums; }
+.props-value { flex: 0 0 46px; text-align: right; color: var(--text); }
 
 /* ------------------------------------------------------------------ music page */
 .music { display: flex; flex-direction: column; }
@@ -1424,8 +1425,7 @@ select {
 /* ---- 壁纸参数 ---- */
 :root .props-title { letter-spacing: 0; }
 :root .props-row { font-size: 12px; }
-:root .props-row input[type="text"],
-:root .props-row select { border-radius: 6px; background: var(--ink-2); font-size: 12px; }
+:root .props-row input[type="text"], :root .props-row input[type="number"], :root .props-row select { border-radius: 6px; background: var(--ink-2); font-size: 12px; }
 
 /* ---- 音乐页 ---- */
 :root .now { background: var(--ink-1); }

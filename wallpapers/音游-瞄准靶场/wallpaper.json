@@ -1,0 +1,107 @@
+{
+  "name": "音游 · 瞄准靶场",
+  "version": 1,
+  "capabilities": ["rhythm"],
+  "rhythm": {
+    "modeId": "fps-aim",
+    "input": "fps-mouse",
+    "lanes": 4,
+    "defaultKeys": [],
+    "preferredChart": "beat"
+  },
+  "properties": [
+    {
+      "key": "playMode",
+      "label": "玩法模式",
+      "type": "select",
+      "options": ["节拍靶 (音游)", "自由练枪 (无限)", "自由练枪 (60秒挑战)"],
+      "default": "节拍靶 (音游)"
+    },
+    {
+      "key": "gamePreset",
+      "label": "灵敏度标准",
+      "type": "select",
+      "options": ["Valorant (无畏契约)", "CS2 (反恐精英)"],
+      "default": "Valorant (无畏契约)"
+    },
+    {
+      "key": "sensitivity",
+      "label": "游戏灵敏度",
+      "type": "number",
+      "min": 0.01,
+      "max": 15,
+      "step": 0.001,
+      "default": 0.35
+    },
+    {
+      "key": "mouseDpi",
+      "label": "鼠标 DPI（算 cm/360）",
+      "type": "number",
+      "min": 100,
+      "max": 12800,
+      "step": 50,
+      "default": 800
+    },
+    {
+      "key": "csStretched4x3",
+      "label": "CS 4:3 拉伸视角",
+      "type": "toggle",
+      "default": false
+    },
+    {
+      "key": "crosshairCode",
+      "label": "准星代码 (Val/CS)",
+      "type": "text",
+      "default": "0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0"
+    },
+    {
+      "key": "targetCount",
+      "label": "自由模式同屏球数",
+      "type": "slider",
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "default": 3
+    },
+    {
+      "key": "targetSize",
+      "label": "靶球大小",
+      "type": "slider",
+      "min": 0.45,
+      "max": 1.6,
+      "step": 0.05,
+      "default": 1.0
+    },
+    {
+      "key": "freeStrafe",
+      "label": "自由模式靶球横移",
+      "type": "toggle",
+      "default": false
+    },
+    {
+      "key": "targetColor",
+      "label": "靶球高亮色",
+      "type": "select",
+      "options": ["荧光青", "霓虹粉", "亮柠檬黄", "翡翠绿", "烈焰橙", "纯白"],
+      "default": "荧光青"
+    },
+    {
+      "key": "standbyBpm",
+      "label": "无歌兜底 BPM",
+      "type": "slider",
+      "min": 70,
+      "max": 180,
+      "step": 5,
+      "default": 120
+    },
+    {
+      "key": "sfxVolume",
+      "label": "打击音效音量 (%)",
+      "type": "slider",
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 65
+    }
+  ]
+}

@@ -1419,7 +1419,9 @@ namespace PenguinWall
                     || text.IndexOf("\"rhythm-result\"", StringComparison.Ordinal) >= 0
                     || text.IndexOf("\"rhythm-exit\"", StringComparison.Ordinal) >= 0
                     || text.IndexOf("\"rhythm-enter\"", StringComparison.Ordinal) >= 0
-                    || text.IndexOf("\"rhythm-open-music\"", StringComparison.Ordinal) >= 0))
+                    || text.IndexOf("\"rhythm-open-music\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-set-prop\"", StringComparison.Ordinal) >= 0
+                    || text.IndexOf("\"rhythm-pause-capture\"", StringComparison.Ordinal) >= 0))
             {
                 try
                 {
@@ -2315,6 +2317,7 @@ namespace PenguinWall
   var chartListeners = [];
   var clockListeners = [];
   var inputListeners = [];
+  var mouseListeners = [];
 
   function fire(list, arg) {
     for (var i = 0; i < list.length; i++) {
@@ -2343,6 +2346,7 @@ namespace PenguinWall
     onChart: function (fn) { if (typeof fn === 'function') { chartListeners.push(fn); if (chart) { try { fn(chart); } catch (e) { } } } return fn; },
     onClock: function (fn) { if (typeof fn === 'function') clockListeners.push(fn); return fn; },
     onInput: function (fn) { if (typeof fn === 'function') inputListeners.push(fn); return fn; },
+    onMouse: function (fn) { if (typeof fn === 'function') mouseListeners.push(fn); return fn; },
     getNowMs: function () {
       if (!lastClock) return 0;
       var base = Number(lastClock.positionMs) || 0;
@@ -2354,7 +2358,9 @@ namespace PenguinWall
     reportResult: function (data) { post('rhythm-result', data); },
     requestExit: function () { post('rhythm-exit', {}); },
     requestEnter: function () { post('rhythm-enter', {}); },
-    requestOpenMusic: function () { post('rhythm-open-music', {}); }
+    requestOpenMusic: function () { post('rhythm-open-music', {}); },
+    setProperty: function (key, value) { post('rhythm-set-prop', { key: key, value: value }); },
+    setCapturePaused: function (paused) { post('rhythm-pause-capture', { paused: !!paused }); }
   };
 
   window.penguinRhythm = api;
@@ -2375,6 +2381,8 @@ namespace PenguinWall
         fire(clockListeners, m);
       } else if (m.type === 'rhythm-input') {
         fire(inputListeners, m);
+      } else if (m.type === 'rhythm-mouse') {
+        fire(mouseListeners, m);
       }
     });
   }

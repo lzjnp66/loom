@@ -3,8 +3,12 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using WF = System.Windows.Forms;
@@ -21,9 +25,14 @@ namespace PenguinWall
         private readonly Settings _config;
         private readonly PluginEventBus _bus;
         private readonly RhythmInputHook _hook;
+        private readonly RhythmMouseCapture _mouseCapture;
 
         private bool _enabled;
         private bool _active;
+        private bool _isFpsMouseMode;
+        private bool _capturePaused;
+        private bool _forcedFullscreenForFps;
+        private string _accentColor = "#5CE1E6";
         private int _offsetMs;
         private string _difficulty = "normal";
         private string _keys4k = "D,F,J,K";
@@ -68,9 +77,19 @@ namespace PenguinWall
         public Action<bool> SyncCoreFlag;
         public Action HotkeySyncNeeded;
         public Action RequestOpenMusicView;
+        public Func<string, object, bool> SetWallpaperProperty;
 
         public event Action Changed;
         public event Action<string, string> Notice;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern int GetClassNameW(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowVisible(IntPtr hWnd);
 
         public RhythmEngine(Dispatcher dispatcher, Settings config, PluginEventBus bus)
         {
@@ -80,6 +99,10 @@ namespace PenguinWall
             _hook = new RhythmInputHook(dispatcher);
             _hook.KeyEdge += OnHookKeyEdge;
             _hook.EscapePressed += OnHookEscape;
+            _hook.TabPressed += OnHookTab;
+            _mouseCapture = new RhythmMouseCapture(dispatcher);
+            _mouseCapture.MouseFrame += OnMouseFrame;
+            _mouseCapture.EmergencyReleased += OnMouseEmergencyRelease;
 
             _enabled = config.GetBool("rhythm_enabled", false);
             _offsetMs = ClampOffset(config.GetInt("rhythm_offset_ms", 0));
@@ -115,6 +138,64 @@ namespace PenguinWall
         {
             WallpaperProperties props = GetCurrentProperties != null ? GetCurrentProperties() : null;
             return props != null && props.HasCapability("rhythm");
+        }
+
+        public static bool IsFpsMouseWallpaper(WallpaperProperties props)
+        {
+            return props != null
+                && props.Rhythm != null
+                && string.Equals(props.Rhythm.Input, "fps-mouse", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void SetAccentColor(string hex)
+        {
+            string norm = NormalizeHexColor(hex, "#5CE1E6");
+            if (string.Equals(_accentColor, norm, StringComparison.OrdinalIgnoreCase)) return;
+            _accentColor = norm;
+            if (IsCurrentWallpaperCapable() || _active) PushStateToPage();
+        }
+
+        public void SyncStageProperty(string key, object value)
+        {
+            if (_stageWindow != null && !string.IsNullOrEmpty(key))
+            {
+                _stageWindow.SetProperty(key, value);
+            }
+        }
+
+        private static string NormalizeHexColor(string raw, string fallback)
+        {
+            string s = (raw ?? "").Trim();
+            if (s.Length == 7 && s[0] == '#')
+            {
+                bool ok = true;
+                for (int i = 1; i < 7; i++)
+                {
+                    char ch = s[i];
+                    bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                    if (!hex) { ok = false; break; }
+                }
+                if (ok) return s.ToUpperInvariant();
+            }
+            return fallback;
+        }
+
+        private bool IsDesktopObstructedByOtherWindow()
+        {
+            IntPtr fg = Native.GetForegroundWindow();
+            if (fg == IntPtr.Zero || !IsWindowVisible(fg) || IsIconic(fg)) return false;
+
+            uint pid;
+            Native.GetWindowThreadProcessId(fg, out pid);
+            if (pid == Native.GetCurrentProcessId()) return false;
+
+            StringBuilder sb = new StringBuilder(128);
+            int len = GetClassNameW(fg, sb, sb.Capacity);
+            string cls = len > 0 ? sb.ToString() : "";
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd")
+                return false;
+
+            return true;
         }
 
         public static int ClampOffset(int ms)
@@ -312,6 +393,9 @@ namespace PenguinWall
             if (RequestPreparePlay != null) RequestPreparePlay();
 
             _active = true;
+            _isFpsMouseMode = IsFpsMouseWallpaper(props);
+            _capturePaused = false;
+            _forcedFullscreenForFps = false;
             _lastCombo = 0;
             _lastScore = 0;
             _lastAcc = 100.0;
@@ -324,9 +408,23 @@ namespace PenguinWall
                 _tempClockActive = true;
             }
 
-            if (_stageMode == "fullscreen")
+            bool useFullscreen = (_stageMode == "fullscreen");
+            if (!useFullscreen && _isFpsMouseMode && IsDesktopObstructedByOtherWindow())
+            {
+                useFullscreen = true;
+                _forcedFullscreenForFps = true;
+                Log.Write("rhythm: desktop obstructed by foreground window, auto-switching fps-mouse to fullscreen stage");
+            }
+
+            if (useFullscreen)
             {
                 OpenStageWindow(item, props);
+                if (_stageWindow != null && _isFpsMouseMode)
+                {
+                    _stageWindow.SetCursorHidden(true);
+                    try { _stageWindow.Activate(); }
+                    catch (Exception) { }
+                }
             }
             else
             {
@@ -344,7 +442,20 @@ namespace PenguinWall
                 }
             }
 
-            if (!InstallHookForCurrentMode())
+            if (_isFpsMouseMode)
+            {
+                if (!_hook.InstallFpsMode())
+                {
+                    Log.Write("rhythm: warning - fps keyboard hook failed to install");
+                }
+                WF.Screen screen = WF.Screen.PrimaryScreen;
+                System.Drawing.Rectangle bounds = screen != null
+                    ? screen.Bounds
+                    : new System.Drawing.Rectangle(0, 0, (int)SystemParameters.PrimaryScreenWidth, (int)SystemParameters.PrimaryScreenHeight);
+                IntPtr stageHwnd = _stageWindow != null ? _stageWindow.Handle : IntPtr.Zero;
+                _mouseCapture.Start(useFullscreen, stageHwnd, bounds);
+            }
+            else if (!InstallHookForCurrentMode())
             {
                 Log.Write("rhythm: warning - keyboard hook failed to install; page click/fallback remains active");
             }
@@ -354,8 +465,12 @@ namespace PenguinWall
             RequestChartAsync();
             RaiseChanged();
 
-            message = "已进入音游游玩模式（按 Esc 或热键退出）";
-            Log.Write("rhythm: enter play mode origin=" + (origin ?? "?") + " stage=" + _stageMode);
+            message = _isFpsMouseMode
+                ? (_forcedFullscreenForFps
+                    ? "检测到其他窗口遮挡，已自动切全屏靶场（Tab 调参 · Esc 退出）"
+                    : "已进入瞄准靶场（Tab 调参 · Esc 退出）")
+                : "已进入音游游玩模式（按 Esc 或热键退出）";
+            Log.Write("rhythm: enter play mode origin=" + (origin ?? "?") + " stage=" + (useFullscreen ? "fullscreen" : "desktop") + " input=" + (_isFpsMouseMode ? "fps-mouse" : "keyboard"));
             return true;
         }
 
@@ -365,7 +480,11 @@ namespace PenguinWall
             _active = false;
             _chartGen++;
 
+            _mouseCapture.Stop();
             _hook.Uninstall();
+            _isFpsMouseMode = false;
+            _capturePaused = false;
+            _forcedFullscreenForFps = false;
 
             if (_stageWindow != null)
             {
@@ -488,6 +607,31 @@ namespace PenguinWall
                 ExitPlayMode("page");
                 return;
             }
+            if (type == "rhythm-pause-capture")
+            {
+                if (_active && _isFpsMouseMode)
+                {
+                    bool paused = Bool(msg, "paused");
+                    if (_capturePaused != paused)
+                    {
+                        _capturePaused = paused;
+                        ApplyCapturePausedState();
+                    }
+                }
+                return;
+            }
+            if (type == "rhythm-set-prop")
+            {
+                string key = Str(msg, "key");
+                object val = null;
+                msg.TryGetValue("value", out val);
+                Func<string, object, bool> setter = SetWallpaperProperty;
+                if (setter != null && !string.IsNullOrEmpty(key))
+                {
+                    setter(key, val);
+                }
+                return;
+            }
             if (type == "rhythm-judge")
             {
                 int combo = Int(msg, "combo");
@@ -599,6 +743,43 @@ namespace PenguinWall
             if (_active) ExitPlayMode("esc");
         }
 
+        private void OnHookTab()
+        {
+            if (!_active || !_isFpsMouseMode) return;
+            _capturePaused = !_capturePaused;
+            ApplyCapturePausedState();
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "rhythm-input";
+            msg["action"] = "toggle-settings";
+            msg["paused"] = _capturePaused;
+            PostToActiveTarget(msg);
+        }
+
+        private void ApplyCapturePausedState()
+        {
+            _mouseCapture.SetPaused(_capturePaused);
+            if (_stageWindow != null) _stageWindow.SetCursorHidden(!_capturePaused);
+            PushStateToPage();
+        }
+
+        private void OnMouseFrame(int dx, int dy, int buttonMask, int buttonEdge, double hostMonoMs)
+        {
+            if (!_active || !_isFpsMouseMode || _capturePaused) return;
+            Dictionary<string, object> msg = new Dictionary<string, object>();
+            msg["type"] = "rhythm-mouse";
+            msg["dx"] = dx;
+            msg["dy"] = dy;
+            msg["buttons"] = buttonMask;
+            msg["edge"] = buttonEdge;
+            msg["hostMonoMs"] = Math.Round(hostMonoMs, 3);
+            PostToActiveTarget(msg);
+        }
+
+        private void OnMouseEmergencyRelease(string reason)
+        {
+            if (_active) ExitPlayMode("mouse-" + (reason ?? "release"));
+        }
+
         private void OpenStageWindow(WallpaperItem item, WallpaperProperties props)
         {
             if (_stageWindow != null)
@@ -616,13 +797,20 @@ namespace PenguinWall
                 motion,
                 propValues,
                 OnPageMessage,
-                OnPageReady);
+                OnPageReady,
+                delegate
+                {
+                    if (_active && _isFpsMouseMode && !_capturePaused)
+                    {
+                        ExitPlayMode("stage-deactivated");
+                    }
+                });
             _stageWindow.Show();
         }
 
         private void PostToActiveTarget(Dictionary<string, object> payload)
         {
-            if (_stageMode == "fullscreen" && _stageWindow != null)
+            if (_stageWindow != null)
             {
                 _stageWindow.PostRhythmMessage(payload);
                 return;
@@ -643,6 +831,9 @@ namespace PenguinWall
             msg["type"] = "rhythm-state";
             msg["enabled"] = _enabled;
             msg["active"] = _active;
+            msg["inputMode"] = (_isFpsMouseMode || IsFpsMouseWallpaper(props)) ? "fps-mouse" : "keyboard";
+            msg["capturePaused"] = _capturePaused;
+            msg["accentColor"] = _accentColor;
             msg["musicPlaying"] = _musicPlaying;
             msg["hasTrack"] = !string.IsNullOrEmpty(_trackKey);
             msg["stageMode"] = _stageMode;
@@ -831,14 +1022,21 @@ namespace PenguinWall
             if (_disposed) return;
             _disposed = true;
             ExitPlayMode("dispose");
+            _mouseCapture.Dispose();
             _hook.Dispose();
         }
 
-        /// <summary>独立全屏 Topmost 舞台窗（rhythm_stage_mode=fullscreen）。</summary>
+        /// <summary>独立全屏 Topmost 舞台窗（rhythm_stage_mode=fullscreen 或 fps-mouse 遮挡兜底）。</summary>
         private sealed class RhythmStageWindow : Window, IDisposable
         {
             private readonly WebWallpaper _source;
+            private readonly Action _onDeactivated;
             private bool _closed;
+
+            public IntPtr Handle
+            {
+                get { return new WindowInteropHelper(this).Handle; }
+            }
 
             public RhythmStageWindow(
                 string mediaPath,
@@ -846,8 +1044,10 @@ namespace PenguinWall
                 bool motion,
                 Dictionary<string, object> propValues,
                 Action<string, Dictionary<string, object>> onMessage,
-                Action onReady)
+                Action onReady,
+                Action onDeactivated)
             {
+                _onDeactivated = onDeactivated;
                 WindowStyle = WindowStyle.None;
                 ResizeMode = ResizeMode.NoResize;
                 ShowInTaskbar = false;
@@ -886,10 +1086,25 @@ namespace PenguinWall
                 root.Children.Add(_source.Visual);
                 Content = root;
 
+                Deactivated += delegate
+                {
+                    if (!_closed && _onDeactivated != null) _onDeactivated();
+                };
+
                 Loaded += delegate
                 {
                     _source.Start();
                 };
+            }
+
+            public void SetCursorHidden(bool hidden)
+            {
+                Cursor = hidden ? Cursors.None : Cursors.Arrow;
+            }
+
+            public void SetProperty(string key, object value)
+            {
+                if (!_closed && !string.IsNullOrEmpty(key)) _source.SetProperty(key, value);
             }
 
             public void PostRhythmMessage(Dictionary<string, object> payload)

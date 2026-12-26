@@ -230,6 +230,7 @@ test('static assets, UI click selector, and C# 5 compiler redline check', () => 
   const csFiles = [
     'src/PluginEventBus.cs',
     'src/RhythmInputHook.cs',
+    'src/RhythmMouseCapture.cs',
     'src/RhythmEngine.cs',
     'src/MainWindow.Rhythm.cs',
   ];

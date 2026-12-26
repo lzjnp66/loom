@@ -1,0 +1,1805 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>音游 · 瞄准靶场</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: #06080d;
+    color: #ecf6ff;
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    user-select: none;
+  }
+  #glStage, #hudCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #hudCanvas { pointer-events: none; z-index: 2; }
+  #webglFallback {
+    position: fixed;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    color: #ffcf8f;
+    font-size: 15px;
+    background: radial-gradient(circle at 50% 45%, #162134, #06080d);
+    z-index: 1;
+  }
+
+  /* ---- 游玩顶栏 HUD ---- */
+  #hudTop {
+    position: fixed;
+    top: 18px;
+    left: 24px;
+    right: 24px;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    z-index: 5;
+  }
+  #hudTop.visible { opacity: 1; }
+  .hud-card {
+    background: rgba(8, 12, 22, 0.72);
+    border: 1px solid rgba(92, 225, 230, 0.34);
+    border-radius: 12px;
+    padding: 10px 16px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  }
+  .hud-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #9ed4ea;
+    margin-bottom: 4px;
+  }
+  .pill {
+    font-size: 11px;
+    padding: 1px 8px;
+    border-radius: 999px;
+    background: rgba(92, 225, 230, 0.16);
+    border: 1px solid rgba(92, 225, 230, 0.42);
+    color: #7df5f9;
+  }
+  .pill.gold {
+    background: rgba(255, 214, 102, 0.16);
+    border-color: rgba(255, 214, 102, 0.48);
+    color: #ffe28a;
+  }
+  .hud-main-row {
+    display: flex;
+    align-items: baseline;
+    gap: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-score { font-size: 26px; font-weight: 800; color: #fff; }
+  .hud-combo { font-size: 14px; font-weight: 700; color: #68f7b8; }
+  .hud-grade { font-size: 20px; font-weight: 800; color: #ff6ad5; }
+  .hud-stats {
+    margin-top: 4px;
+    display: flex;
+    gap: 14px;
+    font-size: 11.5px;
+    color: #b7d7eb;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-stats b { color: #eef9ff; font-weight: 700; }
+  .hud-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    pointer-events: auto;
+  }
+  .hud-timer {
+    padding: 7px 14px;
+    border-radius: 999px;
+    background: rgba(14, 18, 32, 0.8);
+    border: 1px solid rgba(255, 214, 102, 0.5);
+    color: #ffe48f;
+    font-size: 15px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud-btn {
+    border: 1px solid rgba(92, 225, 230, 0.45);
+    background: rgba(10, 16, 28, 0.78);
+    color: #d6f4ff;
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  .hud-btn:hover { background: rgba(92, 225, 230, 0.24); color: #fff; }
+  .hud-btn.danger { border-color: rgba(255, 118, 174, 0.55); color: #ffd9ea; }
+  .hud-btn.danger:hover { background: rgba(255, 92, 168, 0.28); }
+  #hudKeyTip {
+    position: fixed;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(8, 12, 22, 0.58);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    font-size: 11.5px;
+    color: rgba(220, 238, 255, 0.76);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+    z-index: 4;
+  }
+  #hudKeyTip.visible { opacity: 1; }
+
+  /* ---- 待机右下角卡片 ---- */
+  #standbyHint {
+    position: fixed;
+    right: 22px;
+    bottom: 20px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    background: rgba(8, 13, 24, 0.84);
+    border: 1px solid rgba(92, 225, 230, 0.36);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    max-width: 340px;
+    z-index: 6;
+    transition: opacity 0.2s ease;
+  }
+  #standbyHint.hidden { opacity: 0; pointer-events: none; }
+  .hint-actions { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .hint-btn {
+    border: 1px solid rgba(92, 225, 230, 0.62);
+    background: rgba(92, 225, 230, 0.18);
+    color: #c2fcff;
+    border-radius: 999px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .hint-btn:hover { background: rgba(92, 225, 230, 0.34); color: #fff; }
+  .hint-btn.ghost {
+    border-color: rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.08);
+    color: #dfeffc;
+  }
+  .hint-btn.ghost:hover { background: rgba(255, 255, 255, 0.16); }
+  .hint-sub { font-size: 11.5px; color: #9ac3dc; line-height: 1.4; }
+
+  /* ---- Tab 快捷调参抽屉 ---- */
+  #settingsDrawer {
+    position: fixed;
+    top: 20px;
+    right: 20px;
+    bottom: 20px;
+    width: 388px;
+    max-width: calc(100vw - 40px);
+    background: rgba(9, 13, 24, 0.92);
+    border: 1px solid rgba(92, 225, 230, 0.42);
+    border-radius: 16px;
+    backdrop-filter: blur(14px);
+    box-shadow: 0 20px 54px rgba(0, 0, 0, 0.65);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transform: translateX(430px);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.22s ease, opacity 0.2s ease;
+  }
+  #settingsDrawer.open {
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .drw-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  }
+  .drw-head h2 { font-size: 14px; font-weight: 700; color: #f1faff; }
+  .drw-body {
+    flex: 1 1 auto;
+    overflow-y: auto;
+    padding: 12px 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .drw-sec {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 12px;
+    padding: 11px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .drw-sec-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #82dce5;
+    letter-spacing: 0.4px;
+  }
+  .drw-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    color: #cfe4f5;
+  }
+  .drw-row > span { flex: 0 0 112px; }
+  .drw-row select,
+  .drw-row input[type="number"],
+  .drw-row input[type="text"],
+  .drw-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    background: rgba(6, 10, 18, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 8px;
+    color: #f0f9ff;
+    padding: 5px 8px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+  }
+  .drw-row select:focus,
+  .drw-row input:focus,
+  .drw-input:focus {
+    border-color: rgba(92, 225, 230, 0.72);
+  }
+  .drw-row input[type="range"] { flex: 1 1 auto; accent-color: #5ce1e6; }
+  .drw-val { flex: 0 0 42px; text-align: right; color: #fff; font-variant-numeric: tabular-nums; font-size: 11.5px; }
+  .drw-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: #5ce1e6; }
+  .drw-info {
+    font-size: 11.5px;
+    color: #96d9c8;
+    background: rgba(92, 225, 230, 0.08);
+    border-radius: 8px;
+    padding: 6px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .xh-preview-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  #xhPreview {
+    width: 86px;
+    height: 86px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: radial-gradient(circle, #2a3446, #111722);
+    flex: 0 0 86px;
+  }
+  .xh-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+  .mini-btn {
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    background: rgba(255, 255, 255, 0.07);
+    color: #def3ff;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mini-btn:hover { background: rgba(92, 225, 230, 0.25); border-color: rgba(92, 225, 230, 0.55); }
+  .xh-status { font-size: 11px; color: #8fe8b9; min-height: 15px; }
+  .xh-status.err { color: #ff8ea5; }
+  .drw-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 7px 10px;
+  }
+  .drw-mini-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    color: #a9cbe2;
+  }
+  .drw-mini-field input[type="range"] { width: 100%; accent-color: #5ce1e6; }
+
+  /* ---- 结算弹窗 ---- */
+  #resultModal {
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    width: 420px;
+    max-width: calc(100vw - 32px);
+    padding: 20px 22px;
+    border-radius: 16px;
+    background: rgba(8, 12, 24, 0.94);
+    border: 1px solid rgba(92, 225, 230, 0.48);
+    backdrop-filter: blur(14px);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.7);
+    z-index: 30;
+    display: none;
+    flex-direction: column;
+    gap: 14px;
+  }
+  #resultModal.open { display: flex; }
+  .res-head { display: flex; align-items: baseline; justify-content: space-between; }
+  .res-title { font-size: 16px; font-weight: 700; color: #fff; }
+  .res-grade { font-size: 38px; font-weight: 900; color: #ff6ad5; line-height: 1; }
+  .res-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .res-cell {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .res-cell span { font-size: 11px; color: #95b8d0; }
+  .res-cell b { font-size: 16px; color: #fff; }
+  .res-actions { display: flex; gap: 8px; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<canvas id="glStage"></canvas>
+<div id="webglFallback">当前 WebView2 环境不支持 WebGL，无法渲染 3D 靶场。</div>
+<canvas id="hudCanvas"></canvas>
+
+<div id="hudTop">
+  <div class="hud-card">
+    <div class="hud-title">
+      <span id="hudTrack">音游 · 瞄准靶场</span>
+      <span class="pill" id="hudModePill">节拍靶</span>
+      <span class="pill gold" id="hudGamePill">Val 0.35</span>
+    </div>
+    <div class="hud-main-row">
+      <span class="hud-score" id="hudScore">000000</span>
+      <span class="hud-combo" id="hudCombo">0 COMBO</span>
+      <span class="hud-grade" id="hudGrade">S</span>
+    </div>
+    <div class="hud-stats">
+      <span>Hit <b id="hudHit">100.0%</b></span>
+      <span>Beat <b id="hudBeat">100.0%</b></span>
+      <span>TTK <b id="hudTtk">-- ms</b></span>
+      <span>KPM <b id="hudKpm">0</b></span>
+    </div>
+  </div>
+  <div class="hud-right">
+    <div class="hud-timer" id="hudTimer" style="display:none;">60.0s</div>
+    <button type="button" class="hud-btn" id="btnHudSettings">设置 (Tab)</button>
+    <button type="button" class="hud-btn danger" id="btnExitPlay">退出 (Esc)</button>
+  </div>
+</div>
+
+<div id="hudKeyTip">左键射击 / 长按追踪球跟打 · Tab 软暂停调参 · Esc 秒退释放光标</div>
+
+<div id="standbyHint">
+  <div class="hint-actions">
+    <button id="btnQuickStart" class="hint-btn" type="button">进入瞄准靶场</button>
+    <button id="btnStandbySettings" class="hint-btn ghost" type="button">靶场设置</button>
+    <button id="btnOpenMusic" class="hint-btn ghost" type="button">打开音乐</button>
+  </div>
+  <div id="standbySub" class="hint-sub">支持无畏契约 / CS2 1:1 灵敏度与原版准星代码 · 无歌也可热身</div>
+</div>
+
+<aside id="settingsDrawer" aria-label="靶场快捷设置">
+  <div class="drw-head">
+    <h2>靶场设置（与主面板双向同步）</h2>
+    <button type="button" class="mini-btn" id="btnCloseDrawer">完成 (Tab)</button>
+  </div>
+  <div class="drw-body">
+    <div class="drw-sec">
+      <div class="drw-sec-title">玩法与靶球</div>
+      <label class="drw-row">
+        <span>玩法模式</span>
+        <select id="dPlayMode">
+          <option value="节拍靶 (音游)">节拍靶 (音游)</option>
+          <option value="自由练枪 (无限)">自由练枪 (无限)</option>
+          <option value="自由练枪 (60秒挑战)">自由练枪 (60秒挑战)</option>
+        </select>
+      </label>
+      <label class="drw-row">
+        <span>自由模式球数</span>
+        <input type="range" id="dTargetCount" min="1" max="6" step="1" value="3">
+        <b class="drw-val" id="dTargetCountVal">3</b>
+      </label>
+      <label class="drw-row">
+        <span>靶球大小</span>
+        <input type="range" id="dTargetSize" min="0.45" max="1.6" step="0.05" value="1">
+        <b class="drw-val" id="dTargetSizeVal">1.00</b>
+      </label>
+      <label class="drw-row">
+        <span>自由模式横移</span>
+        <input type="checkbox" id="dFreeStrafe">
+      </label>
+      <label class="drw-row">
+        <span>靶球高亮色</span>
+        <select id="dTargetColor">
+          <option value="荧光青">荧光青</option>
+          <option value="霓虹粉">霓虹粉</option>
+          <option value="亮柠檬黄">亮柠檬黄</option>
+          <option value="翡翠绿">翡翠绿</option>
+          <option value="烈焰橙">烈焰橙</option>
+          <option value="纯白">纯白</option>
+        </select>
+      </label>
+      <label class="drw-row">
+        <span>无歌兜底 BPM</span>
+        <input type="range" id="dStandbyBpm" min="70" max="180" step="5" value="120">
+        <b class="drw-val" id="dStandbyBpmVal">120</b>
+      </label>
+      <label class="drw-row">
+        <span>打击音效音量</span>
+        <input type="range" id="dSfxVolume" min="0" max="100" step="5" value="65">
+        <b class="drw-val" id="dSfxVolumeVal">65%</b>
+      </label>
+    </div>
+
+    <div class="drw-sec">
+      <div class="drw-sec-title">FPS 灵敏度与视角</div>
+      <label class="drw-row">
+        <span>灵敏度标准</span>
+        <select id="dGamePreset">
+          <option value="Valorant (无畏契约)">Valorant (无畏契约)</option>
+          <option value="CS2 (反恐精英)">CS2 (反恐精英)</option>
+        </select>
+      </label>
+      <label class="drw-row">
+        <span>游戏灵敏度</span>
+        <input type="number" id="dSensitivity" min="0.01" max="15" step="0.001" value="0.35">
+      </label>
+      <label class="drw-row">
+        <span>鼠标 DPI</span>
+        <input type="number" id="dMouseDpi" min="100" max="12800" step="50" value="800">
+      </label>
+      <label class="drw-row">
+        <span>CS 4:3 拉伸视角</span>
+        <input type="checkbox" id="dCsStretched">
+      </label>
+      <div class="drw-info">
+        <span id="dCm360Text">cm/360: --</span>
+        <button type="button" class="mini-btn" id="btnConvertSens">互转至 CS2</button>
+      </div>
+    </div>
+
+    <div class="drw-sec">
+      <div class="drw-sec-title">原版准星代码 (Valorant / CS2)</div>
+      <div class="xh-preview-wrap">
+        <canvas id="xhPreview" width="86" height="86"></canvas>
+        <div style="flex:1 1 auto; display:flex; flex-direction:column; gap:6px; min-width:0;">
+          <input type="text" class="drw-input" id="dCrosshairCode" placeholder="粘贴 0;P;... 或 CSGO-... 或 cl_crosshair*">
+          <div class="xh-presets" id="xhPresetRow"></div>
+          <div class="xh-status" id="dXhStatus">已载入 Valorant 准星</div>
+        </div>
+      </div>
+      <div class="drw-grid-2">
+        <label class="drw-mini-field"><span>主颜色</span><input type="color" id="dXhColor" value="#00ffff" style="height:26px;background:none;border:none;"></label>
+        <label class="drw-mini-field"><span>开关</span>
+          <div style="display:flex;gap:8px;align-items:center;height:26px;">
+            <label style="display:flex;gap:3px;align-items:center;"><input type="checkbox" id="dXhDot">点</label>
+            <label style="display:flex;gap:3px;align-items:center;"><input type="checkbox" id="dXhOutline">描边</label>
+            <label style="display:flex;gap:3px;align-items:center;"><input type="checkbox" id="dXhT">T型</label>
+          </div>
+        </label>
+        <label class="drw-mini-field"><span>内线长度 (<b id="dXhLenV">4</b>)</span><input type="range" id="dXhLen" min="0" max="16" step="1" value="4"></label>
+        <label class="drw-mini-field"><span>内线粗细 (<b id="dXhThV">2</b>)</span><input type="range" id="dXhTh" min="1" max="8" step="1" value="2"></label>
+        <label class="drw-mini-field"><span>中心间隙 (<b id="dXhGapV">2</b>)</span><input type="range" id="dXhGap" min="0" max="14" step="1" value="2"></label>
+        <label class="drw-mini-field"><span>不透明度 (<b id="dXhAlphaV">100%</b>)</span><input type="range" id="dXhAlpha" min="0.1" max="1" step="0.05" value="1"></label>
+      </div>
+    </div>
+  </div>
+</aside>
+
+<div id="resultModal">
+  <div class="res-head">
+    <div>
+      <div class="res-title" id="resTitle">结算报告</div>
+      <div class="hint-sub" id="resSubtitle">节拍靶</div>
+    </div>
+    <div class="res-grade" id="resGrade">S</div>
+  </div>
+  <div class="res-grid">
+    <div class="res-cell"><span>总分</span><b id="resScore">0</b></div>
+    <div class="res-cell"><span>最大连击</span><b id="resCombo">0</b></div>
+    <div class="res-cell"><span>射击命中率</span><b id="resHit">100.0%</b></div>
+    <div class="res-cell"><span>节拍准度</span><b id="resBeat">100.0%</b></div>
+    <div class="res-cell"><span>平均 TTK</span><b id="resTtk">-- ms</b></div>
+    <div class="res-cell"><span>每分钟击杀</span><b id="resKpm">0</b></div>
+  </div>
+  <div class="res-actions">
+    <button type="button" class="hint-btn ghost" id="btnResSettings">调整参数</button>
+    <button type="button" class="hint-btn" id="btnResReplay">再来一局</button>
+    <button type="button" class="hint-btn ghost" id="btnResExit">退出</button>
+  </div>
+</div>
+
+<script src="aim-math.js"></script>
+<script src="crosshair-codec.js"></script>
+<script src="aim-sfx.js"></script>
+<script src="aim-stage-3d.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var AimMath = window.AimMath;
+  var XhCodec = window.CrosshairCodec;
+  var AimSfx = window.AimSfx;
+  var AimStage3D = window.AimStage3D;
+
+  var glCanvas = document.getElementById("glStage");
+  var hudCanvas = document.getElementById("hudCanvas");
+  var hudCtx = hudCanvas.getContext("2d");
+  var webglFallback = document.getElementById("webglFallback");
+  var xhPreviewCanvas = document.getElementById("xhPreview");
+  var xhPreviewCtx = xhPreviewCanvas.getContext("2d");
+
+  var stage3d = AimStage3D.createStage(glCanvas);
+  if (!stage3d) webglFallback.style.display = "flex";
+
+  var TARGET_COLOR_MAP = {
+    "荧光青": "#3CEBF0",
+    "霓虹粉": "#FF5CD6",
+    "亮柠檬黄": "#E5FF4A",
+    "翡翠绿": "#45F79D",
+    "烈焰橙": "#FF8833",
+    "纯白": "#F4F9FF"
+  };
+
+  var cfg = {
+    playMode: "节拍靶 (音游)",
+    gamePreset: "Valorant (无畏契约)",
+    sensitivity: 0.35,
+    mouseDpi: 800,
+    csStretched4x3: false,
+    crosshairCode: "0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0",
+    targetCount: 3,
+    targetSize: 1.0,
+    freeStrafe: false,
+    targetColor: "荧光青",
+    standbyBpm: 120,
+    sfxVolume: 65
+  };
+
+  var parsedXh = XhCodec.parseCrosshairCode(cfg.crosshairCode);
+  var activeXhSpec = parsedXh.spec;
+
+  var hostState = {
+    enabled: false,
+    active: false,
+    capturePaused: false,
+    musicPlaying: false,
+    hasTrack: false,
+    hotkey: "Alt+R",
+    trackKey: "",
+    title: "",
+    artist: "",
+    durationMs: 0,
+    offsetMs: 0,
+    accentColor: "#5CE1E6",
+    chartSource: "fft",
+    chartHash: "fft",
+    modeId: "fps-aim"
+  };
+
+  var EYE = [0, 0.35, 0];
+  var WALL_Z = -14.0;
+  var AREA_X = 4.2;
+  var AREA_Y_MIN = -1.5;
+  var AREA_Y_MAX = 2.3;
+
+  var camYaw = 0;
+  var camPitch = 0;
+  var leftDown = false;
+  var drawerOpen = false;
+  var resultOpen = false;
+  var standalonePlay = false;
+
+  // Audio reactive smoothers
+  var smoothEnergy = 0;
+  var smoothBeat = 0;
+  var smoothBands = [0, 0, 0, 0, 0, 0, 0, 0];
+  var lastBeatPerfMs = -99999;
+
+  // Entities
+  var targets = [];
+  var pendingNotes = [];
+  var particles = [];
+  var floats = [];
+  var targetSeq = 0;
+  var hitFlash = 0;
+  var dimFactor = 0;
+
+  // Standby metronome state
+  var metroNextMs = 0;
+  var metroBeatCount = 0;
+
+  // Stats
+  var runStartPerfMs = 0;
+  var score = 0;
+  var combo = 0;
+  var maxCombo = 0;
+  var perfectCount = 0;
+  var goodCount = 0;
+  var missCount = 0;
+  var shotsFired = 0;
+  var shotsHit = 0;
+  var beatChecks = 0;
+  var beatHits = 0;
+  var ttkSamples = [];
+  var kills = 0;
+  var resultSent = false;
+
+  var isInHost = !!(window.chrome && window.chrome.webview);
+
+  // ---- DOM refs ----
+  var elHudTop = document.getElementById("hudTop");
+  var elHudTrack = document.getElementById("hudTrack");
+  var elHudModePill = document.getElementById("hudModePill");
+  var elHudGamePill = document.getElementById("hudGamePill");
+  var elHudScore = document.getElementById("hudScore");
+  var elHudCombo = document.getElementById("hudCombo");
+  var elHudGrade = document.getElementById("hudGrade");
+  var elHudHit = document.getElementById("hudHit");
+  var elHudBeat = document.getElementById("hudBeat");
+  var elHudTtk = document.getElementById("hudTtk");
+  var elHudKpm = document.getElementById("hudKpm");
+  var elHudTimer = document.getElementById("hudTimer");
+  var elHudKeyTip = document.getElementById("hudKeyTip");
+  var elStandby = document.getElementById("standbyHint");
+  var elStandbySub = document.getElementById("standbySub");
+  var elDrawer = document.getElementById("settingsDrawer");
+  var elResult = document.getElementById("resultModal");
+
+  var dPlayMode = document.getElementById("dPlayMode");
+  var dTargetCount = document.getElementById("dTargetCount");
+  var dTargetCountVal = document.getElementById("dTargetCountVal");
+  var dTargetSize = document.getElementById("dTargetSize");
+  var dTargetSizeVal = document.getElementById("dTargetSizeVal");
+  var dFreeStrafe = document.getElementById("dFreeStrafe");
+  var dTargetColor = document.getElementById("dTargetColor");
+  var dStandbyBpm = document.getElementById("dStandbyBpm");
+  var dStandbyBpmVal = document.getElementById("dStandbyBpmVal");
+  var dSfxVolume = document.getElementById("dSfxVolume");
+  var dSfxVolumeVal = document.getElementById("dSfxVolumeVal");
+  var dGamePreset = document.getElementById("dGamePreset");
+  var dSensitivity = document.getElementById("dSensitivity");
+  var dMouseDpi = document.getElementById("dMouseDpi");
+  var dCsStretched = document.getElementById("dCsStretched");
+  var dCm360Text = document.getElementById("dCm360Text");
+  var btnConvertSens = document.getElementById("btnConvertSens");
+  var dCrosshairCode = document.getElementById("dCrosshairCode");
+  var dXhStatus = document.getElementById("dXhStatus");
+  var dXhColor = document.getElementById("dXhColor");
+  var dXhDot = document.getElementById("dXhDot");
+  var dXhOutline = document.getElementById("dXhOutline");
+  var dXhT = document.getElementById("dXhT");
+  var dXhLen = document.getElementById("dXhLen");
+  var dXhLenV = document.getElementById("dXhLenV");
+  var dXhTh = document.getElementById("dXhTh");
+  var dXhThV = document.getElementById("dXhThV");
+  var dXhGap = document.getElementById("dXhGap");
+  var dXhGapV = document.getElementById("dXhGapV");
+  var dXhAlpha = document.getElementById("dXhAlpha");
+  var dXhAlphaV = document.getElementById("dXhAlphaV");
+
+  function isPlaying() {
+    return isInHost ? !!hostState.active : standalonePlay;
+  }
+
+  function isRhythmMode() {
+    return cfg.playMode.indexOf("节拍靶") >= 0;
+  }
+
+  function isTimed60Mode() {
+    return cfg.playMode.indexOf("60秒") >= 0;
+  }
+
+  function baseBallRadius() {
+    return 0.52 * AimMath.clamp(Number(cfg.targetSize) || 1.0, 0.45, 1.6);
+  }
+
+  function targetHex() {
+    return TARGET_COLOR_MAP[cfg.targetColor] || "#3CEBF0";
+  }
+
+  function targetRgb() {
+    return AimStage3D.hexToRgb01(targetHex());
+  }
+
+  function gradeOf(acc) {
+    if (acc >= 95) return "S";
+    if (acc >= 88) return "A";
+    if (acc >= 75) return "B";
+    if (acc >= 60) return "C";
+    return "D";
+  }
+
+  function hitAccPct() {
+    if (shotsFired <= 0 && (perfectCount + goodCount + missCount) === 0) return 100;
+    if (isRhythmMode()) {
+      var tot = perfectCount + goodCount + missCount;
+      if (!tot) return 100;
+      return ((perfectCount + goodCount * 0.6) / tot) * 100;
+    }
+    if (!shotsFired) return 100;
+    return (shotsHit / shotsFired) * 100;
+  }
+
+  function beatAccPct() {
+    if (!beatChecks) return 100;
+    return (beatHits / beatChecks) * 100;
+  }
+
+  function avgTtkMs() {
+    if (!ttkSamples.length) return 0;
+    var sum = 0;
+    for (var i = 0; i < ttkSamples.length; i++) sum += ttkSamples[i];
+    return Math.round(sum / ttkSamples.length);
+  }
+
+  function currentKpm() {
+    var elapsedMin = Math.max(1 / 60, (performance.now() - runStartPerfMs) / 60000);
+    return Math.round(kills / elapsedMin);
+  }
+
+  function resize() {
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    hudCanvas.width = Math.max(1, Math.floor(w * dpr));
+    hudCanvas.height = Math.max(1, Math.floor(h * dpr));
+    hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (stage3d) stage3d.resize(w, h);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // ---- Crosshair preview & property sync (never echo back host updates) ----
+  function refreshCrosshairPreview() {
+    xhPreviewCtx.clearRect(0, 0, xhPreviewCanvas.width, xhPreviewCanvas.height);
+    XhCodec.drawCrosshair(xhPreviewCtx, 43, 43, activeXhSpec, 0);
+  }
+
+  function syncXhSubControlsFromSpec() {
+    dXhColor.value = activeXhSpec.colorHex || "#00FFFF";
+    dXhDot.checked = !!activeXhSpec.dot;
+    dXhOutline.checked = !!activeXhSpec.outline;
+    dXhT.checked = !!activeXhSpec.tStyle;
+    dXhLen.value = String(Math.round(activeXhSpec.innerLength || 0));
+    dXhLenV.textContent = dXhLen.value;
+    dXhTh.value = String(Math.round(activeXhSpec.innerThickness || 2));
+    dXhThV.textContent = dXhTh.value;
+    dXhGap.value = String(Math.round(activeXhSpec.innerOffset || 0));
+    dXhGapV.textContent = dXhGap.value;
+    dXhAlpha.value = String(activeXhSpec.innerAlpha != null ? activeXhSpec.innerAlpha : 1);
+    dXhAlphaV.textContent = Math.round(Number(dXhAlpha.value) * 100) + "%";
+  }
+
+  function updateSensReadout() {
+    var gKey = AimMath.normalizeGameKey(cfg.gamePreset);
+    var other = gKey === "valorant" ? "cs2" : "valorant";
+    var cm = AimMath.computeCmPer360(cfg.mouseDpi, gKey, cfg.sensitivity);
+    var eq = AimMath.convertSensitivity(cfg.sensitivity, gKey, other);
+    dCm360Text.textContent = "cm/360: " + cm.toFixed(2) + " cm · 等效 " + (other === "cs2" ? "CS2 " : "Val ") + eq.toFixed(3);
+    btnConvertSens.textContent = other === "cs2" ? "一键转至 CS2" : "一键转至 Valorant";
+    elHudGamePill.textContent = (gKey === "cs2" ? "CS2 " : "Val ") + Number(cfg.sensitivity).toFixed(3) + (gKey === "cs2" && cfg.csStretched4x3 ? " 4:3" : "");
+  }
+
+  function syncDrawerFromCfg() {
+    dPlayMode.value = cfg.playMode;
+    dTargetCount.value = String(cfg.targetCount);
+    dTargetCountVal.textContent = String(cfg.targetCount);
+    dTargetSize.value = String(cfg.targetSize);
+    dTargetSizeVal.textContent = Number(cfg.targetSize).toFixed(2);
+    dFreeStrafe.checked = !!cfg.freeStrafe;
+    dTargetColor.value = cfg.targetColor;
+    dStandbyBpm.value = String(cfg.standbyBpm);
+    dStandbyBpmVal.textContent = String(cfg.standbyBpm);
+    dSfxVolume.value = String(cfg.sfxVolume);
+    dSfxVolumeVal.textContent = cfg.sfxVolume + "%";
+    dGamePreset.value = cfg.gamePreset;
+    dSensitivity.value = String(cfg.sensitivity);
+    dMouseDpi.value = String(cfg.mouseDpi);
+    dCsStretched.checked = !!cfg.csStretched4x3;
+    dCrosshairCode.value = cfg.crosshairCode;
+    syncXhSubControlsFromSpec();
+    refreshCrosshairPreview();
+    updateSensReadout();
+    AimSfx.setVolume((Number(cfg.sfxVolume) || 0) / 100);
+  }
+
+  function applyPropFromHost(key, value) {
+    if (!(key in cfg) || value === null || typeof value === "undefined") return;
+    if (key === "sensitivity" || key === "mouseDpi" || key === "targetCount" || key === "targetSize" || key === "standbyBpm" || key === "sfxVolume") {
+      var num = Number(value);
+      if (!isFinite(num)) return;
+      cfg[key] = num;
+    } else if (key === "csStretched4x3" || key === "freeStrafe") {
+      cfg[key] = (value === true || value === "true" || value === 1 || value === "1");
+    } else {
+      cfg[key] = String(value);
+    }
+
+    if (key === "crosshairCode") {
+      var res = XhCodec.parseCrosshairCode(cfg.crosshairCode);
+      activeXhSpec = res.spec;
+      dXhStatus.textContent = res.ok ? ("已识别：" + res.format) : res.error;
+      dXhStatus.classList.toggle("err", !res.ok);
+    } else if (key === "playMode" && isPlaying()) {
+      resetRun();
+    } else if (key === "targetCount" && !isRhythmMode() && isPlaying()) {
+      ensureFreeTargets();
+    }
+    syncDrawerFromCfg();
+    updateHud();
+  }
+
+  function setPropUser(key, value) {
+    applyPropFromHost(key, value);
+    if (window.penguinRhythm && typeof window.penguinRhythm.setProperty === "function") {
+      window.penguinRhythm.setProperty(key, cfg[key]);
+    }
+  }
+
+  // ---- Build preset buttons ----
+  (function initPresets() {
+    var box = document.getElementById("xhPresetRow");
+    XhCodec.PRESETS.forEach(function (p) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "mini-btn";
+      btn.textContent = p.label;
+      btn.addEventListener("click", function () {
+        setPropUser("crosshairCode", p.code);
+      });
+      box.appendChild(btn);
+    });
+  })();
+
+  // ---- Drawer open / close & capture soft pause ----
+  function setDrawerOpen(open, notifyHost) {
+    var next = !!open;
+    if (drawerOpen === next) return;
+    drawerOpen = next;
+    elDrawer.classList.toggle("open", drawerOpen);
+    if (drawerOpen) {
+      leftDown = false;
+      syncDrawerFromCfg();
+      if (!isInHost && document.pointerLockElement) {
+        try { document.exitPointerLock(); } catch (e) { }
+      }
+    } else if (!isInHost && standalonePlay && !resultOpen) {
+      try { glCanvas.requestPointerLock(); } catch (e) { }
+    }
+    if (notifyHost && isInHost && hostState.active && window.penguinRhythm && typeof window.penguinRhythm.setCapturePaused === "function") {
+      window.penguinRhythm.setCapturePaused(drawerOpen || resultOpen);
+    }
+  }
+
+  function bindDrawerEvents() {
+    dPlayMode.addEventListener("change", function () { setPropUser("playMode", dPlayMode.value); });
+    dTargetCount.addEventListener("input", function () {
+      dTargetCountVal.textContent = dTargetCount.value;
+      setPropUser("targetCount", parseInt(dTargetCount.value, 10));
+    });
+    dTargetSize.addEventListener("input", function () {
+      dTargetSizeVal.textContent = Number(dTargetSize.value).toFixed(2);
+      setPropUser("targetSize", parseFloat(dTargetSize.value));
+    });
+    dFreeStrafe.addEventListener("change", function () { setPropUser("freeStrafe", dFreeStrafe.checked); });
+    dTargetColor.addEventListener("change", function () { setPropUser("targetColor", dTargetColor.value); });
+    dStandbyBpm.addEventListener("input", function () {
+      dStandbyBpmVal.textContent = dStandbyBpm.value;
+      setPropUser("standbyBpm", parseInt(dStandbyBpm.value, 10));
+    });
+    dSfxVolume.addEventListener("input", function () {
+      dSfxVolumeVal.textContent = dSfxVolume.value + "%";
+      setPropUser("sfxVolume", parseInt(dSfxVolume.value, 10));
+    });
+    dGamePreset.addEventListener("change", function () { setPropUser("gamePreset", dGamePreset.value); });
+    dSensitivity.addEventListener("change", function () {
+      var v = parseFloat(dSensitivity.value);
+      if (isFinite(v) && v >= 0.01 && v <= 15) setPropUser("sensitivity", v);
+    });
+    dMouseDpi.addEventListener("change", function () {
+      var v = parseInt(dMouseDpi.value, 10);
+      if (isFinite(v) && v >= 100 && v <= 12800) setPropUser("mouseDpi", v);
+    });
+    dCsStretched.addEventListener("change", function () { setPropUser("csStretched4x3", dCsStretched.checked); });
+
+    btnConvertSens.addEventListener("click", function () {
+      var gKey = AimMath.normalizeGameKey(cfg.gamePreset);
+      var targetGame = gKey === "valorant" ? "cs2" : "valorant";
+      var converted = AimMath.clamp(AimMath.convertSensitivity(cfg.sensitivity, gKey, targetGame), 0.01, 15);
+      setPropUser("gamePreset", targetGame === "cs2" ? "CS2 (反恐精英)" : "Valorant (无畏契约)");
+      setPropUser("sensitivity", Number(converted.toFixed(4)));
+    });
+
+    dCrosshairCode.addEventListener("change", function () {
+      setPropUser("crosshairCode", dCrosshairCode.value.trim());
+    });
+
+    function commitCrosshairTweak() {
+      activeXhSpec.colorHex = dXhColor.value.toUpperCase();
+      activeXhSpec.dot = dXhDot.checked;
+      activeXhSpec.outline = dXhOutline.checked;
+      activeXhSpec.tStyle = dXhT.checked;
+      activeXhSpec.innerLength = parseInt(dXhLen.value, 10);
+      activeXhSpec.innerVertLength = activeXhSpec.innerLength;
+      activeXhSpec.innerThickness = parseInt(dXhTh.value, 10);
+      activeXhSpec.innerOffset = parseInt(dXhGap.value, 10);
+      activeXhSpec.innerAlpha = parseFloat(dXhAlpha.value);
+      activeXhSpec.innerShow = activeXhSpec.innerLength > 0 || !activeXhSpec.dot;
+      dXhLenV.textContent = dXhLen.value;
+      dXhThV.textContent = dXhTh.value;
+      dXhGapV.textContent = dXhGap.value;
+      dXhAlphaV.textContent = Math.round(activeXhSpec.innerAlpha * 100) + "%";
+      var encoded = XhCodec.encodeValorantCode(activeXhSpec);
+      cfg.crosshairCode = encoded;
+      dCrosshairCode.value = encoded;
+      dXhStatus.textContent = "已微调并同步为 Valorant 码";
+      dXhStatus.classList.remove("err");
+      refreshCrosshairPreview();
+      if (window.penguinRhythm && typeof window.penguinRhythm.setProperty === "function") {
+        window.penguinRhythm.setProperty("crosshairCode", encoded);
+      }
+    }
+
+    dXhColor.addEventListener("input", commitCrosshairTweak);
+    dXhDot.addEventListener("change", commitCrosshairTweak);
+    dXhOutline.addEventListener("change", commitCrosshairTweak);
+    dXhT.addEventListener("change", commitCrosshairTweak);
+    dXhLen.addEventListener("input", commitCrosshairTweak);
+    dXhTh.addEventListener("input", commitCrosshairTweak);
+    dXhGap.addEventListener("input", commitCrosshairTweak);
+    dXhAlpha.addEventListener("input", commitCrosshairTweak);
+  }
+  bindDrawerEvents();
+
+  // ---- Target spawning ----
+  function pickSafePos(radius, existing, lane) {
+    var minDist = radius * 2.55;
+    for (var attempt = 0; attempt < 28; attempt++) {
+      var x;
+      if (typeof lane === "number" && lane >= 0 && lane < 4) {
+        var seg = (AREA_X * 2) / 4;
+        x = -AREA_X + seg * lane + seg * (0.2 + Math.random() * 0.6);
+      } else {
+        x = (Math.random() * 2 - 1) * (AREA_X - radius);
+      }
+      var y = AREA_Y_MIN + radius + Math.random() * Math.max(0.2, (AREA_Y_MAX - AREA_Y_MIN - radius * 2));
+      var ok = true;
+      for (var i = 0; i < existing.length; i++) {
+        var e = existing[i];
+        var dx = e.pos[0] - x;
+        var dy = e.pos[1] - y;
+        if (dx * dx + dy * dy < minDist * minDist) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) return [x, y, WALL_Z];
+    }
+    return [(Math.random() * 2 - 1) * 3.0, 0.4 + (Math.random() - 0.5) * 2.0, WALL_Z];
+  }
+
+  function spawnFreeTarget() {
+    var r = baseBallRadius();
+    var pos = pickSafePos(r, targets, null);
+    targets.push({
+      id: "ft_" + (++targetSeq),
+      kind: "free",
+      isTrack: false,
+      pos: pos,
+      baseX: pos[0],
+      baseY: pos[1],
+      radius: r,
+      spawnMs: performance.now(),
+      strafeDir: Math.random() < 0.5 ? 1 : -1,
+      strafeSpeed: 1.1 + Math.random() * 0.9,
+      hitGlow: 0,
+      alpha: 1.0
+    });
+  }
+
+  function ensureFreeTargets() {
+    var want = Math.max(1, Math.min(6, Math.round(Number(cfg.targetCount) || 3)));
+    while (targets.length < want) spawnFreeTarget();
+    if (targets.length > want) targets.length = want;
+  }
+
+  function spawnRhythmTarget(note, nowMs) {
+    var r = baseBallRadius();
+    var isTrack = note.type === "hold" && note.endMs > note.tMs + 180;
+    var pos = pickSafePos(r, targets, note.lane);
+    var endPos = null;
+    if (isTrack) {
+      var dir = pos[0] > 0 ? -1 : 1;
+      var travel = AimMath.clamp(2.2 + Math.random() * 2.2, 2.0, 4.4);
+      var ex = AimMath.clamp(pos[0] + dir * travel, -AREA_X + r, AREA_X - r);
+      var ey = AimMath.clamp(pos[1] + (Math.random() - 0.5) * 1.1, AREA_Y_MIN + r, AREA_Y_MAX - r);
+      endPos = [ex, ey, WALL_Z];
+    }
+    targets.push({
+      id: note.id || ("rt_" + (++targetSeq)),
+      kind: "rhythm",
+      isTrack: isTrack,
+      pos: pos.slice(),
+      startPos: pos.slice(),
+      endPos: endPos,
+      radius: r,
+      tMs: note.tMs,
+      endMs: isTrack ? note.endMs : note.tMs,
+      spawnMs: nowMs,
+      trackActiveMs: 0,
+      trackTotalMs: isTrack ? Math.max(180, note.endMs - note.tMs) : 0,
+      hitGlow: 0,
+      judged: false,
+      alpha: 1.0
+    });
+  }
+
+  function spawnBurst(pos, rgb, count) {
+    for (var i = 0; i < count; i++) {
+      var a = Math.random() * Math.PI * 2;
+      var el = (Math.random() - 0.25) * Math.PI * 0.65;
+      var spd = 2.6 + Math.random() * 5.2;
+      particles.push({
+        x: pos[0],
+        y: pos[1],
+        z: pos[2],
+        vx: Math.cos(a) * Math.cos(el) * spd,
+        vy: Math.sin(el) * spd + 1.1,
+        vz: Math.sin(a) * Math.cos(el) * spd * 0.55,
+        size: 0.055 + Math.random() * 0.075,
+        life: 1.0,
+        rgb: rgb
+      });
+    }
+  }
+
+  function pushFloat(text, color) {
+    floats.push({ text: text, color: color, life: 1.0, dy: 0 });
+    if (floats.length > 6) floats.shift();
+  }
+
+  function getClockMs() {
+    if (isInHost && hostState.musicPlaying && window.penguinRhythm && window.penguinRhythm.lastClock) {
+      return window.penguinRhythm.getNowMs();
+    }
+    return performance.now();
+  }
+
+  // ---- Stats & results ----
+  function resetRun() {
+    targets = [];
+    particles = [];
+    floats = [];
+    hitFlash = 0;
+    leftDown = false;
+    resultOpen = false;
+    elResult.classList.remove("open");
+
+    camYaw = 0;
+    camPitch = 0;
+    runStartPerfMs = performance.now();
+    metroNextMs = performance.now() + 500;
+    metroBeatCount = 0;
+
+    score = 0;
+    combo = 0;
+    maxCombo = 0;
+    perfectCount = 0;
+    goodCount = 0;
+    missCount = 0;
+    shotsFired = 0;
+    shotsHit = 0;
+    beatChecks = 0;
+    beatHits = 0;
+    ttkSamples = [];
+    kills = 0;
+    resultSent = false;
+
+    for (var i = 0; i < pendingNotes.length; i++) {
+      pendingNotes[i].spawned = false;
+    }
+    if (!isRhythmMode() && isPlaying()) {
+      ensureFreeTargets();
+    }
+    updateHud();
+  }
+
+  function updateHud() {
+    var playing = isPlaying();
+    elHudTop.classList.toggle("visible", playing);
+    elHudKeyTip.classList.toggle("visible", playing && !drawerOpen && !resultOpen);
+    elStandby.classList.toggle("hidden", playing || drawerOpen);
+
+    var acc = hitAccPct();
+    var grade = gradeOf(acc);
+    elHudTrack.textContent = hostState.title
+      ? (hostState.artist ? (hostState.title + " - " + hostState.artist) : hostState.title)
+      : "音游 · 瞄准靶场";
+    elHudModePill.textContent = isRhythmMode()
+      ? (hostState.musicPlaying ? "节拍靶 · 歌曲" : ("节拍靶 · " + cfg.standbyBpm + "BPM"))
+      : (isTimed60Mode() ? "自由 · 60秒挑战" : "自由 · 无限热身");
+    elHudScore.textContent = String(Math.round(score)).padStart(6, "0");
+    elHudCombo.textContent = combo + " COMBO";
+    elHudGrade.textContent = grade;
+    elHudHit.textContent = acc.toFixed(1) + "%";
+    elHudBeat.textContent = beatAccPct().toFixed(1) + "%";
+    var ttk = avgTtkMs();
+    elHudTtk.textContent = ttk > 0 ? (ttk + " ms") : "-- ms";
+    elHudKpm.textContent = String(currentKpm());
+    elHudTimer.style.display = (playing && isTimed60Mode()) ? "" : "none";
+
+    var btnStart = document.getElementById("btnQuickStart");
+    if (btnStart) {
+      btnStart.textContent = hostState.enabled || !isInHost
+        ? ("进入瞄准靶场" + (isInHost && hostState.hotkey && hostState.hotkey !== "off" ? (" (" + hostState.hotkey + ")") : ""))
+        : "一键开启并开打";
+    }
+    document.getElementById("btnOpenMusic").style.display = hostState.musicPlaying ? "none" : "";
+    elStandbySub.textContent = hostState.musicPlaying && hostState.title
+      ? ("正在播放：" + hostState.title + " · 随时开打")
+      : "无歌也可直接热身 / 60秒挑战 · 内置 BPM 兜底";
+    updateSensReadout();
+  }
+
+  function recordJudge(type, pos, rgb, isBeatCrit) {
+    if (type === "perfect") {
+      perfectCount++;
+      combo++;
+      kills++;
+      score += (isBeatCrit ? 450 : 300) + Math.min(300, combo * 8);
+      AimSfx.playHit(combo, isBeatCrit);
+      pushFloat(isBeatCrit ? "BEAT CRIT!" : "PERFECT", isBeatCrit ? "#FFE46B" : "#6DF2F7");
+      if (pos) spawnBurst(pos, rgb, 16);
+      hitFlash = 1.0;
+    } else if (type === "good") {
+      goodCount++;
+      combo++;
+      kills++;
+      score += 170 + Math.min(180, combo * 4);
+      AimSfx.playHit(combo, false);
+      pushFloat("GOOD", "#7EF9C8");
+      if (pos) spawnBurst(pos, rgb, 10);
+      hitFlash = 0.72;
+    } else {
+      missCount++;
+      combo = 0;
+      AimSfx.playMiss();
+      pushFloat("MISS", "#FF6E8D");
+    }
+    if (combo > maxCombo) maxCombo = combo;
+    updateHud();
+
+    if (isInHost && window.penguinRhythm && typeof window.penguinRhythm.reportJudge === "function") {
+      window.penguinRhythm.reportJudge({
+        judge: type,
+        combo: combo,
+        score: Math.round(score),
+        acc: Number(hitAccPct().toFixed(2)),
+        deltaMs: 0
+      });
+    }
+  }
+
+  function finishRun(completed, reasonLabel) {
+    if (resultSent && !completed) return;
+    var acc = Number(hitAccPct().toFixed(2));
+    var grade = gradeOf(acc);
+    if (!resultSent && (shotsFired > 0 || perfectCount + goodCount + missCount > 0)) {
+      resultSent = true;
+      if (isInHost && window.penguinRhythm && typeof window.penguinRhythm.reportResult === "function") {
+        window.penguinRhythm.reportResult({
+          trackKey: hostState.trackKey || "standby",
+          modeId: hostState.modeId,
+          chartHash: hostState.chartHash,
+          score: Math.round(score),
+          maxCombo: maxCombo,
+          acc: acc,
+          grade: grade,
+          perfect: perfectCount,
+          good: goodCount,
+          miss: missCount,
+          completed: !!completed
+        });
+      }
+    }
+
+    if (completed) {
+      resultOpen = true;
+      leftDown = false;
+      document.getElementById("resTitle").textContent = reasonLabel || "挑战完成";
+      document.getElementById("resSubtitle").textContent = cfg.playMode + " · " + elHudGamePill.textContent;
+      document.getElementById("resGrade").textContent = grade;
+      document.getElementById("resScore").textContent = String(Math.round(score));
+      document.getElementById("resCombo").textContent = String(maxCombo);
+      document.getElementById("resHit").textContent = acc.toFixed(1) + "%";
+      document.getElementById("resBeat").textContent = beatAccPct().toFixed(1) + "%";
+      var ttk = avgTtkMs();
+      document.getElementById("resTtk").textContent = ttk > 0 ? (ttk + " ms") : "-- ms";
+      document.getElementById("resKpm").textContent = String(currentKpm());
+      elResult.classList.add("open");
+      if (isInHost && hostState.active && window.penguinRhythm && typeof window.penguinRhythm.setCapturePaused === "function") {
+        window.penguinRhythm.setCapturePaused(true);
+      }
+      if (!isInHost && document.pointerLockElement) {
+        try { document.exitPointerLock(); } catch (e) { }
+      }
+    }
+  }
+
+  // ---- Hitscan shooting ----
+  function fireShot() {
+    if (!isPlaying() || drawerOpen || resultOpen) return;
+    shotsFired++;
+    var dir = AimMath.cameraForward(camYaw, camPitch);
+    var bestIdx = -1;
+    var bestDist = 1e9;
+    for (var i = 0; i < targets.length; i++) {
+      var tg = targets[i];
+      if (tg.judged) continue;
+      var hitDist = AimMath.raySphereIntersect(EYE, dir, tg.pos, tg.radius * 1.04);
+      if (hitDist >= 0 && hitDist < bestDist) {
+        bestDist = hitDist;
+        bestIdx = i;
+      }
+    }
+
+    var rgb = targetRgb();
+    if (bestIdx >= 0) {
+      var t = targets[bestIdx];
+      shotsHit++;
+      if (t.isTrack) {
+        // 追踪球按下即开始持续跟打，不瞬间销毁
+        t.hitGlow = 1.0;
+        hitFlash = 0.5;
+        return;
+      }
+
+      var nowPerf = performance.now();
+      var ttk = Math.max(0, Math.round(nowPerf - t.spawnMs));
+      ttkSamples.push(ttk);
+      if (ttkSamples.length > 200) ttkSamples.shift();
+
+      if (t.kind === "rhythm") {
+        var nowClk = hostState.musicPlaying ? getClockMs() : nowPerf;
+        var absDelta = Math.abs(t.tMs - nowClk);
+        beatChecks++;
+        if (absDelta <= 90) {
+          beatHits++;
+          recordJudge("perfect", t.pos, rgb, true);
+        } else if (absDelta <= 220) {
+          beatHits++;
+          recordJudge("good", t.pos, rgb, false);
+        } else {
+          recordJudge("good", t.pos, rgb, false);
+        }
+        targets.splice(bestIdx, 1);
+      } else {
+        // 自由练枪：判断音乐节拍窗暴击加成
+        var nearBeat = hostState.musicPlaying && (Math.abs(nowPerf - lastBeatPerfMs) <= 135);
+        if (hostState.musicPlaying) {
+          beatChecks++;
+          if (nearBeat) beatHits++;
+        }
+        recordJudge("perfect", t.pos, rgb, nearBeat);
+        targets.splice(bestIdx, 1);
+        ensureFreeTargets();
+      }
+    } else {
+      combo = 0;
+      AimSfx.playMiss();
+      updateHud();
+    }
+  }
+
+  function applyMouseInput(dx, dy, edge, buttons) {
+    if (!isPlaying() || drawerOpen || resultOpen || hostState.capturePaused) return;
+    if (dx || dy) {
+      var next = AimMath.applyRawDelta(camYaw, camPitch, dx, dy, cfg.gamePreset, cfg.sensitivity);
+      camYaw = next.yawDeg;
+      camPitch = next.pitchDeg;
+    }
+    if (typeof buttons === "number") {
+      leftDown = (buttons & 1) !== 0;
+    }
+    if (edge & 1) {
+      leftDown = true;
+      fireShot();
+    }
+    if (edge & 2) {
+      leftDown = false;
+    }
+  }
+
+  // ---- Chart loading ----
+  function loadChart(chart) {
+    pendingNotes = [];
+    if (!chart) return;
+    hostState.chartSource = chart.source || "fft";
+    hostState.chartHash = chart.chartHash || "fft";
+    hostState.modeId = chart.modeId || "fps-aim";
+    var rawNotes = Array.isArray(chart.notes) ? chart.notes : [];
+    for (var i = 0; i < rawNotes.length; i++) {
+      var n = rawNotes[i];
+      if (!n || typeof n.tMs !== "number") continue;
+      pendingNotes.push({
+        id: n.id || ("n_" + i),
+        tMs: n.tMs,
+        endMs: typeof n.endMs === "number" ? n.endMs : n.tMs,
+        lane: Number(n.lane) || 0,
+        type: n.type === "hold" ? "hold" : "tap",
+        spawned: false
+      });
+    }
+    if (isPlaying() && isRhythmMode()) {
+      targets = [];
+      updateHud();
+    }
+  }
+
+  function applyAudioSnapshot(a) {
+    if (!a) return;
+    var e = (Number(a.energy) || 0) / 255;
+    var b = (Number(a.beat) || 0) > 0 ? 1 : 0;
+    smoothEnergy += (e - smoothEnergy) * 0.25;
+    if (b > 0) {
+      smoothBeat = 1.0;
+      lastBeatPerfMs = performance.now();
+    }
+    var bands = Array.isArray(a.bands) ? a.bands : null;
+    if (bands) {
+      for (var i = 0; i < 8; i++) {
+        var v = (Number(bands[i]) || 0) / 255;
+        smoothBands[i] += (v - smoothBands[i]) * 0.28;
+      }
+    }
+  }
+
+  // ---- Loom Host Hooks ----
+  if (window.penguin) {
+    if (typeof window.penguin.enableAudio === "function") window.penguin.enableAudio();
+    if (window.penguin.properties) {
+      for (var pk in window.penguin.properties) {
+        if (Object.prototype.hasOwnProperty.call(window.penguin.properties, pk)) {
+          applyPropFromHost(pk, window.penguin.properties[pk]);
+        }
+      }
+    }
+    if (typeof window.penguin.onProperty === "function") {
+      window.penguin.onProperty(function (k, v) { applyPropFromHost(k, v); });
+    }
+    window.addEventListener("penguin:prop", function (ev) {
+      if (ev.detail) applyPropFromHost(ev.detail.key, ev.detail.value);
+    });
+    window.addEventListener("penguin:audio", function (ev) {
+      applyAudioSnapshot(ev.detail);
+    });
+  }
+
+  if (window.penguinRhythm) {
+    window.penguinRhythm.onState(function (s) {
+      var prevActive = hostState.active;
+      if (typeof s.enabled === "boolean") hostState.enabled = s.enabled;
+      hostState.active = !!s.active;
+      hostState.capturePaused = !!s.capturePaused;
+      if (typeof s.musicPlaying === "boolean") hostState.musicPlaying = s.musicPlaying;
+      if (typeof s.hasTrack === "boolean") hostState.hasTrack = s.hasTrack;
+      if (typeof s.hotkey === "string" && s.hotkey) hostState.hotkey = s.hotkey;
+      if (typeof s.accentColor === "string" && s.accentColor) hostState.accentColor = s.accentColor;
+      hostState.trackKey = s.trackKey || "";
+      hostState.title = s.title || "";
+      hostState.artist = s.artist || "";
+      hostState.durationMs = Number(s.durationMs) || 0;
+      hostState.offsetMs = Number(s.offsetMs) || 0;
+
+      if (!prevActive && hostState.active) {
+        setDrawerOpen(false, false);
+        resetRun();
+      } else if (prevActive && !hostState.active) {
+        setDrawerOpen(false, false);
+        finishRun(false);
+        targets = [];
+        leftDown = false;
+      }
+      updateHud();
+    });
+
+    window.penguinRhythm.onChart(function (c) { loadChart(c); });
+    window.penguinRhythm.onClock(function (c) { applyAudioSnapshot(c); });
+    window.penguinRhythm.onMouse(function (m) {
+      if (!m) return;
+      applyMouseInput(Number(m.dx) || 0, Number(m.dy) || 0, Number(m.edge) || 0, Number(m.buttons) || 0);
+    });
+    window.penguinRhythm.onInput(function (inp) {
+      if (inp && inp.action === "toggle-settings") {
+        setDrawerOpen(!!inp.paused, false);
+      }
+    });
+  }
+
+  // ---- Buttons ----
+  document.getElementById("btnQuickStart").addEventListener("click", function () {
+    setDrawerOpen(false, false);
+    if (isInHost && window.penguinRhythm && typeof window.penguinRhythm.requestEnter === "function") {
+      window.penguinRhythm.requestEnter();
+    } else {
+      standalonePlay = true;
+      resetRun();
+      try { glCanvas.requestPointerLock(); } catch (e) { }
+    }
+  });
+  document.getElementById("btnStandbySettings").addEventListener("click", function () {
+    setDrawerOpen(!drawerOpen, false);
+  });
+  document.getElementById("btnHudSettings").addEventListener("click", function () {
+    setDrawerOpen(!drawerOpen, true);
+  });
+  document.getElementById("btnCloseDrawer").addEventListener("click", function () {
+    setDrawerOpen(false, true);
+  });
+  document.getElementById("btnOpenMusic").addEventListener("click", function () {
+    if (window.penguinRhythm && typeof window.penguinRhythm.requestOpenMusic === "function") {
+      window.penguinRhythm.requestOpenMusic();
+    }
+  });
+  document.getElementById("btnExitPlay").addEventListener("click", function () {
+    setDrawerOpen(false, false);
+    if (isInHost && window.penguinRhythm) {
+      finishRun(false);
+      window.penguinRhythm.requestExit();
+    } else {
+      standalonePlay = false;
+      resultOpen = false;
+      elResult.classList.remove("open");
+      if (document.pointerLockElement) {
+        try { document.exitPointerLock(); } catch (e) { }
+      }
+      updateHud();
+    }
+  });
+  document.getElementById("btnResReplay").addEventListener("click", function () {
+    resetRun();
+    if (isInHost && window.penguinRhythm && typeof window.penguinRhythm.setCapturePaused === "function") {
+      window.penguinRhythm.setCapturePaused(false);
+    } else if (!isInHost) {
+      try { glCanvas.requestPointerLock(); } catch (e) { }
+    }
+  });
+  document.getElementById("btnResSettings").addEventListener("click", function () {
+    elResult.classList.remove("open");
+    resultOpen = false;
+    setDrawerOpen(true, true);
+  });
+  document.getElementById("btnResExit").addEventListener("click", function () {
+    document.getElementById("btnExitPlay").click();
+  });
+
+  // ---- Standalone browser preview fallback ----
+  if (!isInHost) {
+    window.addEventListener("mousemove", function (ev) {
+      if (!standalonePlay || drawerOpen || resultOpen) return;
+      if (document.pointerLockElement === glCanvas) {
+        applyMouseInput(ev.movementX || 0, ev.movementY || 0, 0, leftDown ? 1 : 0);
+      }
+    });
+    window.addEventListener("mousedown", function (ev) {
+      if (!standalonePlay || drawerOpen || resultOpen) return;
+      if (ev.button === 0 && document.pointerLockElement === glCanvas) {
+        applyMouseInput(0, 0, 1, 1);
+      }
+    });
+    window.addEventListener("mouseup", function (ev) {
+      if (ev.button === 0) applyMouseInput(0, 0, 2, 0);
+    });
+    window.addEventListener("keydown", function (ev) {
+      if (ev.key === "Tab") {
+        ev.preventDefault();
+        if (standalonePlay) setDrawerOpen(!drawerOpen, false);
+      } else if (ev.key === "Escape") {
+        if (drawerOpen) setDrawerOpen(false, false);
+        else if (standalonePlay) document.getElementById("btnExitPlay").click();
+      }
+    });
+  }
+
+  // ---- Main render & game loop ----
+  var lastTs = performance.now();
+  var APPROACH_MS = 1050;
+  var fftLastSpawn = -99999;
+
+  function updateRhythmSpawns(nowPerf) {
+    if (hostState.musicPlaying && pendingNotes.length > 0 && hostState.chartSource !== "fft") {
+      var clk = getClockMs();
+      var unspawned = 0;
+      for (var i = 0; i < pendingNotes.length; i++) {
+        var n = pendingNotes[i];
+        if (n.spawned) continue;
+        unspawned++;
+        if (n.tMs - clk <= APPROACH_MS) {
+          n.spawned = true;
+          unspawned--;
+          spawnRhythmTarget(n, clk);
+        }
+      }
+      if (unspawned === 0 && targets.length === 0 && !resultSent && (perfectCount + goodCount + missCount) > 0) {
+        finishRun(true, "曲目完成");
+      }
+      return;
+    }
+
+    if (hostState.musicPlaying && hostState.chartSource === "fft") {
+      if (smoothBeat > 0.72 && nowPerf - fftLastSpawn >= Math.max(240, 60000 / Math.max(70, cfg.standbyBpm) * 0.65)) {
+        fftLastSpawn = nowPerf;
+        spawnRhythmTarget({
+          id: "fft_" + (++targetSeq),
+          tMs: getClockMs() + APPROACH_MS,
+          endMs: getClockMs() + APPROACH_MS,
+          lane: targetSeq % 4,
+          type: "tap"
+        }, getClockMs());
+      }
+      return;
+    }
+
+    // 无歌兜底内置 BPM 节拍器
+    var interval = 60000 / Math.max(70, Math.min(180, Number(cfg.standbyBpm) || 120));
+    if (nowPerf >= metroNextMs) {
+      metroNextMs = nowPerf + interval;
+      metroBeatCount++;
+      var isHold = (metroBeatCount % 7 === 0);
+      var holdDur = isHold ? interval * 2.2 : 0;
+      spawnRhythmTarget({
+        id: "metro_" + metroBeatCount,
+        tMs: nowPerf + APPROACH_MS,
+        endMs: nowPerf + APPROACH_MS + holdDur,
+        lane: (metroBeatCount * 3) % 4,
+        type: isHold ? "hold" : "tap"
+      }, nowPerf);
+      smoothBeat = 0.85;
+      lastBeatPerfMs = nowPerf;
+    }
+  }
+
+  function renderFrame(ts) {
+    var dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    var timeSec = ts / 1000;
+
+    smoothBeat *= Math.pow(0.06, dt);
+    smoothEnergy *= Math.pow(0.35, dt);
+    hitFlash = Math.max(0, hitFlash - dt * 5.2);
+
+    var playing = isPlaying();
+    var targetDim = playing ? 1.0 : 0.0;
+    dimFactor += (targetDim - dimFactor) * Math.min(1, dt * 6);
+
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+
+    // 待机微呼吸镜头 / 游玩严格 1:1 第一人称视角
+    var viewYaw = playing ? camYaw : Math.sin(timeSec * 0.28) * 6.5;
+    var viewPitch = playing ? camPitch : Math.sin(timeSec * 0.21) * 2.4;
+    var proj = AimMath.buildPerspectiveMatrix(w, h, cfg.gamePreset, cfg.csStretched4x3, 0.1, 120);
+    var view = AimMath.buildViewMatrix(EYE, viewYaw, viewPitch);
+    var basis = AimMath.cameraBasis(viewYaw, viewPitch);
+
+    var renderTargets = [];
+    var rgb = targetRgb();
+
+    if (playing && !drawerOpen && !resultOpen) {
+      if (isTimed60Mode()) {
+        var rem = Math.max(0, 60.0 - (ts - runStartPerfMs) / 1000);
+        elHudTimer.textContent = rem.toFixed(1) + "s";
+        if (rem <= 0) {
+          finishRun(true, "60 秒挑战完成");
+        }
+      }
+
+      if (isRhythmMode()) {
+        updateRhythmSpawns(ts);
+      } else {
+        ensureFreeTargets();
+      }
+
+      var dir = AimMath.cameraForward(camYaw, camPitch);
+      var nowClk = (isRhythmMode() && hostState.musicPlaying) ? getClockMs() : ts;
+
+      for (var i = targets.length - 1; i >= 0; i--) {
+        var t = targets[i];
+        t.hitGlow = Math.max(0, (t.hitGlow || 0) - dt * 5);
+
+        if (t.kind === "free") {
+          if (cfg.freeStrafe) {
+            t.pos[0] += t.strafeDir * t.strafeSpeed * dt;
+            var lim = AREA_X - t.radius;
+            if (t.pos[0] > lim) { t.pos[0] = lim; t.strafeDir = -1; }
+            if (t.pos[0] < -lim) { t.pos[0] = -lim; t.strafeDir = 1; }
+          }
+          renderTargets.push({
+            pos: t.pos,
+            renderRadius: t.radius * (1 + smoothBeat * 0.08),
+            rgb: rgb,
+            hitGlow: t.hitGlow,
+            pulse: smoothBeat * 0.65,
+            isTrack: false,
+            alpha: 1.0
+          });
+        } else if (t.isTrack) {
+          var dur = Math.max(180, t.endMs - t.tMs);
+          var prog = AimMath.clamp((nowClk - t.tMs) / dur, 0, 1);
+          if (nowClk >= t.tMs && t.endPos) {
+            t.pos[0] = t.startPos[0] + (t.endPos[0] - t.startPos[0]) * prog;
+            t.pos[1] = t.startPos[1] + (t.endPos[1] - t.startPos[1]) * prog;
+            t.pos[2] = WALL_Z;
+            if (leftDown && AimMath.raySphereIntersect(EYE, dir, t.pos, t.radius * 1.15) >= 0) {
+              t.trackActiveMs += dt * 1000;
+              t.hitGlow = 1.0;
+              AimSfx.playTrackTick(prog);
+            }
+          }
+          if (nowClk >= t.endMs) {
+            var ratio = t.trackActiveMs / t.trackTotalMs;
+            beatChecks++;
+            if (ratio >= 0.72) { beatHits++; recordJudge("perfect", t.pos, rgb, true); }
+            else if (ratio >= 0.42) { beatHits++; recordJudge("good", t.pos, rgb, false); }
+            else { recordJudge("miss", t.pos, rgb, false); }
+            targets.splice(i, 1);
+            continue;
+          }
+          var appr = nowClk < t.tMs ? (1 + AimMath.clamp((t.tMs - nowClk) / APPROACH_MS, 0, 1) * 1.7) : null;
+          renderTargets.push({
+            pos: t.pos,
+            startPos: t.startPos,
+            endPos: t.endPos,
+            renderRadius: t.radius * 1.04,
+            rgb: rgb,
+            hitGlow: t.hitGlow,
+            pulse: smoothBeat * 0.4,
+            isTrack: true,
+            approachRatio: appr,
+            inPerfect: Math.abs(t.tMs - nowClk) <= 95,
+            progressArc: nowClk >= t.tMs ? Math.max(0.03, t.trackActiveMs / t.trackTotalMs) : null,
+            alpha: 1.0
+          });
+        } else {
+          var remMs = t.tMs - nowClk;
+          if (remMs < -240) {
+            beatChecks++;
+            recordJudge("miss", t.pos, rgb, false);
+            targets.splice(i, 1);
+            continue;
+          }
+          var apRatio = 1 + AimMath.clamp(remMs / APPROACH_MS, 0, 1) * 1.85;
+          renderTargets.push({
+            pos: t.pos,
+            renderRadius: t.radius,
+            rgb: rgb,
+            hitGlow: t.hitGlow,
+            pulse: smoothBeat * 0.45,
+            isTrack: false,
+            approachRatio: apRatio,
+            inPerfect: Math.abs(remMs) <= 90,
+            alpha: remMs < -120 ? Math.max(0.35, 1 + (remMs + 120) / 160) : 1.0
+          });
+        }
+      }
+    } else if (!playing) {
+      // 待机氛围展示：缓慢漂浮的三颗律动能量球
+      for (var di = 0; di < 3; di++) {
+        var ang = timeSec * 0.45 + di * (Math.PI * 2 / 3);
+        renderTargets.push({
+          pos: [Math.sin(ang) * 2.8, 0.35 + Math.cos(timeSec * 0.8 + di) * 0.65, WALL_Z + 1.4],
+          renderRadius: 0.48 + smoothBeat * 0.1 + smoothEnergy * 0.08,
+          rgb: AimStage3D.hexToRgb01(hostState.accentColor || "#5CE1E6"),
+          hitGlow: smoothBeat * 0.3,
+          pulse: smoothEnergy,
+          isTrack: false,
+          alpha: 0.82
+        });
+      }
+    } else {
+      // 暂停 / 结算期间保持静态球体画面可见
+      for (var pi = 0; pi < targets.length; pi++) {
+        var pt = targets[pi];
+        renderTargets.push({
+          pos: pt.pos,
+          renderRadius: pt.radius,
+          rgb: rgb,
+          hitGlow: 0,
+          pulse: 0,
+          isTrack: pt.isTrack,
+          alpha: 0.72
+        });
+      }
+    }
+
+    // Update burst particles
+    for (var k = particles.length - 1; k >= 0; k--) {
+      var p = particles[k];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.vy -= 9.8 * dt;
+      p.life -= dt * 2.5;
+      if (p.life <= 0) particles.splice(k, 1);
+    }
+
+    if (stage3d) {
+      stage3d.drawFrame({
+        proj: proj,
+        view: view,
+        eye: EYE,
+        right: basis.right,
+        up: basis.up,
+        accentHex: hostState.accentColor,
+        dimFactor: dimFactor,
+        energy: smoothEnergy,
+        beat: smoothBeat,
+        timeSec: timeSec,
+        bands: smoothBands,
+        targets: renderTargets,
+        particles: particles
+      });
+    }
+
+    // 2D Overlay: Crosshair & judge floats
+    hudCtx.clearRect(0, 0, w, h);
+    if (playing && !drawerOpen && !resultOpen) {
+      XhCodec.drawCrosshair(hudCtx, w * 0.5, h * 0.5, activeXhSpec, hitFlash);
+      hudCtx.save();
+      hudCtx.textAlign = "center";
+      for (var fi = floats.length - 1; fi >= 0; fi--) {
+        var fl = floats[fi];
+        fl.life -= dt * 1.8;
+        fl.dy += dt * 36;
+        if (fl.life <= 0) { floats.splice(fi, 1); continue; }
+        hudCtx.globalAlpha = Math.min(1, fl.life * 1.6);
+        hudCtx.fillStyle = fl.color;
+        hudCtx.font = "800 18px Segoe UI, sans-serif";
+        hudCtx.fillText(fl.text, w * 0.5, h * 0.5 - 38 - fl.dy);
+      }
+      hudCtx.restore();
+    }
+
+    requestAnimationFrame(renderFrame);
+  }
+
+  syncDrawerFromCfg();
+  updateHud();
+  requestAnimationFrame(renderFrame);
+})();
+</script>
+</body>
+</html>

@@ -485,6 +485,11 @@
           '" step="' + property.step + '" value="' + value + '">' +
           '<b class="props-value" data-prop-value="' + esc(property.key) + '">' + value + "</b></label>";
       }
+      if (property.type === "number") {
+        return '<label class="props-row">' + label +
+          '<input type="number" class="props-num" data-prop="' + esc(property.key) + '" min="' + property.min +
+          '" max="' + property.max + '" step="' + property.step + '" value="' + esc(value) + '"></label>';
+      }
       return '<label class="props-row">' + label +
         '<input type="text" data-prop="' + esc(property.key) + '" value="' + esc(value) + '"></label>';
     }).join("");
@@ -498,7 +503,10 @@
       var commit = function () {
         var value;
         if (property.type === "toggle") value = input.checked;
-        else if (property.type === "slider") value = parseFloat(input.value);
+        else if (property.type === "slider" || property.type === "number") {
+          value = parseFloat(input.value);
+          if (!isFinite(value)) return;
+        }
         else value = input.value;
         S.properties.values[key] = value;
         var shown = box.querySelector('[data-prop-value="' + key + '"]');
@@ -512,8 +520,8 @@
         clearTimeout(ui.propTimer);
         ui.propTimer = setTimeout(commit, 90);
       };
-      input.oninput = property.type === "slider" || property.type === "text" ? debounced : commit;
-      input.onchange = property.type === "toggle" || property.type === "select" || property.type === "text" ? commit : null;
+      input.oninput = property.type === "slider" || property.type === "number" || property.type === "text" ? debounced : commit;
+      input.onchange = property.type === "toggle" || property.type === "select" || property.type === "number" || property.type === "text" ? commit : null;
     });
   }
 
