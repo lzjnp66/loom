@@ -45,9 +45,12 @@ namespace PenguinWall
         private int _hostPatchAttempts;
 
         private DispatcherTimer _hitTestTimer;
+        private DispatcherTimer _gazeTimer;
         private DispatcherTimer _physicsTimer;
         private DispatcherTimer _wanderTimer;
         private bool _clickThroughApplied = true;
+        private double _dpiScaleX = 1.0;
+        private double _dpiScaleY = 1.0;
 
         private Rect _hitBox = new Rect(46, 98, 148, 168);
         private Rect _bubbleRect = Rect.Empty;
@@ -135,6 +138,10 @@ namespace PenguinWall
             _hitTestTimer.Interval = TimeSpan.FromMilliseconds(50);
             _hitTestTimer.Tick += delegate { UpdateDynamicClickThrough(); };
 
+            _gazeTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher);
+            _gazeTimer.Interval = TimeSpan.FromMilliseconds(16);
+            _gazeTimer.Tick += delegate { UpdateGazeTracking(); };
+
             _physicsTimer = new DispatcherTimer(DispatcherPriority.Render, Dispatcher);
             _physicsTimer.Interval = TimeSpan.FromMilliseconds(16);
             _physicsTimer.Tick += delegate { StepMotionTick(); };
@@ -144,8 +151,17 @@ namespace PenguinWall
             _wanderTimer.Tick += delegate { MaybeStartWander(); };
 
             SourceInitialized += OnSourceInitialized;
-            SizeChanged += delegate { if (_hostVisible && _ready) ScheduleHostPatch(); };
-            LocationChanged += delegate { if (_hostVisible && _ready) ScheduleHostPatch(); };
+            SizeChanged += delegate
+            {
+                RefreshDpiScale();
+                if (_hostVisible && _ready) ScheduleHostPatch();
+            };
+            LocationChanged += delegate
+            {
+                if (!_hostVisible || !_ready) return;
+                if (_dragging || _walking || _physics.Active) ScheduleHostPatchDebounced();
+                else ScheduleHostPatch();
+            };
             Deactivated += delegate { if (_chatInputOpen) SetChatInputMode(false, true); };
             Loaded += delegate { Initialise(); };
         }
@@ -497,6 +513,7 @@ namespace PenguinWall
             if (!visible)
             {
                 _hitTestTimer.Stop();
+                _gazeTimer.Stop();
                 _physicsTimer.Stop();
                 _wanderTimer.Stop();
                 if (_pageReady && !_suspended)
@@ -592,7 +609,16 @@ namespace PenguinWall
                 _clickThroughApplied = true;
             }
             Topmost = true;
+            RefreshDpiScale();
             SyncAuxTimers();
+        }
+
+        private void RefreshDpiScale()
+        {
+            double sx, sy;
+            ReadDpiScale(out sx, out sy);
+            _dpiScaleX = sx;
+            _dpiScaleY = sy;
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -670,27 +696,34 @@ namespace PenguinWall
                     ApplyClickThroughBit(wantThrough);
                 }
             }
+        }
 
-            if (ShouldTrackGaze() && _pageReady)
+        private void UpdateGazeTracking()
+        {
+            if (_disposed || !_hostVisible || _suspended || !_pageReady || !ShouldTrackGaze()) return;
+
+            POINT curPx;
+            if (!Native.GetCursorPos(out curPx)) return;
+            double curDipX = curPx.X / _dpiScaleX;
+            double curDipY = curPx.Y / _dpiScaleY;
+
+            double anchorX = Left + Width * 0.5;
+            double anchorY = Top + Height * 0.44;
+            double gx = (curDipX - anchorX) / 420.0;
+            double gy = (anchorY - curDipY) / 420.0;
+            if (gx < -1.0) gx = -1.0;
+            else if (gx > 1.0) gx = 1.0;
+            if (gy < -1.0) gy = -1.0;
+            else if (gy > 1.0) gy = 1.0;
+            if (Math.Abs(gx - _lastGazeX) > 0.004 || Math.Abs(gy - _lastGazeY) > 0.004)
             {
-                double anchorX = Left + Width * 0.5;
-                double anchorY = Top + Height * 0.44;
-                double gx = (curDipX - anchorX) / 420.0;
-                double gy = (anchorY - curDipY) / 420.0;
-                if (gx < -1.0) gx = -1.0;
-                else if (gx > 1.0) gx = 1.0;
-                if (gy < -1.0) gy = -1.0;
-                else if (gy > 1.0) gy = 1.0;
-                if (Math.Abs(gx - _lastGazeX) > 0.015 || Math.Abs(gy - _lastGazeY) > 0.015)
-                {
-                    _lastGazeX = gx;
-                    _lastGazeY = gy;
-                    Dictionary<string, object> gMsg = new Dictionary<string, object>();
-                    gMsg["type"] = "petGaze";
-                    gMsg["x"] = Math.Round(gx, 3);
-                    gMsg["y"] = Math.Round(gy, 3);
-                    Post(gMsg);
-                }
+                _lastGazeX = gx;
+                _lastGazeY = gy;
+                Dictionary<string, object> gMsg = new Dictionary<string, object>();
+                gMsg["type"] = "petGaze";
+                gMsg["x"] = Math.Round(gx, 3);
+                gMsg["y"] = Math.Round(gy, 3);
+                Post(gMsg);
             }
         }
 
@@ -699,16 +732,25 @@ namespace PenguinWall
             if (_disposed || !_hostVisible || _suspended)
             {
                 _hitTestTimer.Stop();
+                _gazeTimer.Stop();
                 _wanderTimer.Stop();
                 return;
             }
-            if (!_clickThroughLocked || ShouldTrackGaze())
+            if (!_clickThroughLocked)
             {
                 if (!_hitTestTimer.IsEnabled) _hitTestTimer.Start();
             }
             else
             {
                 _hitTestTimer.Stop();
+            }
+            if (ShouldTrackGaze() && _pageReady)
+            {
+                if (!_gazeTimer.IsEnabled) _gazeTimer.Start();
+            }
+            else
+            {
+                _gazeTimer.Stop();
             }
             if (_clickThroughLocked) ApplyClickThroughBit(true);
 
@@ -900,6 +942,7 @@ namespace PenguinWall
                 return;
             }
             _pageReady = true;
+            SyncAuxTimers();
             ScheduleHostPatch();
             if (_hostVisible && !_suspended)
             {
@@ -908,10 +951,8 @@ namespace PenguinWall
             Log.Write("pet: ready (" + Width + "x" + Height + ")");
         }
 
-        private void ScheduleHostPatch()
+        private void EnsureHostPatchTimer()
         {
-            _hostPatchAttempts = 0;
-            PatchChromeHostWindow();
             if (_hostPatchTimer == null)
             {
                 _hostPatchTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher);
@@ -924,6 +965,23 @@ namespace PenguinWall
                         _hostPatchTimer.Stop();
                 };
             }
+        }
+
+        private void ScheduleHostPatchDebounced()
+        {
+            EnsureHostPatchTimer();
+            if (!_hostPatchTimer.IsEnabled)
+            {
+                _hostPatchAttempts = 0;
+                _hostPatchTimer.Start();
+            }
+        }
+
+        private void ScheduleHostPatch()
+        {
+            _hostPatchAttempts = 0;
+            PatchChromeHostWindow();
+            EnsureHostPatchTimer();
             _hostPatchTimer.Stop();
             _hostPatchTimer.Start();
         }
@@ -1330,6 +1388,7 @@ namespace PenguinWall
             _suspendGen++;
             if (_hostPatchTimer != null) _hostPatchTimer.Stop();
             if (_hitTestTimer != null) _hitTestTimer.Stop();
+            if (_gazeTimer != null) _gazeTimer.Stop();
             if (_physicsTimer != null) _physicsTimer.Stop();
             if (_wanderTimer != null) _wanderTimer.Stop();
             try { Close(); }

@@ -230,6 +230,10 @@
     return this._ready && !this._failed && this._motionEnabled && this._visible && !this._suspended;
   };
 
+  LoomLive2DRenderer.prototype.uses2DCanvas = function () {
+    return !this._ready || this._failed || !this._userModel || !this._gl || this._contextLost;
+  };
+
   LoomLive2DRenderer.prototype.setOptions = function (opts) {
     if (!opts) return;
     if (typeof opts.gazeTracking === "boolean") {
@@ -494,6 +498,9 @@
 
         if (self._glCanvas) {
           self._glCanvas.hidden = !self._visible || self._suspended;
+        }
+        if (typeof self.onReady === "function") {
+          self.onReady();
         }
 
         self._loadOptionalAssets(gen, setting, modelBaseUrl, l2dCfg);

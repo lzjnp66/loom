@@ -377,6 +377,10 @@
     return this._ready && !this._failed && this._motionEnabled && this._visible && !this._suspended;
   };
 
+  LoomOpenRigRenderer.prototype.uses2DCanvas = function () {
+    return !this._ready || this._failed || !this._renderer || !this._runtime || this._contextLost || !this._glCanvas;
+  };
+
   LoomOpenRigRenderer.prototype.setOptions = function (opts) {
     if (!opts) return;
     if (typeof opts.gazeTracking === "boolean") {
@@ -536,9 +540,23 @@
       if (!canvas) throw new Error("Missing OpenRig canvas");
 
       var useAtlas = cfg.useAtlas !== false;
-      var renderer = new api.WebGL2RigRenderer(canvas, { useAtlas: useAtlas });
+      var renderer = new api.WebGL2RigRenderer(canvas, {
+        useAtlas: useAtlas,
+        preserveDrawingBuffer: false,
+        mipmaps: true
+      });
       var runtime = new api.RigRuntime(project, api.getBuiltinModifierPlugins());
-      renderer.uploadTextures(loadedImages, { useAtlas: useAtlas });
+      renderer.uploadTextures(loadedImages, { useAtlas: useAtlas, mipmaps: true });
+      for (var imgKey in loadedImages) {
+        if (Object.prototype.hasOwnProperty.call(loadedImages, imgKey)) {
+          var im = loadedImages[imgKey];
+          if (im) {
+            im.onload = null;
+            im.onerror = null;
+          }
+          delete loadedImages[imgKey];
+        }
+      }
 
       var restFrame = runtime.step(0, {}, false);
       var bounds = measureContentBounds(restFrame);
@@ -608,6 +626,9 @@
 
       if (self._glCanvas) {
         self._glCanvas.hidden = !self._visible || self._suspended;
+      }
+      if (typeof self.onReady === "function") {
+        self.onReady();
       }
     });
   };

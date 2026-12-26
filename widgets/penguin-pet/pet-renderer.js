@@ -67,6 +67,7 @@
   PetRenderer.prototype.setVisibility = function () {};
   PetRenderer.prototype.triggerSpeechEnvelope = function () {};
   PetRenderer.prototype.needsContinuousLoop = function () { return false; };
+  PetRenderer.prototype.uses2DCanvas = function () { return true; };
 
   function drawFallbackPenguin(ctx, width, height, stateName, facing, beatPulse, accent) {
     var scale = Math.min(width / 240, height / 280);
@@ -308,6 +309,13 @@
   AnimatedImageRenderer.prototype.update = function (dtSec, motionEnabled) {
     this._motionEnabled = !!motionEnabled;
     PetRenderer.prototype.update.call(this, dtSec, motionEnabled);
+  };
+
+  AnimatedImageRenderer.prototype.uses2DCanvas = function () {
+    if (!this._motionEnabled || !this._imgEl) return true;
+    var stKey = this._pickStateKey(this.stateName);
+    var img = stKey ? this._images[stKey] : null;
+    return !stKey || (img && img.naturalWidth === 0 && this._broken[stKey]);
   };
 
   AnimatedImageRenderer.prototype.render = function (ctx, width, height) {

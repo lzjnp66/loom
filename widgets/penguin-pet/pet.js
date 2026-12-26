@@ -35,7 +35,8 @@
     poseHoldUntil: 0,
     rafId: 0,
     lastTs: 0,
-    dirty: true
+    dirty: true,
+    canvas2dDirty: true
   };
 
   var PAT_LINES = [
@@ -59,6 +60,7 @@
     canvas.height = Math.round(h * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     state.dirty = true;
+    state.canvas2dDirty = true;
     syncHitBoxToHost();
   }
 
@@ -198,12 +200,18 @@
     var rType = skinObj.renderer || "spritesheet";
     if (renderer) renderer.dispose();
     renderer = window.PetRendererFactory.create(rType);
+    renderer.onReady = function () {
+      state.canvas2dDirty = true;
+      state.dirty = true;
+      ensureLoop();
+    };
     renderer.setOptions({ gazeTracking: state.gazeTracking, lipSync: state.lipSync });
     renderer.setVisibility(state.visible, state.suspended);
     renderer.loadSkin(skinObj, baseUrl);
     renderer.setState(resolvePose(), state.facing);
     syncHitBoxToHost();
     state.dirty = true;
+    state.canvas2dDirty = true;
     ensureLoop();
   }
 
@@ -253,7 +261,11 @@
   function renderOneFrame(dtSec) {
     var w = Math.max(180, window.innerWidth || 240);
     var h = Math.max(200, window.innerHeight || 280);
-    ctx.clearRect(0, 0, w, h);
+    var uses2d = typeof renderer.uses2DCanvas === "function" ? renderer.uses2DCanvas() : true;
+    var hadParticles = state.particles.length > 0;
+    if (uses2d || hadParticles || state.canvas2dDirty) {
+      ctx.clearRect(0, 0, w, h);
+    }
 
     if (Date.now() >= state.poseHoldUntil && state.poseHoldUntil > 0) {
       state.poseHoldUntil = 0;
@@ -262,7 +274,8 @@
     renderer.setState(resolvePose(), state.facing);
     renderer.update(dtSec, isMotionAllowed());
     renderer.render(ctx, w, h);
-    drawParticles(dtSec);
+    if (hadParticles) drawParticles(dtSec);
+    state.canvas2dDirty = uses2d || state.particles.length > 0;
   }
 
   function stopLoop() {

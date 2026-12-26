@@ -58,6 +58,10 @@ test('C# 5 syntax, zero Explorer DLL injection, non-destructive ops, and line bu
 
   const petWin = read('src/DesktopPetWindow.cs');
   assert.ok(petWin.includes('"openrig"'), 'DesktopPetWindow enables gaze tracking for openrig');
+  assert.ok(petWin.includes('_gazeTimer') && petWin.includes('TimeSpan.FromMilliseconds(16)'),
+    'DesktopPetWindow runs dedicated 16ms gaze timer');
+  assert.ok(petWin.includes('ScheduleHostPatchDebounced'),
+    'DesktopPetWindow debounces host patching during movement');
   const mainPet = read('src/MainWindow.Pet.cs');
   assert.ok(mainPet.includes('rig.json'), 'MainWindow.Pet OpenFileDialog accepts rig.json');
 });
@@ -71,6 +75,10 @@ test('lazy-load OpenRig vendor bundle is offline, CDN-free, and valid JS', () =>
   const code = read('widgets/penguin-pet/vendor/openrig-runtime.min.js');
   assert.ok(!/cdn\.jsdelivr|storage\.googleapis|mediapipe|https?:\/\//i.test(code),
     'openrig-runtime.min.js must contain zero external CDN / MediaPipe URLs');
+  assert.ok(code.includes('LINEAR_MIPMAP_LINEAR'),
+    'openrig-runtime.min.js includes trilinear mipmap sampling');
+  assert.ok(code.includes('bufferSubData'),
+    'openrig-runtime.min.js includes VBO bufferSubData reuse');
 
   const petHtml = read('widgets/penguin-pet/index.html');
   assert.ok(!petHtml.includes('vendor/openrig-runtime.min.js'),
@@ -224,6 +232,16 @@ test('LoomOpenRigRenderer lifecycle, no-WebGL2 fallback, and fresh canvas swap a
 
   // OpenRig headless no-WebGL2 lifecycle & fallback
   const orig = sandbox.PetRendererFactory.create('openrig');
+  assert.equal(orig.uses2DCanvas(), true, 'uses2DCanvas is true before OpenRig is ready');
+  orig._ready = true;
+  orig._renderer = {};
+  orig._runtime = {};
+  orig._glCanvas = currentCanvas;
+  assert.equal(orig.uses2DCanvas(), false, 'uses2DCanvas is false once OpenRig is ready');
+  orig._ready = false;
+  orig._renderer = null;
+  orig._runtime = null;
+  assert.equal(orig.uses2DCanvas(), true, 'uses2DCanvas returns true when OpenRig is not ready');
   assert.doesNotThrow(() => {
     orig.loadSkin({ id: 't-orig', renderer: 'openrig', openrig: { rig: 'model/rig.json' } }, 'https://penguin-pet.local/skins/t-orig');
     orig.setOptions({ gazeTracking: true, lipSync: true });
