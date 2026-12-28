@@ -431,9 +431,6 @@
           '<div class="ms-track">' +
             '<div class="now-title" data-view="player" title="打开正在播放（歌词）">' +
               esc(track ? (track.name || track.id) : "还没在放歌") + "</div>" +
-            '<div class="now-sub">' + esc(track
-              ? (track.singer || "未知歌手") + (track.album ? " · " + track.album : "")
-              : "右侧管理桌面歌词、置顶层与当前歌曲情绪动画") + "</div>" +
           "</div>" +
           '<button class="btn ghost tiny" data-view="player" title="打开完整歌词与导出">完整歌词 ›</button>' +
         "</div>" +

@@ -224,7 +224,7 @@ function createDomSandbox({ withViewport = false } = {}) {
 
 test('BUG-016: AI 工作台统一整合书源/影视源 AI 写源与双向跳转联动', async () => {
   const indexHtml = read('ui/index.html');
-  assert.match(indexHtml, /data-view="ai"[\s\S]*动画生成与写源/);
+  assert.match(indexHtml, /data-view="ai"[\s\S]*AI 工作台/);
 
   const appJs = read('ui/app.js');
   const m = appJs.match(/document\.addEventListener\("click",\s*function\s*\(event\)\s*\{\s*var target = event\.target\.closest\("([^"]+)"\)/);

@@ -317,8 +317,7 @@ svg {
   margin-bottom: 18px;
 }
 .pl-lead .grow { flex: 1; }
-.pl-lead h3 { margin: 0 0 3px; font-size: 14px; }
-.pl-lead p { margin: 0; font-size: 12px; color: var(--muted); }
+.pl-lead h3 { margin: 0; font-size: 14px; }
 .pl-list { display: flex; flex-direction: column; gap: 8px; }
 .pl-row {
   display: flex;
@@ -1413,6 +1412,9 @@ select {
 :root .llm-select { border-radius: 6px; background: var(--ink-2); }
 :root .llm-select:focus { background: var(--ink-3); }
 :root .llm-model-select option:hover { background: var(--ink-3); }
+:root label[for="llmModelSelect"] { flex: 0 1 auto; }
+:root #llmModelSelect { flex: 0 1 157px; width: 157px; height: 16px; padding: 3px; gap: 7px; border-radius: 5px; font-size: 13px; }
+:root #llmMoodModelSelect { height: 16px; padding: 3px; }
 :root .llm-note { font-size: 12px; }
 :root .llm-model-note { font-size: 12px; }
 :root .row .info .llm-own b { font-weight: 600; color: var(--text); }
@@ -1670,7 +1672,7 @@ select {
   flex-direction: column;
   gap: 12px;
 }
-:root .ms-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+:root .ms-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 :root .ms-track { min-width: 0; flex: 1 1 auto; }
 :root .ms-track .now-title { font-size: 16px; font-weight: 600; color: var(--text-hi); }
 :root .ms-head .btn { flex: 0 0 auto; white-space: nowrap; }
@@ -2042,15 +2044,6 @@ select {
 }
 .nav-lbl { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
 .nav-lbl b { font-size: 14px; font-weight: 600; color: var(--text-hi); line-height: 1.25; }
-.nav-lbl em {
-  font-size: 12px;
-  font-style: normal;
-  color: var(--text-dim);
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 :root .nav:hover {
   background: color-mix(in oklab, var(--neon-a) 22%, color-mix(in oklab, var(--ink-2) 56%, transparent));
   border-color: color-mix(in oklab, var(--neon-a) 54%, transparent);
@@ -2083,7 +2076,6 @@ select {
 }
 :root .nav.active svg { color: var(--text-hi); filter: drop-shadow(0 0 10px color-mix(in oklab, var(--neon-a) 90%, white)); }
 :root .nav.active .nav-lbl b { color: var(--text-hi); }
-:root .nav.active .nav-lbl em { color: color-mix(in oklab, var(--text-hi) 85%, var(--neon-a)); }
 .rail-foot { margin-top: auto; display: flex; align-items: center; gap: 8px; }
 :root .rail-foot .rail-status {
   margin-top: 0;

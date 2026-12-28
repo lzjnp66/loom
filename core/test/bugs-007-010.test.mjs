@@ -88,17 +88,21 @@ test('BUG-008：应用全屏时允许不抢焦点临时置顶弹出提醒，锁�
     'views-desktop-ai.js exposes accessible switch for setIslandNotifyFullscreen');
 });
 
-test('BUG-009：灵动岛展开大岛「快捷应用」与「文件中转」各占一半空间', () => {
+test('BUG-009：灵动岛展开大岛「文件中转」在上、「快捷应用」在下各占一半空间', () => {
   const store = read('src/DynamicIslandStore.cs');
   const win = read('src/DynamicIslandWindow.cs');
 
-  assert.ok(store.includes('ExpandedWidth = 640.0') && store.includes('ExpandedHeight = 336.0'),
-    'DynamicIslandPolicy expands stage size for comfortable 50/50 split');
+  assert.ok(store.includes('ExpandedWidth = 640.0')
+    && store.includes('ExpandedHeight = 420.0')
+    && store.includes('StageHeight = 460.0'),
+    'DynamicIslandPolicy expands stage size for comfortable 50/50 vertical split');
   assert.ok(win.includes('_quickPanelZone')
     && win.includes('_stashDropZone')
-    && win.includes('new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }')
+    && win.includes('new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }')
+    && win.includes('Grid.SetRow(_stashDropZone, 0)')
+    && win.includes('Grid.SetRow(_quickPanelZone, 2)')
     && win.includes('ShelfTheme.ApplyGlassScrollStyle(_quickScroll, _accent)'),
-    'DynamicIslandWindow splits body into equal 1* quick apps and 1* stash zones with glass scrollbar');
+    'DynamicIslandWindow splits body into equal 1* top stash and 1* bottom quick apps zones with glass scrollbar');
   assert.ok(!win.includes('"常用"'),
     'DynamicIslandWindow preserves BUG-005 invariant without literal 常用');
   assert.ok(win.includes('_quickItemsPanel.Children.Add(_btnShelfHub);'),

@@ -206,32 +206,8 @@
         '<button type="button" class="btn danger ghost" id="btnIslandClear" data-island-action="clearStash"' + (stash.length ? "" : " disabled") + ">清空中转搁板</button>" +
       "</div>";
 
-    html += '<div class="section-head" style="margin-top:12px;"><h3>常用应用编辑（展开大岛左半区）</h3>' +
-      '<span class="section-sub">' + (isl.quickAppsCustomized ? "当前为自定义列表（可直接拖入大岛左区或在此调整顺序）" : "当前自动同步桌面玻璃收纳列表；新增、移出或调序后自动转为自定义") + "</span>" +
-      "</div>";
-    if (!quickApps.length) {
-      html += '<div class="empty-state"><b>暂无常用应用</b>点击上方「添加常用应用…」，或直接把程序/快捷方式拖进展开大岛左侧区域即可加入。</div>';
-    } else {
-      html += '<div class="island-stash-list">' + quickApps.map(function (q, qi) {
-        var qMissing = q.exists === false;
-        return '<div class="island-stash-item">' +
-          '<div class="island-stash-info">' +
-            '<b>' + esc(q.name || q.path) + (q.isDir ? '<span class="shelf-badge">文件夹</span>' : "") +
-              (qMissing ? '<span class="shelf-badge">目标缺失</span>' : "") + "</b>" +
-            '<span>' + esc(q.path) + "</span>" +
-          "</div>" +
-          '<div class="island-stash-ops">' +
-            '<button type="button" class="btn tiny ghost" data-island-quick-up="' + esc(q.path) + '"' + (qi === 0 ? " disabled" : "") + ">↑</button>" +
-            '<button type="button" class="btn tiny ghost" data-island-quick-down="' + esc(q.path) + '"' + (qi === quickApps.length - 1 ? " disabled" : "") + ">↓</button>" +
-            '<button type="button" class="btn tiny ghost" data-island-open="' + esc(q.path) + '"' + (qMissing ? " disabled" : "") + ">打开</button>" +
-            '<button type="button" class="btn tiny danger" data-island-quick-remove="' + esc(q.path) + '" title="仅从常用应用移出，不删原文件">移出</button>' +
-          "</div>" +
-        "</div>";
-      }).join("") + "</div>";
-    }
-
-    html += '<div class="section-head" style="margin-top:12px;"><h3>文件中转搁板（展开大岛右半区）</h3>' +
-      '<span class="section-sub">纯引用暂存，支持直接从大岛右区拖出到微信/浏览器</span></div>';
+    html += '<div class="section-head" style="margin-top:12px;"><h3>文件中转搁板（展开大岛上半区）</h3>' +
+      '<span class="section-sub">纯引用暂存，支持直接从大岛上区拖出到微信/浏览器</span></div>';
 
     if (!stash.length) {
       html += '<div class="empty-state"><b>文件中转搁板暂无暂存项</b>把任意文件或文件夹直接拖到屏幕顶部灵动岛，或点击上方「添加文件到中转搁板…」，即可在各软件间随时拖出使用。</div>';
@@ -248,6 +224,30 @@
             '<button type="button" class="btn tiny ghost" data-island-open="' + esc(item.path) + '"' + (missing ? " disabled" : "") + ">打开</button>" +
             '<button type="button" class="btn tiny ghost" data-island-reveal="' + esc(item.path) + '"' + (missing ? " disabled" : "") + ">定位</button>" +
             '<button type="button" class="btn tiny danger" data-island-remove="' + esc(item.path) + '" title="仅移出引用，不删原文件">移出</button>' +
+          "</div>" +
+        "</div>";
+      }).join("") + "</div>";
+    }
+
+    html += '<div class="section-head" style="margin-top:12px;"><h3>常用应用编辑（展开大岛下半区）</h3>' +
+      '<span class="section-sub">' + (isl.quickAppsCustomized ? "当前为自定义列表（可直接拖入大岛下区或在此调整顺序）" : "当前自动同步桌面玻璃收纳列表；新增、移出或调序后自动转为自定义") + "</span>" +
+      "</div>";
+    if (!quickApps.length) {
+      html += '<div class="empty-state"><b>暂无常用应用</b>点击上方「添加常用应用…」，或直接把程序/快捷方式拖进展开大岛下方区域即可加入。</div>';
+    } else {
+      html += '<div class="island-stash-list">' + quickApps.map(function (q, qi) {
+        var qMissing = q.exists === false;
+        return '<div class="island-stash-item">' +
+          '<div class="island-stash-info">' +
+            '<b>' + esc(q.name || q.path) + (q.isDir ? '<span class="shelf-badge">文件夹</span>' : "") +
+              (qMissing ? '<span class="shelf-badge">目标缺失</span>' : "") + "</b>" +
+            '<span>' + esc(q.path) + "</span>" +
+          "</div>" +
+          '<div class="island-stash-ops">' +
+            '<button type="button" class="btn tiny ghost" data-island-quick-up="' + esc(q.path) + '"' + (qi === 0 ? " disabled" : "") + ">↑</button>" +
+            '<button type="button" class="btn tiny ghost" data-island-quick-down="' + esc(q.path) + '"' + (qi === quickApps.length - 1 ? " disabled" : "") + ">↓</button>" +
+            '<button type="button" class="btn tiny ghost" data-island-open="' + esc(q.path) + '"' + (qMissing ? " disabled" : "") + ">打开</button>" +
+            '<button type="button" class="btn tiny danger" data-island-quick-remove="' + esc(q.path) + '" title="仅从常用应用移出，不删原文件">移出</button>' +
           "</div>" +
         "</div>";
       }).join("") + "</div>";

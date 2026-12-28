@@ -68,11 +68,7 @@
     var pool = S.items.filter(function (item) { return S.playlist.ids.indexOf(item.id) < 0; });
 
     var html = wallpaperSubTabsHtml("playlist") + '<div class="pl-lead">' +
-      '<div class="grow"><h3>自动轮换</h3><p>' +
-        (S.playlist.enabled
-          ? "每 " + Math.round(S.playlist.interval / 60 * 10) / 10 + " 分钟换一张" + (S.playlist.shuffle ? "，随机顺序" : "，按列表顺序")
-          : "关着的时候只有你点「下一张」才会换") +
-      "</p></div>" +
+      '<div class="grow"><h3>自动轮换</h3></div>' +
       '<div class="ctl"><span class="pl-ctl-label">启用</span>' +
       '<label class="switch"><input type="checkbox" id="plEnabled"' + (S.playlist.enabled ? " checked" : "") + "><span></span></label></div>" +
       '<div class="ctl"><span class="pl-ctl-label">随机</span>' +

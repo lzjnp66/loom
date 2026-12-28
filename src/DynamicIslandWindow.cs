@@ -76,7 +76,7 @@ namespace PenguinWall
 
     /// <summary>
     /// §3.4B Single pre-allocated transparent GPU window for the top Dynamic Island.
-    /// Hosts three visual shells (Sliver / Compact / Expanded) inside a fixed 672x376 canvas,
+    /// Hosts three visual shells (Sliver / Compact / Expanded) inside a fixed 672x460 canvas,
     /// animating exclusively via RenderTransform and Opacity at 60fps.
     /// </summary>
     internal sealed class DynamicIslandWindow : Window
@@ -525,7 +525,7 @@ namespace PenguinWall
             _compactHost.Children.Add(_compactGlow);
             _compactHost.Children.Add(_compactShell);
 
-            // 3) Expanded shell (560x312 展开大岛，对齐参考图 1 层次质感)
+            // 3) Expanded shell (640x420 展开大岛，文件中转在上、快捷应用在下)
             _expandedScale = new ScaleTransform(1.0, 1.0);
             _expandedTranslate = new TranslateTransform(0.0, 0.0);
             TransformGroup expandedTg = new TransformGroup();
@@ -741,7 +741,7 @@ namespace PenguinWall
 
             TextBlock midHint = new TextBlock
             {
-                Text = "左侧拖入快捷方式 · 右侧拖入文件暂存",
+                Text = "上方拖入文件暂存 · 下方拖入快捷方式",
                 FontSize = 11.0,
                 Foreground = new SolidColorBrush(Color.FromArgb(165, 196, 212, 228)),
                 VerticalAlignment = VerticalAlignment.Center,
@@ -1083,18 +1083,119 @@ namespace PenguinWall
             Grid.SetRow(_notifyBanner, 3);
             expLayout.Children.Add(_notifyBanner);
 
-            // Row 3: Equal 50% / 50% Split Body (Left: Quick Apps + Shelf Hub | Right: File Stash)
+            // Row 4: Equal 50% / 50% Vertical Split Body (Top: File Stash | Bottom: Quick Apps + Shelf Hub)
             Grid splitBody = new Grid();
-            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
-            splitBody.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            splitBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            splitBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
+            splitBody.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            // Left Half (50%): Editable Quick Apps Panel + Master Shelf Hub Icon at End
+            // Top Half (50%): Temporary File Stash Shelf (CF_HDROP drag-in & drag-out)
+            _stashDropZone = new Border
+            {
+                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(1.3),
+                Padding = new Thickness(11, 8, 11, 8),
+                AllowDrop = true,
+                UseLayoutRounding = true,
+                SnapsToDevicePixels = true
+            };
+
+            Grid stashGrid = new Grid();
+            stashGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            stashGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            DockPanel stashBar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            StackPanel stashOps = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(stashOps, Dock.Right);
+
+            _dragAllPill = new Border
+            {
+                Height = 24,
+                CornerRadius = new CornerRadius(12),
+                BorderThickness = new Thickness(1.1),
+                Padding = new Thickness(9, 0, 9, 0),
+                Margin = new Thickness(0, 0, 5, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "按住并拖动到外部软件 / 桌面 / 文件夹，一次性拖出全部暂存文件"
+            };
+            _dragAllPill.Child = new TextBlock
+            {
+                Text = "拖出全部",
+                FontSize = 11.0,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            HookDragAllHandlers();
+
+            _btnClearStash = MakeChipButton("清空", "清空中转搁板引用（不删磁盘原文件）", delegate
+            {
+                if (ClearStashRequested != null) ClearStashRequested();
+            });
+            _btnClearStash.Height = 24;
+            _btnClearStash.Padding = new Thickness(8, 0, 8, 0);
+            _btnClearStash.Margin = new Thickness(0);
+
+            stashOps.Children.Add(_dragAllPill);
+            stashOps.Children.Add(_btnClearStash);
+            stashBar.Children.Add(stashOps);
+
+            _stashHeaderText = new TextBlock
+            {
+                Text = "文件中转 · 0 项",
+                FontSize = 12.0,
+                Foreground = new SolidColorBrush(Color.FromRgb(210, 222, 236)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            stashBar.Children.Add(_stashHeaderText);
+            Grid.SetRow(stashBar, 0);
+            stashGrid.Children.Add(stashBar);
+
+            Grid stashBody = new Grid();
+            _stashEmptyHint = new TextBlock
+            {
+                Text = "把任意文件或文件夹拖到这里临时中转，再直接拖给微信、浏览器或文件夹",
+                FontSize = 11.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(176, 192, 210)),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(10, 0, 10, 0)
+            };
+            _stashScroll = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Padding = new Thickness(0, 0, 3, 0),
+                Visibility = Visibility.Collapsed
+            };
+            _stashScroll.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
+            {
+                _stashScroll.ScrollToVerticalOffset(_stashScroll.VerticalOffset - we.Delta * 0.5);
+                we.Handled = true;
+            };
+            _stashRow = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            _stashScroll.Content = _stashRow;
+            stashBody.Children.Add(_stashEmptyHint);
+            stashBody.Children.Add(_stashScroll);
+            Grid.SetRow(stashBody, 1);
+            stashGrid.Children.Add(stashBody);
+
+            _stashDropZone.Child = stashGrid;
+            Grid.SetRow(_stashDropZone, 0);
+            splitBody.Children.Add(_stashDropZone);
+
+            // Bottom Half (50%): Editable Quick Apps Panel + Master Shelf Hub Icon at End
             _quickPanelZone = new Border
             {
                 CornerRadius = new CornerRadius(16),
                 BorderThickness = new Thickness(1.3),
-                Padding = new Thickness(11, 9, 11, 10),
+                Padding = new Thickness(11, 8, 11, 8),
                 AllowDrop = true,
                 UseLayoutRounding = true,
                 SnapsToDevicePixels = true
@@ -1103,7 +1204,7 @@ namespace PenguinWall
             quickGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             quickGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-            DockPanel quickBar = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
+            DockPanel quickBar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
             StackPanel quickOps = new StackPanel { Orientation = Orientation.Horizontal };
             DockPanel.SetDock(quickOps, Dock.Right);
 
@@ -1204,109 +1305,8 @@ namespace PenguinWall
             Grid.SetRow(_quickScroll, 1);
             quickGrid.Children.Add(_quickScroll);
             _quickPanelZone.Child = quickGrid;
-            Grid.SetColumn(_quickPanelZone, 0);
+            Grid.SetRow(_quickPanelZone, 2);
             splitBody.Children.Add(_quickPanelZone);
-
-            // Right Half (50%): Temporary File Stash Shelf (CF_HDROP drag-in & drag-out)
-            _stashDropZone = new Border
-            {
-                CornerRadius = new CornerRadius(16),
-                BorderThickness = new Thickness(1.3),
-                Padding = new Thickness(11, 9, 11, 10),
-                AllowDrop = true,
-                UseLayoutRounding = true,
-                SnapsToDevicePixels = true
-            };
-
-            Grid stashGrid = new Grid();
-            stashGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            stashGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-            DockPanel stashBar = new DockPanel { Margin = new Thickness(0, 0, 0, 7) };
-            StackPanel stashOps = new StackPanel { Orientation = Orientation.Horizontal };
-            DockPanel.SetDock(stashOps, Dock.Right);
-
-            _dragAllPill = new Border
-            {
-                Height = 24,
-                CornerRadius = new CornerRadius(12),
-                BorderThickness = new Thickness(1.1),
-                Padding = new Thickness(9, 0, 9, 0),
-                Margin = new Thickness(0, 0, 5, 0),
-                Cursor = Cursors.Hand,
-                ToolTip = "按住并拖动到外部软件 / 桌面 / 文件夹，一次性拖出全部暂存文件"
-            };
-            _dragAllPill.Child = new TextBlock
-            {
-                Text = "拖出全部",
-                FontSize = 11.0,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            HookDragAllHandlers();
-
-            _btnClearStash = MakeChipButton("清空", "清空中转搁板引用（不删磁盘原文件）", delegate
-            {
-                if (ClearStashRequested != null) ClearStashRequested();
-            });
-            _btnClearStash.Height = 24;
-            _btnClearStash.Padding = new Thickness(8, 0, 8, 0);
-            _btnClearStash.Margin = new Thickness(0);
-
-            stashOps.Children.Add(_dragAllPill);
-            stashOps.Children.Add(_btnClearStash);
-            stashBar.Children.Add(stashOps);
-
-            _stashHeaderText = new TextBlock
-            {
-                Text = "文件中转 · 0 项",
-                FontSize = 12.0,
-                Foreground = new SolidColorBrush(Color.FromRgb(210, 222, 236)),
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            stashBar.Children.Add(_stashHeaderText);
-            Grid.SetRow(stashBar, 0);
-            stashGrid.Children.Add(stashBar);
-
-            Grid stashBody = new Grid();
-            _stashEmptyHint = new TextBlock
-            {
-                Text = "把任意文件或文件夹拖到这里临时中转，再直接拖给微信、浏览器或文件夹",
-                FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(176, 192, 210)),
-                TextWrapping = TextWrapping.Wrap,
-                TextAlignment = TextAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(10, 0, 10, 0)
-            };
-            _stashScroll = new ScrollViewer
-            {
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(0, 0, 3, 0),
-                Visibility = Visibility.Collapsed
-            };
-            _stashScroll.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs we)
-            {
-                _stashScroll.ScrollToVerticalOffset(_stashScroll.VerticalOffset - we.Delta * 0.5);
-                we.Handled = true;
-            };
-            _stashRow = new WrapPanel
-            {
-                Orientation = Orientation.Horizontal,
-                HorizontalAlignment = HorizontalAlignment.Left
-            };
-            _stashScroll.Content = _stashRow;
-            stashBody.Children.Add(_stashEmptyHint);
-            stashBody.Children.Add(_stashScroll);
-            Grid.SetRow(stashBody, 1);
-            stashGrid.Children.Add(stashBody);
-
-            _stashDropZone.Child = stashGrid;
-            Grid.SetColumn(_stashDropZone, 2);
-            splitBody.Children.Add(_stashDropZone);
 
             Grid.SetRow(splitBody, 4);
             expLayout.Children.Add(splitBody);
@@ -2188,6 +2188,8 @@ namespace PenguinWall
                 e.Handled = true;
                 return;
             }
+            _dragOverActive = false;
+            _dragLeaveGraceTimer.Stop();
             _quickDragOverActive = true;
             _collapseDelayTimer.Stop();
             UpdateDropZoneHighlight(_dragOverActive);
@@ -2285,6 +2287,7 @@ namespace PenguinWall
                 e.Handled = true;
                 return;
             }
+            _quickDragOverActive = false;
             _dragOverActive = true;
             _dragLeaveGraceTimer.Stop();
             _collapseDelayTimer.Stop();

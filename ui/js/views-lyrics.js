@@ -747,9 +747,6 @@
           (mood && mood.label ? '<span class="tagf">' + swatches + " " + esc(mood.label) + "</span>" : "") +
         "</div>" +
         "<b>" + esc(track ? (track.name + (track.singer ? " · " + track.singer : "")) : "未选当前歌曲") + "</b>" +
-        "<span>" + esc(track
-          ? (ai.busy ? "模型正在根据歌曲节奏与情绪编写渲染脚本…" : "点击右侧生成并立即应用到桌面歌词层，自动入库并分析情绪色")
-          : "先到「音乐」页播放一首歌，就能针对它的歌词和情绪生成专属动画") + "</span>" +
       "</div>" +
       '<div class="ai-hero-ops">' +
         (ai.moodTemplateEnabled !== false
@@ -772,7 +769,7 @@
     "</div>";
 
     html += '<div class="section">' +
-      sectionHead("模型与提示词配置", "支持网关聚合与自定义提示词，密钥走 Windows DPAPI 本机加密") +
+      sectionHead("模型与提示词配置") +
       lyricAiBlock({ hideActions: true }) +
     "</div>";
 

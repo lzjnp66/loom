@@ -23,11 +23,6 @@
   gap: 10px;
 }
 
-:root .rail-navs .nav-lbl em {
-  font-size: 10.5px;
-  line-height: 1.25;
-}
-
 :root .rail-foot {
   margin-top: 8px;
   padding-top: 6px;
