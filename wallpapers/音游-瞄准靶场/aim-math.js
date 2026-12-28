@@ -194,6 +194,88 @@
     return t1 >= 0 ? t1 : -1;
   }
 
+  function adaptChartNotesForFps(rawNotes, options) {
+    if (!Array.isArray(rawNotes) || !rawNotes.length) return [];
+    var minGapMs = clamp(Number(options && options.minGapMs) || 420, 180, 1500);
+    var cleaned = [];
+    for (var i = 0; i < rawNotes.length; i++) {
+      var n = rawNotes[i];
+      if (!n || typeof n !== "object" || typeof n.tMs !== "number" || !isFinite(n.tMs) || n.tMs < 0) continue;
+      cleaned.push({
+        id: n.id,
+        tMs: n.tMs,
+        lane: clamp(Math.floor(Number(n.lane) || 0), 0, 3),
+        weight: Number(n.weight) || 0,
+        idx: i
+      });
+    }
+    cleaned.sort(function (a, b) {
+      return (a.tMs - b.tMs) || (b.weight - a.weight) || (a.idx - b.idx);
+    });
+    var out = [];
+    var lastAcceptedMs = -1e9;
+    for (var j = 0; j < cleaned.length; j++) {
+      var cur = cleaned[j];
+      if (cur.tMs - lastAcceptedMs < minGapMs) continue;
+      out.push({
+        id: cur.id || ("n_" + out.length),
+        tMs: cur.tMs,
+        lane: cur.lane,
+        type: "tap",
+        spawned: false
+      });
+      lastAcceptedMs = cur.tMs;
+    }
+    return out;
+  }
+
+  function collectDueRhythmNotes(pendingNotes, clkMs, options) {
+    var toSpawn = [];
+    var skippedPast = 0;
+    var skippedCap = 0;
+    var unspawnedRemaining = 0;
+    if (!Array.isArray(pendingNotes) || typeof clkMs !== "number" || !isFinite(clkMs)) {
+      return {
+        toSpawn: toSpawn,
+        skippedPast: skippedPast,
+        skippedCap: skippedCap,
+        unspawnedRemaining: unspawnedRemaining
+      };
+    }
+    var approachMs = (options && typeof options.approachMs === "number") ? options.approachMs : 900;
+    var lateSkipMs = (options && typeof options.lateSkipMs === "number") ? options.lateSkipMs : 120;
+    var currentActive = Math.max(0, Math.floor(Number(options && options.activeCount) || 0));
+    var maxConcurrent = Math.max(1, Math.floor(Number(options && options.maxConcurrent) || 3));
+
+    for (var i = 0; i < pendingNotes.length; i++) {
+      var n = pendingNotes[i];
+      if (!n || n.spawned) continue;
+      var dt = n.tMs - clkMs;
+      if (dt < -lateSkipMs) {
+        n.spawned = true;
+        skippedPast++;
+        continue;
+      }
+      if (dt > approachMs) {
+        unspawnedRemaining++;
+        continue;
+      }
+      n.spawned = true;
+      if (currentActive < maxConcurrent) {
+        toSpawn.push(n);
+        currentActive++;
+      } else {
+        skippedCap++;
+      }
+    }
+    return {
+      toSpawn: toSpawn,
+      skippedPast: skippedPast,
+      skippedCap: skippedCap,
+      unspawnedRemaining: unspawnedRemaining
+    };
+  }
+
   return {
     GAME_PRESETS: GAME_PRESETS,
     clamp: clamp,
@@ -208,6 +290,8 @@
     cameraBasis: cameraBasis,
     cameraForward: cameraForward,
     buildViewMatrix: buildViewMatrix,
-    raySphereIntersect: raySphereIntersect
+    raySphereIntersect: raySphereIntersect,
+    adaptChartNotesForFps: adaptChartNotesForFps,
+    collectDueRhythmNotes: collectDueRhythmNotes
   };
 });

@@ -399,7 +399,7 @@
   </div>
 </div>
 
-<div id="hudKeyTip">左键射击 / 长按追踪球跟打 · Tab 软暂停调参 · Esc 秒退释放光标</div>
+<div id="hudKeyTip">左键射击 · Tab 软暂停调参 · Esc 秒退释放光标</div>
 
 <div id="standbyHint">
   <div class="hint-actions">
@@ -427,7 +427,7 @@
         </select>
       </label>
       <label class="drw-row">
-        <span>自由模式球数</span>
+        <span>同屏球数上限</span>
         <input type="range" id="dTargetCount" min="1" max="6" step="1" value="3">
         <b class="drw-val" id="dTargetCountVal">3</b>
       </label>
@@ -637,9 +637,11 @@
   var hitFlash = 0;
   var dimFactor = 0;
 
-  // Standby metronome state
+  // Standby metronome & song clock sync state
   var metroNextMs = 0;
   var metroBeatCount = 0;
+  var clockTicksSinceChart = 0;
+  var lastSongClockMs = null;
 
   // Stats
   var runStartPerfMs = 0;
@@ -1017,7 +1019,6 @@
     targets.push({
       id: "ft_" + (++targetSeq),
       kind: "free",
-      isTrack: false,
       pos: pos,
       baseX: pos[0],
       baseY: pos[1],
@@ -1036,31 +1037,16 @@
     if (targets.length > want) targets.length = want;
   }
 
-  function spawnRhythmTarget(note, nowMs) {
+  function spawnRhythmTarget(note) {
     var r = baseBallRadius();
-    var isTrack = note.type === "hold" && note.endMs > note.tMs + 180;
     var pos = pickSafePos(r, targets, note.lane);
-    var endPos = null;
-    if (isTrack) {
-      var dir = pos[0] > 0 ? -1 : 1;
-      var travel = AimMath.clamp(2.2 + Math.random() * 2.2, 2.0, 4.4);
-      var ex = AimMath.clamp(pos[0] + dir * travel, -AREA_X + r, AREA_X - r);
-      var ey = AimMath.clamp(pos[1] + (Math.random() - 0.5) * 1.1, AREA_Y_MIN + r, AREA_Y_MAX - r);
-      endPos = [ex, ey, WALL_Z];
-    }
     targets.push({
       id: note.id || ("rt_" + (++targetSeq)),
       kind: "rhythm",
-      isTrack: isTrack,
       pos: pos.slice(),
-      startPos: pos.slice(),
-      endPos: endPos,
       radius: r,
       tMs: note.tMs,
-      endMs: isTrack ? note.endMs : note.tMs,
-      spawnMs: nowMs,
-      trackActiveMs: 0,
-      trackTotalMs: isTrack ? Math.max(180, note.endMs - note.tMs) : 0,
+      spawnMs: performance.now(),
       hitGlow: 0,
       judged: false,
       alpha: 1.0
@@ -1091,9 +1077,27 @@
     if (floats.length > 6) floats.shift();
   }
 
+  function maxRhythmTargets() {
+    return Math.max(1, Math.min(6, Math.round(Number(cfg.targetCount) || 3)));
+  }
+
+  function hasValidSongClock() {
+    return !!(isInHost && hostState.musicPlaying && clockTicksSinceChart > 0 && window.penguinRhythm && window.penguinRhythm.lastClock);
+  }
+
+  function syncPendingNotesForSeek(clkMs) {
+    targets = [];
+    for (var i = 0; i < pendingNotes.length; i++) {
+      pendingNotes[i].spawned = (pendingNotes[i].tMs < clkMs - 120);
+    }
+  }
+
   function getClockMs() {
-    if (isInHost && hostState.musicPlaying && window.penguinRhythm && window.penguinRhythm.lastClock) {
-      return window.penguinRhythm.getNowMs();
+    if (isInHost && hostState.musicPlaying) {
+      if (window.penguinRhythm && window.penguinRhythm.lastClock) {
+        return window.penguinRhythm.getNowMs();
+      }
+      return null;
     }
     return performance.now();
   }
@@ -1113,6 +1117,8 @@
     runStartPerfMs = performance.now();
     metroNextMs = performance.now() + 500;
     metroBeatCount = 0;
+    lastSongClockMs = null;
+    clockTicksSinceChart = 0;
 
     score = 0;
     combo = 0;
@@ -1280,12 +1286,6 @@
     if (bestIdx >= 0) {
       var t = targets[bestIdx];
       shotsHit++;
-      if (t.isTrack) {
-        // 追踪球按下即开始持续跟打，不瞬间销毁
-        t.hitGlow = 1.0;
-        hitFlash = 0.5;
-        return;
-      }
 
       var nowPerf = performance.now();
       var ttk = Math.max(0, Math.round(nowPerf - t.spawnMs));
@@ -1293,8 +1293,8 @@
       if (ttkSamples.length > 200) ttkSamples.shift();
 
       if (t.kind === "rhythm") {
-        var nowClk = hostState.musicPlaying ? getClockMs() : nowPerf;
-        var absDelta = Math.abs(t.tMs - nowClk);
+        var nowClk = (isInHost && hostState.musicPlaying) ? getClockMs() : nowPerf;
+        var absDelta = (typeof nowClk === "number") ? Math.abs(t.tMs - nowClk) : 0;
         beatChecks++;
         if (absDelta <= 90) {
           beatHits++;
@@ -1346,23 +1346,14 @@
   // ---- Chart loading ----
   function loadChart(chart) {
     pendingNotes = [];
+    clockTicksSinceChart = 0;
+    lastSongClockMs = null;
     if (!chart) return;
     hostState.chartSource = chart.source || "fft";
     hostState.chartHash = chart.chartHash || "fft";
     hostState.modeId = chart.modeId || "fps-aim";
     var rawNotes = Array.isArray(chart.notes) ? chart.notes : [];
-    for (var i = 0; i < rawNotes.length; i++) {
-      var n = rawNotes[i];
-      if (!n || typeof n.tMs !== "number") continue;
-      pendingNotes.push({
-        id: n.id || ("n_" + i),
-        tMs: n.tMs,
-        endMs: typeof n.endMs === "number" ? n.endMs : n.tMs,
-        lane: Number(n.lane) || 0,
-        type: n.type === "hold" ? "hold" : "tap",
-        spawned: false
-      });
-    }
+    pendingNotes = AimMath.adaptChartNotesForFps(rawNotes, { minGapMs: RHYTHM_MIN_GAP_MS });
     if (isPlaying() && isRhythmMode()) {
       targets = [];
       updateHud();
@@ -1411,6 +1402,8 @@
   if (window.penguinRhythm) {
     window.penguinRhythm.onState(function (s) {
       var prevActive = hostState.active;
+      var prevMusicPlaying = hostState.musicPlaying;
+      var prevTrackKey = hostState.trackKey;
       if (typeof s.enabled === "boolean") hostState.enabled = s.enabled;
       hostState.active = !!s.active;
       hostState.capturePaused = !!s.capturePaused;
@@ -1432,12 +1425,25 @@
         finishRun(false);
         targets = [];
         leftDown = false;
+      } else if (prevActive && hostState.active && isRhythmMode() && (prevMusicPlaying !== hostState.musicPlaying || prevTrackKey !== hostState.trackKey)) {
+        targets = [];
+        lastSongClockMs = null;
+        metroNextMs = performance.now() + 500;
+        if (hostState.musicPlaying || prevTrackKey !== hostState.trackKey) {
+          clockTicksSinceChart = 0;
+          for (var ri = 0; ri < pendingNotes.length; ri++) {
+            pendingNotes[ri].spawned = false;
+          }
+        }
       }
       updateHud();
     });
 
     window.penguinRhythm.onChart(function (c) { loadChart(c); });
-    window.penguinRhythm.onClock(function (c) { applyAudioSnapshot(c); });
+    window.penguinRhythm.onClock(function (c) {
+      if (c && typeof c.positionMs === "number") clockTicksSinceChart++;
+      applyAudioSnapshot(c);
+    });
     window.penguinRhythm.onMouse(function (m) {
       if (!m) return;
       applyMouseInput(Number(m.dx) || 0, Number(m.dy) || 0, Number(m.edge) || 0, Number(m.buttons) || 0);
@@ -1536,57 +1542,64 @@
 
   // ---- Main render & game loop ----
   var lastTs = performance.now();
-  var APPROACH_MS = 1050;
+  var APPROACH_MS = 900;
+  var RHYTHM_MIN_GAP_MS = 420;
   var fftLastSpawn = -99999;
 
   function updateRhythmSpawns(nowPerf) {
+    var maxCap = maxRhythmTargets();
     if (hostState.musicPlaying && pendingNotes.length > 0 && hostState.chartSource !== "fft") {
+      if (!hasValidSongClock()) return;
       var clk = getClockMs();
-      var unspawned = 0;
-      for (var i = 0; i < pendingNotes.length; i++) {
-        var n = pendingNotes[i];
-        if (n.spawned) continue;
-        unspawned++;
-        if (n.tMs - clk <= APPROACH_MS) {
-          n.spawned = true;
-          unspawned--;
-          spawnRhythmTarget(n, clk);
-        }
+      if (typeof clk !== "number") return;
+      if (lastSongClockMs !== null && clk < lastSongClockMs - 1200) {
+        syncPendingNotesForSeek(clk);
       }
-      if (unspawned === 0 && targets.length === 0 && !resultSent && (perfectCount + goodCount + missCount) > 0) {
+      lastSongClockMs = clk;
+      var due = AimMath.collectDueRhythmNotes(pendingNotes, clk, {
+        approachMs: APPROACH_MS,
+        lateSkipMs: 120,
+        activeCount: targets.length,
+        maxConcurrent: maxCap
+      });
+      for (var i = 0; i < due.toSpawn.length; i++) {
+        spawnRhythmTarget(due.toSpawn[i]);
+      }
+      if (due.unspawnedRemaining === 0 && targets.length === 0 && !resultSent && (perfectCount + goodCount + missCount) > 0) {
         finishRun(true, "曲目完成");
       }
       return;
     }
 
     if (hostState.musicPlaying && hostState.chartSource === "fft") {
-      if (smoothBeat > 0.72 && nowPerf - fftLastSpawn >= Math.max(240, 60000 / Math.max(70, cfg.standbyBpm) * 0.65)) {
+      if (!hasValidSongClock() || targets.length >= maxCap) return;
+      var minFftGap = Math.max(RHYTHM_MIN_GAP_MS, 60000 / Math.max(70, cfg.standbyBpm) * 0.85);
+      if (smoothBeat > 0.72 && nowPerf - fftLastSpawn >= minFftGap) {
+        var fftClk = getClockMs();
         fftLastSpawn = nowPerf;
         spawnRhythmTarget({
           id: "fft_" + (++targetSeq),
-          tMs: getClockMs() + APPROACH_MS,
-          endMs: getClockMs() + APPROACH_MS,
+          tMs: fftClk + APPROACH_MS,
           lane: targetSeq % 4,
           type: "tap"
-        }, getClockMs());
+        });
       }
       return;
     }
 
     // 无歌兜底内置 BPM 节拍器
-    var interval = 60000 / Math.max(70, Math.min(180, Number(cfg.standbyBpm) || 120));
+    var interval = Math.max(RHYTHM_MIN_GAP_MS, 60000 / Math.max(70, Math.min(180, Number(cfg.standbyBpm) || 120)));
     if (nowPerf >= metroNextMs) {
       metroNextMs = nowPerf + interval;
       metroBeatCount++;
-      var isHold = (metroBeatCount % 7 === 0);
-      var holdDur = isHold ? interval * 2.2 : 0;
-      spawnRhythmTarget({
-        id: "metro_" + metroBeatCount,
-        tMs: nowPerf + APPROACH_MS,
-        endMs: nowPerf + APPROACH_MS + holdDur,
-        lane: (metroBeatCount * 3) % 4,
-        type: isHold ? "hold" : "tap"
-      }, nowPerf);
+      if (targets.length < maxCap) {
+        spawnRhythmTarget({
+          id: "metro_" + metroBeatCount,
+          tMs: nowPerf + APPROACH_MS,
+          lane: (metroBeatCount * 3) % 4,
+          type: "tap"
+        });
+      }
       smoothBeat = 0.85;
       lastBeatPerfMs = nowPerf;
     }
@@ -1633,7 +1646,6 @@
         ensureFreeTargets();
       }
 
-      var dir = AimMath.cameraForward(camYaw, camPitch);
       var nowClk = (isRhythmMode() && hostState.musicPlaying) ? getClockMs() : ts;
 
       for (var i = targets.length - 1; i >= 0; i--) {
@@ -1653,47 +1665,10 @@
             rgb: rgb,
             hitGlow: t.hitGlow,
             pulse: smoothBeat * 0.65,
-            isTrack: false,
-            alpha: 1.0
-          });
-        } else if (t.isTrack) {
-          var dur = Math.max(180, t.endMs - t.tMs);
-          var prog = AimMath.clamp((nowClk - t.tMs) / dur, 0, 1);
-          if (nowClk >= t.tMs && t.endPos) {
-            t.pos[0] = t.startPos[0] + (t.endPos[0] - t.startPos[0]) * prog;
-            t.pos[1] = t.startPos[1] + (t.endPos[1] - t.startPos[1]) * prog;
-            t.pos[2] = WALL_Z;
-            if (leftDown && AimMath.raySphereIntersect(EYE, dir, t.pos, t.radius * 1.15) >= 0) {
-              t.trackActiveMs += dt * 1000;
-              t.hitGlow = 1.0;
-              AimSfx.playTrackTick(prog);
-            }
-          }
-          if (nowClk >= t.endMs) {
-            var ratio = t.trackActiveMs / t.trackTotalMs;
-            beatChecks++;
-            if (ratio >= 0.72) { beatHits++; recordJudge("perfect", t.pos, rgb, true); }
-            else if (ratio >= 0.42) { beatHits++; recordJudge("good", t.pos, rgb, false); }
-            else { recordJudge("miss", t.pos, rgb, false); }
-            targets.splice(i, 1);
-            continue;
-          }
-          var appr = nowClk < t.tMs ? (1 + AimMath.clamp((t.tMs - nowClk) / APPROACH_MS, 0, 1) * 1.7) : null;
-          renderTargets.push({
-            pos: t.pos,
-            startPos: t.startPos,
-            endPos: t.endPos,
-            renderRadius: t.radius * 1.04,
-            rgb: rgb,
-            hitGlow: t.hitGlow,
-            pulse: smoothBeat * 0.4,
-            isTrack: true,
-            approachRatio: appr,
-            inPerfect: Math.abs(t.tMs - nowClk) <= 95,
-            progressArc: nowClk >= t.tMs ? Math.max(0.03, t.trackActiveMs / t.trackTotalMs) : null,
             alpha: 1.0
           });
         } else {
+          if (typeof nowClk !== "number") continue;
           var remMs = t.tMs - nowClk;
           if (remMs < -240) {
             beatChecks++;
@@ -1708,7 +1683,6 @@
             rgb: rgb,
             hitGlow: t.hitGlow,
             pulse: smoothBeat * 0.45,
-            isTrack: false,
             approachRatio: apRatio,
             inPerfect: Math.abs(remMs) <= 90,
             alpha: remMs < -120 ? Math.max(0.35, 1 + (remMs + 120) / 160) : 1.0
@@ -1725,7 +1699,6 @@
           rgb: AimStage3D.hexToRgb01(hostState.accentColor || "#5CE1E6"),
           hitGlow: smoothBeat * 0.3,
           pulse: smoothEnergy,
-          isTrack: false,
           alpha: 0.82
         });
       }
@@ -1739,7 +1712,6 @@
           rgb: rgb,
           hitGlow: 0,
           pulse: 0,
-          isTrack: pt.isTrack,
           alpha: 0.72
         });
       }

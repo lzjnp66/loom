@@ -116,7 +116,6 @@
 
   function buildRingMesh(segs) {
     var verts = [];
-    var uv = [];
     for (var i = 0; i < segs; i++) {
       var a0 = (i / segs) * Math.PI * 2;
       var a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -124,17 +123,16 @@
       var c1 = Math.cos(a1), s1 = Math.sin(a1);
       var inner = 0.90, outer = 1.0;
 
-      verts.push(c0 * inner, s0 * inner, 0); uv.push(i / segs, 0);
-      verts.push(c0 * outer, s0 * outer, 0); uv.push(i / segs, 1);
-      verts.push(c1 * outer, s1 * outer, 0); uv.push((i + 1) / segs, 1);
+      verts.push(c0 * inner, s0 * inner, 0);
+      verts.push(c0 * outer, s0 * outer, 0);
+      verts.push(c1 * outer, s1 * outer, 0);
 
-      verts.push(c0 * inner, s0 * inner, 0); uv.push(i / segs, 0);
-      verts.push(c1 * outer, s1 * outer, 0); uv.push((i + 1) / segs, 1);
-      verts.push(c1 * inner, s1 * inner, 0); uv.push((i + 1) / segs, 0);
+      verts.push(c0 * inner, s0 * inner, 0);
+      verts.push(c1 * outer, s1 * outer, 0);
+      verts.push(c1 * inner, s1 * inner, 0);
     }
     return {
       positions: new Float32Array(verts),
-      uvs: new Float32Array(uv),
       count: verts.length / 3
     };
   }
@@ -267,7 +265,6 @@
     "uniform float uHitGlow;",
     "uniform float uPulse;",
     "uniform float uAlpha;",
-    "uniform float uIsTrack;",
     "void main() {",
     "  vec3 N = normalize(vNorm);",
     "  vec3 V = normalize(uEye - vWorldPos);",
@@ -280,10 +277,6 @@
     "  vec3 core = uColor * (0.48 + 0.58 * diff + uPulse * 0.16);",
     "  core += mix(uColor, vec3(1.0), 0.65) * spec * 0.75;",
     "  core += mix(uColor, vec3(1.0), 0.45) * rim * (0.55 + uHitGlow * 0.5);",
-    "  if (uIsTrack > 0.5) {",
-    "    float band = smoothstep(0.08, 0.02, abs(N.y));",
-    "    core += vec3(1.0, 0.94, 0.72) * band * (0.28 + uHitGlow * 0.45);",
-    "  }",
     "  core = mix(core, vec3(1.0), uHitGlow * 0.32);",
     "  gl_FragColor = vec4(core, uAlpha);",
     "}"
@@ -291,43 +284,19 @@
 
   var RING_VS = [
     "attribute vec3 aPos;",
-    "attribute vec2 aUv;",
     "uniform mat4 uProj;",
     "uniform mat4 uView;",
     "uniform vec3 uCenter;",
     "uniform vec3 uRight;",
     "uniform vec3 uUp;",
     "uniform float uRadius;",
-    "varying vec2 vUv;",
     "void main() {",
     "  vec3 wp = uCenter + (uRight * aPos.x + uUp * aPos.y) * uRadius;",
-    "  vUv = aUv;",
     "  gl_Position = uProj * uView * vec4(wp, 1.0);",
     "}"
   ].join("\n");
 
   var RING_FS = [
-    "precision highp float;",
-    "varying vec2 vUv;",
-    "uniform vec3 uColor;",
-    "uniform float uAlpha;",
-    "uniform float uArc;",
-    "void main() {",
-    "  if (vUv.x > uArc) discard;",
-    "  gl_FragColor = vec4(uColor, uAlpha);",
-    "}"
-  ].join("\n");
-
-  var LINE_VS = [
-    "attribute vec3 aPos;",
-    "uniform mat4 uProj;",
-    "uniform mat4 uView;",
-    "void main() {",
-    "  gl_Position = uProj * uView * vec4(aPos, 1.0);",
-    "}"
-  ].join("\n");
-
-  var LINE_FS = [
     "precision highp float;",
     "uniform vec3 uColor;",
     "uniform float uAlpha;",
@@ -349,7 +318,6 @@
     var roomProg = createProgram(gl, ROOM_VS, ROOM_FS);
     var sphereProg = createProgram(gl, SPHERE_VS, SPHERE_FS);
     var ringProg = createProgram(gl, RING_VS, RING_FS);
-    var lineProg = createProgram(gl, LINE_VS, LINE_FS);
 
     var roomMesh = buildRoomMesh();
     var roomPosBuf = gl.createBuffer();
@@ -377,12 +345,6 @@
     var ringPosBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, ringPosBuf);
     gl.bufferData(gl.ARRAY_BUFFER, ringMesh.positions, gl.STATIC_DRAW);
-    var ringUvBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, ringUvBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, ringMesh.uvs, gl.STATIC_DRAW);
-
-    var lineBuf = gl.createBuffer();
-    var lineData = new Float32Array(6);
 
     var roomLoc = {
       aPos: gl.getAttribLocation(roomProg, "aPos"),
@@ -409,13 +371,11 @@
       uColor: gl.getUniformLocation(sphereProg, "uColor"),
       uHitGlow: gl.getUniformLocation(sphereProg, "uHitGlow"),
       uPulse: gl.getUniformLocation(sphereProg, "uPulse"),
-      uAlpha: gl.getUniformLocation(sphereProg, "uAlpha"),
-      uIsTrack: gl.getUniformLocation(sphereProg, "uIsTrack")
+      uAlpha: gl.getUniformLocation(sphereProg, "uAlpha")
     };
 
     var ringLoc = {
       aPos: gl.getAttribLocation(ringProg, "aPos"),
-      aUv: gl.getAttribLocation(ringProg, "aUv"),
       uProj: gl.getUniformLocation(ringProg, "uProj"),
       uView: gl.getUniformLocation(ringProg, "uView"),
       uCenter: gl.getUniformLocation(ringProg, "uCenter"),
@@ -423,16 +383,7 @@
       uUp: gl.getUniformLocation(ringProg, "uUp"),
       uRadius: gl.getUniformLocation(ringProg, "uRadius"),
       uColor: gl.getUniformLocation(ringProg, "uColor"),
-      uAlpha: gl.getUniformLocation(ringProg, "uAlpha"),
-      uArc: gl.getUniformLocation(ringProg, "uArc")
-    };
-
-    var lineLoc = {
-      aPos: gl.getAttribLocation(lineProg, "aPos"),
-      uProj: gl.getUniformLocation(lineProg, "uProj"),
-      uView: gl.getUniformLocation(lineProg, "uView"),
-      uColor: gl.getUniformLocation(lineProg, "uColor"),
-      uAlpha: gl.getUniformLocation(lineProg, "uAlpha")
+      uAlpha: gl.getUniformLocation(ringProg, "uAlpha")
     };
 
     var smoothAccent = [0.36, 0.88, 0.90];
@@ -495,26 +446,8 @@
       gl.drawArrays(gl.TRIANGLES, 0, roomMesh.count);
       gl.disableVertexAttribArray(roomLoc.aFace);
 
-      // 2) Tracking rails
+      // 2) Spheres (targets + particles)
       var targets = params.targets || [];
-      gl.useProgram(lineProg);
-      gl.uniformMatrix4fv(lineLoc.uProj, false, proj);
-      gl.uniformMatrix4fv(lineLoc.uView, false, view);
-      gl.bindBuffer(gl.ARRAY_BUFFER, lineBuf);
-      gl.enableVertexAttribArray(lineLoc.aPos);
-      gl.vertexAttribPointer(lineLoc.aPos, 3, gl.FLOAT, false, 0, 0);
-      for (var ti = 0; ti < targets.length; ti++) {
-        var tg = targets[ti];
-        if (!tg.isTrack || !tg.endPos) continue;
-        lineData[0] = tg.startPos[0]; lineData[1] = tg.startPos[1]; lineData[2] = tg.startPos[2];
-        lineData[3] = tg.endPos[0]; lineData[4] = tg.endPos[1]; lineData[5] = tg.endPos[2];
-        gl.bufferData(gl.ARRAY_BUFFER, lineData, gl.DYNAMIC_DRAW);
-        gl.uniform3f(lineLoc.uColor, tg.rgb[0], tg.rgb[1], tg.rgb[2]);
-        gl.uniform1f(lineLoc.uAlpha, 0.36);
-        gl.drawArrays(gl.LINES, 0, 2);
-      }
-
-      // 3) Spheres (targets + particles)
       gl.useProgram(sphereProg);
       gl.uniformMatrix4fv(spLoc.uProj, false, proj);
       gl.uniformMatrix4fv(spLoc.uView, false, view);
@@ -536,7 +469,6 @@
         gl.uniform1f(spLoc.uHitGlow, s.hitGlow || 0);
         gl.uniform1f(spLoc.uPulse, s.pulse || 0);
         gl.uniform1f(spLoc.uAlpha, s.alpha != null ? s.alpha : 1.0);
-        gl.uniform1f(spLoc.uIsTrack, s.isTrack ? 1.0 : 0.0);
         gl.drawElements(gl.TRIANGLES, sphereMesh.indices.length, gl.UNSIGNED_SHORT, 0);
       }
 
@@ -551,13 +483,12 @@
           gl.uniform1f(spLoc.uHitGlow, 0.25);
           gl.uniform1f(spLoc.uPulse, 0.2);
           gl.uniform1f(spLoc.uAlpha, Math.max(0, p.life));
-          gl.uniform1f(spLoc.uIsTrack, 0.0);
           gl.drawElements(gl.TRIANGLES, sphereMesh.indices.length, gl.UNSIGNED_SHORT, 0);
         }
         gl.depthMask(true);
       }
 
-      // 4) Approach rings & track progress rings (billboarded)
+      // 3) Approach rings (billboarded)
       gl.useProgram(ringProg);
       gl.depthMask(false);
       gl.uniformMatrix4fv(ringLoc.uProj, false, proj);
@@ -567,9 +498,6 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, ringPosBuf);
       gl.enableVertexAttribArray(ringLoc.aPos);
       gl.vertexAttribPointer(ringLoc.aPos, 3, gl.FLOAT, false, 0, 0);
-      gl.bindBuffer(gl.ARRAY_BUFFER, ringUvBuf);
-      gl.enableVertexAttribArray(ringLoc.aUv);
-      gl.vertexAttribPointer(ringLoc.aUv, 2, gl.FLOAT, false, 0, 0);
 
       for (var ri = 0; ri < targets.length; ri++) {
         var rt = targets[ri];
@@ -580,15 +508,6 @@
           gl.uniform1f(ringLoc.uRadius, rt.renderRadius * rt.approachRatio);
           gl.uniform3f(ringLoc.uColor, rCol[0], rCol[1], rCol[2]);
           gl.uniform1f(ringLoc.uAlpha, rAlpha);
-          gl.uniform1f(ringLoc.uArc, 1.0);
-          gl.drawArrays(gl.TRIANGLES, 0, ringMesh.count);
-        }
-        if (rt.isTrack && rt.progressArc != null) {
-          gl.uniform3f(ringLoc.uCenter, rt.pos[0], rt.pos[1], rt.pos[2]);
-          gl.uniform1f(ringLoc.uRadius, rt.renderRadius * 1.32);
-          gl.uniform3f(ringLoc.uColor, rt.hitGlow > 0.4 ? 1.0 : rt.rgb[0], rt.hitGlow > 0.4 ? 0.95 : rt.rgb[1], rt.hitGlow > 0.4 ? 0.65 : rt.rgb[2]);
-          gl.uniform1f(ringLoc.uAlpha, 0.88);
-          gl.uniform1f(ringLoc.uArc, Math.max(0.02, Math.min(1.0, rt.progressArc)));
           gl.drawArrays(gl.TRIANGLES, 0, ringMesh.count);
         }
       }

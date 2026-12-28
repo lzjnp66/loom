@@ -8,7 +8,6 @@
     var ctx = null;
     var masterGain = null;
     var volume = 0.65;
-    var lastTickTs = 0;
 
     function ensureContext() {
       if (volume <= 0.001) return null;
@@ -73,15 +72,6 @@
       }
     }
 
-    function playTrackTick(progress01) {
-      if (volume <= 0.001) return;
-      var now = performance.now();
-      if (now - lastTickTs < 72) return;
-      lastTickTs = now;
-      var p = Math.max(0, Math.min(1, Number(progress01) || 0));
-      playTone(760 + p * 520, 900 + p * 600, 0.032, 0.085, "sine", 0);
-    }
-
     function playMiss() {
       if (volume <= 0.001) return;
       playTone(155, 92, 0.065, 0.08, "sine", 0);
@@ -90,7 +80,6 @@
     return {
       setVolume: setVolume,
       playHit: playHit,
-      playTrackTick: playTrackTick,
       playMiss: playMiss
     };
   }

@@ -56,7 +56,7 @@
     },
     {
       "key": "targetCount",
-      "label": "自由模式同屏球数",
+      "label": "同屏球数上限",
       "type": "slider",
       "min": 1,
       "max": 6,

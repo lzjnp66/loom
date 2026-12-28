@@ -77,6 +77,62 @@ test('AimMath: 3D ray-sphere intersection (center, grazing, miss, behind)', () =
   assert.equal(behind, -1);
 });
 
+test('AimMath: adaptChartNotesForFps removes hold type, deduplicates chords & enforces min-gap', () => {
+  const raw = [
+    { id: 'c1', tMs: 1000, lane: 0, type: 'tap', weight: 0.7 },
+    { id: 'c2', tMs: 1000, lane: 2, type: 'tap', weight: 1.0 },
+    { id: 'b1', tMs: 1180, lane: 1, type: 'tap', weight: 0.8 },
+    { id: 'h1', tMs: 1450, endMs: 2400, lane: 3, type: 'hold', weight: 1.0 },
+    { id: 'b2', tMs: 1620, lane: 2, type: 'tap', weight: 0.9 },
+    { id: 'bad', tMs: -50, lane: 0, type: 'tap' },
+  ];
+  const adapted = AimMath.adaptChartNotesForFps(raw, { minGapMs: 420 });
+  assert.equal(adapted.length, 2);
+  assert.equal(adapted[0].id, 'c2');
+  assert.equal(adapted[0].type, 'tap');
+  assert.equal(adapted[0].endMs, undefined);
+  assert.equal(adapted[1].id, 'h1');
+  assert.equal(adapted[1].type, 'tap');
+  assert.equal(adapted[1].endMs, undefined);
+  assert.ok(adapted[1].tMs - adapted[0].tMs >= 420);
+});
+
+test('AimMath: collectDueRhythmNotes skips past notes mid-song & enforces concurrency cap', () => {
+  const notes = [];
+  for (let i = 0; i < 20; i++) {
+    notes.push({ id: 'past_' + i, tMs: i * 4000, lane: i % 4, type: 'tap', spawned: false });
+  }
+  notes.push({ id: 'due_1', tMs: 90200, lane: 0, type: 'tap', spawned: false });
+  notes.push({ id: 'due_2', tMs: 90700, lane: 1, type: 'tap', spawned: false });
+  notes.push({ id: 'far_1', tMs: 95000, lane: 2, type: 'tap', spawned: false });
+  notes.push({ id: 'far_2', tMs: 96000, lane: 3, type: 'tap', spawned: false });
+
+  const mid = AimMath.collectDueRhythmNotes(notes, 90000, {
+    approachMs: 900,
+    lateSkipMs: 120,
+    activeCount: 0,
+    maxConcurrent: 3,
+  });
+  assert.equal(mid.skippedPast, 20);
+  assert.equal(mid.skippedCap, 0);
+  assert.deepEqual(mid.toSpawn.map((n) => n.id), ['due_1', 'due_2']);
+  assert.equal(mid.unspawnedRemaining, 2);
+
+  const capNotes = [
+    { id: 'u1', tMs: 1000, lane: 0, type: 'tap', spawned: false },
+    { id: 'u2', tMs: 1450, lane: 1, type: 'tap', spawned: false },
+    { id: 'u3', tMs: 1850, lane: 2, type: 'tap', spawned: false },
+  ];
+  const capped = AimMath.collectDueRhythmNotes(capNotes, 1000, {
+    approachMs: 900,
+    lateSkipMs: 120,
+    activeCount: 2,
+    maxConcurrent: 3,
+  });
+  assert.deepEqual(capped.toSpawn.map((n) => n.id), ['u1']);
+  assert.equal(capped.skippedCap, 2);
+});
+
 test('CrosshairCodec: Valorant parse & encode roundtrip (preset + custom hex + defaults)', () => {
   const cyan = XhCodec.parseValorantCode('0;P;c;5;h;0;0l;4;0o;2;0a;1;0f;0;1b;0');
   assert.equal(cyan.ok, true);
@@ -178,6 +234,14 @@ test('FPS Aim wallpaper manifest, assets & C# 5 compiler redlines', () => {
   }
   assert.ok(html.includes('penguinRhythm'));
   assert.ok(!/https?:\/\//i.test(html), 'wallpaper must stay zero-CDN offline');
+
+  const stageJs = fs.readFileSync(path.join(WP_DIR, 'aim-stage-3d.js'), 'utf8');
+  const sfxJs = fs.readFileSync(path.join(WP_DIR, 'aim-sfx.js'), 'utf8');
+  for (const [name, content] of [['index.html', html], ['aim-stage-3d.js', stageJs], ['aim-sfx.js', sfxJs]]) {
+    assert.ok(!content.includes('isTrack'), `${name} must not contain removed isTrack logic`);
+    assert.ok(!content.includes('playTrackTick'), `${name} must not contain removed playTrackTick logic`);
+    assert.ok(!content.includes('长按追踪球'), `${name} must not mention removed tracking ball copy`);
+  }
 
   const csFiles = [
     'src/RhythmMouseCapture.cs',
