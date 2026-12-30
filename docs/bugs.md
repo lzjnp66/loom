@@ -10,14 +10,28 @@
 
 | 编号 | 模块 | 现象描述 | 预期行为 | 发现日期 | 状态 |
 |---|---|---|---|---|---|
-
-> 暂无待修复 Bug（近期全部已实测归档）。
+| **BUG-026** | 音乐播放 / 音源记忆 | 使用酷我音乐播放后，下次播放不会继续从酷我音源播放 | 仅修同一首歌重播：记住并沿用该曲上次成功播放的音源与 ID（如酷我音乐），不改动音乐页默认搜索平台与下一首逻辑 | 2026-12-30 | 已修复待真桌面验收 |
 
 ---
 
 ## 2. 待修复详情与排查线索
 
-> 暂无待修复条目；历史排查细节已归档至下方第 3 节与对应提交记录。
+### BUG-026：使用酷我播放后，下次播放不从酷我播放
+- **发现日期**：2026-12-30
+- **现象描述**：在 Loom 中使用酷我播放音乐后，下次播放同一首歌不会从酷我播放。
+- **预期行为**：仅针对同一首歌重播，记住并沿用上次成功播放的酷我（或其他平台）音源与曲目 ID；不改动音乐页默认搜索平台与下一首未记忆歌曲的播放逻辑。
+- **根因定位**：
+  1. 自动换源（`TrySwitchSource`）切到酷我并成功播放后，从未写入 `source_prefs.json`。
+  2. 音乐页搜索结果点播（`listKind === "results"`）未写入偏好，且可能被旧偏好反向劫持。
+  3. 单曲偏好仅存平台名未存曲目 ID，重播需重新搜索且 `onMissing` 回调未标记 `skipPreferred` 会触发无限递归；`ManualSwitchSource` 提前返回漏调 `onMissing`、纯数字歌名误拦、在取流成功前就污染偏好；`playSource` 命令漏调 `_engine.EnsureCoreStarted("music")`；本地音频 `source == "file"` 会被在线偏好误劫持；`TrySwitchSource` 在 `attempt == 0` 排除了 `origSource` 导致偏好源临时失败无法回退原平台。
+  4. `PrefKey` 缺少 `track:<source>:<id>` 精确键，且歌手顺序/分隔符/艺名前缀差异会导致跨平台失配。
+- **修复内容**：
+  - 新增 [SourcePrefs.cs](file:///e:/workspace/loom/src/SourcePrefs.cs)：兼容旧版字符串与新版 `{source,id,mediaMid,durationMs}` 持久化格式，支持 `track:<source>:<id>` 精确键、归一化歌名+排序去重歌手键、旧版直连键与宽松歌手匹配，忽略本地文件，临时文件原子落盘。
+  - 更新 [MainWindow.Playback.cs](file:///e:/workspace/loom/src/MainWindow.Playback.cs)：`PlayFromPanel`/`PlayAt` 识别 `listKind === "results"` 并克隆曲目隔离临时标志；`PlayTrack` 跳过 `file`/显式搜索/已切换/已跳过场景，命中 `pref.Id` 直接快路径起播，旧版无 ID 偏好走 `skipPreferred=true` 防死循环回退；`FinishOpenTrack` 在非试听流成功打开后统一落盘偏好；`TrySwitchSource` 仅在 `attempt > 0` 排除 `origSource`/`switchFrom` 并透传 `fromPreferred`；`ManualSwitchSource` 补齐全部早退 `onMissing`、仅在 `name == id` 时拦截纯数字占位名、移除取流前预写偏好；`SameSong` 升级优先匹配歌手。
+  - 更新 [MainWindow.Commands.cs](file:///e:/workspace/loom/src/MainWindow.Commands.cs)：`playSource` 补调 `_engine.EnsureCoreStarted("music")`。
+  - 更新 [app.js](file:///e:/workspace/loom/ui/app.js)：`data-music-play` 透传 `listKind`（0 新增行）。
+  - 新增离线回归单测 [bug-026.test.mjs](file:///e:/workspace/loom/core/test/bug-026.test.mjs)。
+- **状态**：已修复待真桌面验收。
 
 ---
 

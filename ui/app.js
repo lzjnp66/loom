@@ -569,7 +569,7 @@
       var at = parseInt(target.dataset.musicPlay, 10);
       var label = PW.listLabel(target.dataset.musicList);
       // 这份列表整份送给内核当队列，顺带告诉它「来自哪儿」：顺序播放只在这份里走。
-      send({ cmd: "music", action: "play", queue: playList, index: at, label: label });
+      send({ cmd: "music", action: "play", queue: playList, index: at, label: label, listKind: target.dataset.musicList || "" });
       log("ui: music play " + label + " #" + (at + 1) + " / " + playList.length);
       PW.openPlayer(playList, at);
       return;

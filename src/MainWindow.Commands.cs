@@ -249,6 +249,7 @@ namespace PenguinWall
 
                 // 手动指定用哪个平台放这首歌（同名同歌手才切）。
                 case "playSource":
+                    _engine.EnsureCoreStarted("music");
                     ManualSwitchSource((Str(message, "value") ?? "").Trim());
                     break;
 

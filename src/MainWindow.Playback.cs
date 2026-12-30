@@ -29,14 +29,35 @@ namespace PenguinWall
             if (index < 0 || index >= _queue.Count) index = 0;
             _queueLabel = Str(message, "label") ?? "";
             if (_queueLabel.Length == 0) _queueLabel = "搜索结果";
-            PlayAt(index);
+            string listKind = (Str(message, "listKind") ?? "").Trim();
+            bool explicitSourcePick = string.Equals(listKind, "results", StringComparison.OrdinalIgnoreCase);
+            PlayAt(index, explicitSourcePick);
         }
 
         private void PlayAt(int index)
         {
+            PlayAt(index, false);
+        }
+
+        private void PlayAt(int index, bool explicitSourcePick)
+        {
             if (index < 0 || index >= _queue.Count) return;
             _queueIndex = index;
-            PlayTrack(_queue[index], index, 0);
+            Dictionary<string, object> copy = CloneTrack(_queue[index]);
+            copy.Remove("triedSources");
+            copy.Remove("skipPreferred");
+            copy.Remove("fromPreferred");
+            copy.Remove("explicitSourcePick");
+            copy.Remove("rememberSource");
+            copy.Remove("prevSource");
+            copy.Remove("prevId");
+            copy.Remove("origSinger");
+            if (explicitSourcePick)
+            {
+                copy["explicitSourcePick"] = true;
+                copy["rememberSource"] = true;
+            }
+            PlayTrack(copy, index, 0);
         }
 
         /// <summary>
@@ -46,11 +67,72 @@ namespace PenguinWall
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             int gen = ++_playGen;
-            if (track != null)
+            if (track == null) return;
+            track.Remove("trial");
+            track.Remove("resolvedBy");
+
+            string source = SourcePrefsStore.NormalizeSource(Str(track, "source"));
+            string id = (Str(track, "id") ?? "").Trim();
+            string name = Str(track, "name") ?? id;
+            string singer = Str(track, "singer") ?? "";
+            bool explicitPick = Bool(track, "explicitSourcePick");
+            bool skipPreferred = Bool(track, "skipPreferred");
+            bool isSwitched = track.ContainsKey("switchFrom");
+
+            // 这首歌以前选过/换过平台？先按那个平台放（同一首歌不同平台确实不一样）。
+            // 本地文件、显式从搜索结果选平台点播、或已标记 skipPreferred/switchFrom 时不走偏好。
+            if (source != "file" && !explicitPick && !skipPreferred && !isSwitched)
             {
-                track.Remove("trial");
-                track.Remove("resolvedBy");
+                SourcePrefEntry pref = SourcePrefs().Lookup(track);
+                if (pref != null && !string.IsNullOrEmpty(pref.Source)
+                    && !string.Equals(pref.Source, source, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrEmpty(pref.Id))
+                    {
+                        Log.Write("music: preferred source " + pref.Source + ":" + pref.Id
+                                  + " for \"" + name + "\" (was " + source + ":" + id + ")");
+                        Dictionary<string, object> preferredTrack = new Dictionary<string, object>();
+                        preferredTrack["source"] = pref.Source;
+                        preferredTrack["id"] = pref.Id;
+                        preferredTrack["songmid"] = pref.Id;
+                        preferredTrack["hash"] = pref.Id;
+                        if (!string.IsNullOrEmpty(pref.MediaMid)) preferredTrack["mediaMid"] = pref.MediaMid;
+                        preferredTrack["name"] = name;
+                        preferredTrack["singer"] = singer;
+                        preferredTrack["album"] = Str(track, "album") ?? "";
+                        preferredTrack["durationMs"] = pref.DurationMs > 0 ? pref.DurationMs : Num(track, "durationMs");
+                        preferredTrack["origSource"] = Str(track, "origSource") ?? source;
+                        preferredTrack["origId"] = Str(track, "origId") ?? id;
+                        preferredTrack["fromPreferred"] = true;
+                        track = preferredTrack;
+                        source = pref.Source;
+                        id = pref.Id;
+                    }
+                    else
+                    {
+                        _now = track;
+                        _lyricQs = null;                        // 换歌 = 换源选择作废
+                        _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
+                        _engine.Music.StopForSwitch();          // 立刻停掉上一首并归零位置，防止异步取流期间继续推旧歌进度
+                        OnMusicPlaybackStarted();
+                        SendLyricDoc();
+                        SendMusicState();
+                        SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
+
+                        Log.Write("music: preferred source " + pref.Source + " (search) for \"" + name + "\" (was " + source + ")");
+                        Dictionary<string, object> original = CloneTrack(track);
+                        original["skipPreferred"] = true;
+                        int at = index, tries = attempt;
+                        ManualSwitchSource(pref.Source, delegate
+                        {
+                            if (gen != _playGen) return;
+                            PlayTrack(original, at, tries);
+                        }, true);
+                        return;
+                    }
+                }
             }
+
             _now = track;
             _lyricQs = null;                        // 换歌 = 换源选择作废
             _panelLyric = Engine.EmptyLyric();      // 上一首的词先撤掉，面板别停在旧歌上
@@ -59,27 +141,6 @@ namespace PenguinWall
             SendLyricDoc();
             SendMusicState();
             SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
-
-            string source = Str(track, "source") ?? "";
-            string id = Str(track, "id") ?? "";
-            string name = Str(track, "name") ?? id;
-            string singer = Str(track, "singer") ?? "";
-
-            // 这首歌以前手动选过平台？先按那个平台放（同一首歌不同平台确实不一样）。
-            // 目标平台没有这首、或者已经就是它，就照原样放，绝不因为"记住的偏好"卡住播放。
-            string preferred = PreferredSource(track);
-            if (preferred.Length > 0 && preferred != source && !track.ContainsKey("switchFrom"))
-            {
-                Log.Write("music: preferred source " + preferred + " for \"" + name + "\" (was " + source + ")");
-                Dictionary<string, object> original = track;
-                int at = index, tries = attempt;
-                ManualSwitchSource(preferred, delegate
-                {
-                    if (gen != _playGen) return;
-                    PlayTrack(original, at, tries);
-                });
-                return;
-            }
 
             if (source == "file")
             {
@@ -243,6 +304,16 @@ namespace PenguinWall
                 track["trial"] = isTrial;
                 track["resolvedBy"] = resolvedBy ?? "lx";
             }
+            if (track != null && !isTrial && !string.IsNullOrEmpty(source) && source != "file" && !string.IsNullOrEmpty(id))
+            {
+                bool fromPref = Bool(track, "fromPreferred");
+                bool isSwitched = track.ContainsKey("switchFrom");
+                bool shouldRemember = Bool(track, "rememberSource") || (isSwitched && !fromPref);
+                if (shouldRemember || (fromPref && !isSwitched))
+                {
+                    SourcePrefs().Remember(track, source, id, Str(track, "mediaMid") ?? "", Num(track, "durationMs"));
+                }
+            }
             _engine.Music.Open(url, true);
             // M22: the sidecar analyses the original remote url through its own proxy.
             _engine.Audio.Request(SongKey.TrackKey(source, id), url, Num(track, "durationMs"));
@@ -292,10 +363,13 @@ namespace PenguinWall
 
             HashSet<string> triedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!string.IsNullOrEmpty(failedSource)) triedSet.Add(failedSource);
-            string origSrc = Str(track, "origSource") ?? "";
-            if (origSrc.Length > 0) triedSet.Add(origSrc);
-            string switchFrom = Str(track, "switchFrom") ?? "";
-            if (switchFrom.Length > 0) triedSet.Add(switchFrom);
+            if (attempt > 0)
+            {
+                string origSrc = Str(track, "origSource") ?? "";
+                if (origSrc.Length > 0) triedSet.Add(origSrc);
+                string switchFrom = Str(track, "switchFrom") ?? "";
+                if (switchFrom.Length > 0) triedSet.Add(switchFrom);
+            }
             string prevTried = Str(track, "triedSources") ?? "";
             if (prevTried.Length > 0)
             {
@@ -328,7 +402,7 @@ namespace PenguinWall
                 Dispatcher.BeginInvoke((Action)delegate
                 {
                     if (gen != _playGen) return;
-                    Dictionary<string, object> hit = SameSong(hits, name);
+                    Dictionary<string, object> hit = SameSong(hits, name, singer);
                     if (hit == null && hits != null && hits.Count > 0)
                         Log.Write("music: switch source " + failedSource + " -> " + candidate
                                   + " skipped: 没有同一首歌（第一个是 \"" + (Str(hits[0], "name") ?? "?")
@@ -345,12 +419,14 @@ namespace PenguinWall
                         if (hitMediaMid.Length > 0) merged["mediaMid"] = hitMediaMid;
                         merged["name"] = name;
                         merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
+                        if (singer.Length == 0) merged["origSinger"] = "";
                         merged["album"] = Str(hit, "album") ?? "";
                         merged["durationMs"] = Num(hit, "durationMs");
                         merged["switchFrom"] = failedSource;
                         merged["origSource"] = Str(track, "origSource") ?? failedSource;
                         merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
                         merged["triedSources"] = nextTriedJoined;
+                        if (track != null && Bool(track, "fromPreferred")) merged["fromPreferred"] = true;
                         Log.Write("music: switch source " + failedSource + " -> " + merged["source"] + ":"
                                   + merged["id"] + " (\"" + Str(hit, "name") + "\")");
                         Toast("换了个源：" + failedSource + " 取不到，改用 " + merged["source"], "info");
@@ -385,41 +461,63 @@ namespace PenguinWall
         /// </summary>
         private void ManualSwitchSource(string want)
         {
-            ManualSwitchSource(want, null);
+            ManualSwitchSource(want, null, false);
         }
 
         private void ManualSwitchSource(string want, Action onMissing)
         {
+            ManualSwitchSource(want, onMissing, false);
+        }
+
+        private void ManualSwitchSource(string want, Action onMissing, bool isAutoPreferred)
+        {
             int gen = _playGen;
+            want = SourcePrefsStore.NormalizeSource(want);
             Dictionary<string, object> track = _now;
-            if (track == null) { Toast("还没在放歌", "warn"); return; }
-            string name = Str(track, "name") ?? "";
-            string singer = Str(track, "singer") ?? "";
-            // CLI 自动播放那种只有 id 的曲目，歌名就是 id —— 拿它去搜只会搜到空气。
-            if (name.Length == 0 || System.Text.RegularExpressions.Regex.IsMatch(name, "^[0-9]+$"))
+            if (track == null)
             {
-                Toast("这首歌没有歌名，没法去别的平台找", "warn");
-                Log.Write("music: switch to " + want + " by hand -> no title");
+                Toast("还没在放歌", "warn");
+                if (onMissing != null) onMissing();
                 return;
             }
-            if (want.Length == 0 || want == (Str(track, "source") ?? "")) return;
+            string curSource = SourcePrefsStore.NormalizeSource(Str(track, "source"));
+            string curId = (Str(track, "id") ?? "").Trim();
+            string name = Str(track, "name") ?? "";
+            string singer = Str(track, "singer") ?? "";
+            // CLI 自动播放那种只有 id 的曲目，歌名就是 id —— 拿它去搜只会搜到空气；真实数字歌名（如 "2002"）放行。
+            if (name.Length == 0 || (name == curId && System.Text.RegularExpressions.Regex.IsMatch(name, "^[0-9]+$")))
+            {
+                if (!isAutoPreferred) Toast("这首歌没有歌名，没法去别的平台找", "warn");
+                Log.Write("music: switch to " + want + " by hand -> no title");
+                if (onMissing != null) onMissing();
+                return;
+            }
+            if (want.Length == 0 || want == curSource)
+            {
+                if (onMissing != null) onMissing();
+                return;
+            }
             CoreSidecar core = _engine.Core;
-            if (core == null) return;
+            if (core == null)
+            {
+                if (onMissing != null) onMissing();
+                return;
+            }
 
             string query = (name + " " + singer).Trim();
-            Log.Write("music: switch to " + want + " by hand for \"" + query + "\"");
-            Toast("正在 " + want + " 上找这首歌…", "info");
+            Log.Write("music: switch to " + want + (isAutoPreferred ? " (preferred)" : " by hand") + " for \"" + query + "\"");
+            if (!isAutoPreferred) Toast("正在 " + want + " 上找这首歌…", "info");
             core.Search(want, query, 5, delegate(List<Dictionary<string, object>> hits, string error)
             {
                 Dispatcher.BeginInvoke((Action)delegate
                 {
                     if (gen != _playGen) return;
-                    Dictionary<string, object> hit = SameSong(hits, name);
+                    Dictionary<string, object> hit = SameSong(hits, name, singer);
                     if (hit == null)
                     {
-                        Log.Write("music: switch to " + want + " by hand -> not found ("
+                        Log.Write("music: switch to " + want + (isAutoPreferred ? " (preferred)" : " by hand") + " -> not found ("
                                   + ((hits == null) ? (error ?? "空") : hits.Count + " hit(s)") + ")");
-                        Toast(want + " 上没有同一首歌", "warn");
+                        if (!isAutoPreferred) Toast(want + " 上没有同一首歌", "warn");
                         if (onMissing != null) onMissing();
                         return;
                     }
@@ -432,13 +530,18 @@ namespace PenguinWall
                     if (hitMediaMid.Length > 0) merged["mediaMid"] = hitMediaMid;
                     merged["name"] = name;
                     merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
+                    if (singer.Length == 0) merged["origSinger"] = "";
                     merged["album"] = Str(hit, "album") ?? "";
                     merged["durationMs"] = Num(hit, "durationMs");
-                    merged["switchFrom"] = Str(track, "source") ?? "";
-                    merged["origSource"] = Str(track, "origSource") ?? (Str(track, "source") ?? "");
-                    merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
-                    Log.Write("music: switch to " + merged["source"] + ":" + merged["id"] + " by hand");
-                    RememberSource(track, Str(merged, "source") ?? want);
+                    merged["switchFrom"] = curSource;
+                    merged["prevSource"] = curSource;
+                    merged["prevId"] = curId;
+                    merged["origSource"] = Str(track, "origSource") ?? curSource;
+                    merged["origId"] = Str(track, "origId") ?? curId;
+                    merged["rememberSource"] = true;
+                    if (isAutoPreferred) merged["fromPreferred"] = true;
+                    Log.Write("music: switch to " + merged["source"] + ":" + merged["id"]
+                              + (isAutoPreferred ? " (preferred)" : " by hand"));
                     PlayTrack(merged, _queueIndex, 0);
                 });
             });
@@ -446,9 +549,9 @@ namespace PenguinWall
 
         // ---------------------------------------------------------------- 播放源偏好
         // 同一首歌在不同平台是不同版本（时长、编曲、甚至歌词都不一样），所以"这首歌我要从哪家听"
-        // 得记住。按 歌名+歌手 做键，存在 data\source_prefs.json 里，跟着数据目录走。
+        // 得记住。具体匹配与读写收口在 SourcePrefs.cs（data\source_prefs.json）。
 
-        private Dictionary<string, string> _sourcePrefs;
+        private SourcePrefsStore _sourcePrefsStore;
 
         private static string SourcePrefsPath()
         {
@@ -456,83 +559,37 @@ namespace PenguinWall
             return Path.Combine(dir, "source_prefs.json");
         }
 
-        private static string PrefKey(Dictionary<string, object> track)
+        private SourcePrefsStore SourcePrefs()
         {
-            string name = SongKey.TitleKey(Str(track, "name") ?? "");
-            if (name.Length == 0) return "";
-            return name + "|" + SongKey.TitleKey(Str(track, "singer") ?? "");
+            if (_sourcePrefsStore == null) _sourcePrefsStore = new SourcePrefsStore(SourcePrefsPath());
+            return _sourcePrefsStore;
         }
 
-        private void LoadSourcePrefs()
+        private static Dictionary<string, object> CloneTrack(Dictionary<string, object> track)
         {
-            if (_sourcePrefs != null) return;
-            _sourcePrefs = new Dictionary<string, string>();
-            try
-            {
-                string path = SourcePrefsPath();
-                if (!File.Exists(path)) return;
-                Dictionary<string, object> raw =
-                    new System.Web.Script.Serialization.JavaScriptSerializer()
-                        .DeserializeObject(File.ReadAllText(path, System.Text.Encoding.UTF8)) as Dictionary<string, object>;
-                if (raw == null) return;
-                foreach (KeyValuePair<string, object> pair in raw)
-                    if (pair.Value != null) _sourcePrefs[pair.Key] = Convert.ToString(pair.Value, CultureInfo.InvariantCulture);
-                Log.Write("music: " + _sourcePrefs.Count + " source preference(s) loaded");
-            }
-            catch (Exception ex) { Log.Write("music: source prefs unreadable: " + ex.Message); }
-        }
-
-        private void SaveSourcePrefs()
-        {
-            try
-            {
-                string path = SourcePrefsPath();
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                System.Text.StringBuilder json = new System.Text.StringBuilder("{");
-                bool first = true;
-                foreach (KeyValuePair<string, string> pair in _sourcePrefs)
-                {
-                    if (!first) json.Append(',');
-                    first = false;
-                    json.Append('"').Append(pair.Key.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\":\"")
-                        .Append(pair.Value.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append('"');
-                }
-                json.Append('}');
-                File.WriteAllText(path, json.ToString(), System.Text.Encoding.UTF8);
-            }
-            catch (Exception ex) { Log.Write("music: source prefs not saved: " + ex.Message); }
-        }
-
-        private string PreferredSource(Dictionary<string, object> track)
-        {
-            LoadSourcePrefs();
-            string key = PrefKey(track);
-            if (key.Length == 0) return "";
-            string value;
-            return _sourcePrefs.TryGetValue(key, out value) ? (value ?? "") : "";
-        }
-
-        private void RememberSource(Dictionary<string, object> track, string source)
-        {
-            LoadSourcePrefs();
-            string key = PrefKey(track);
-            if (key.Length == 0 || string.IsNullOrEmpty(source)) return;
-            _sourcePrefs[key] = source;
-            SaveSourcePrefs();
-            Log.Write("music: remember source " + source + " for \"" + (Str(track, "name") ?? key) + "\"");
+            if (track == null) return new Dictionary<string, object>();
+            return new Dictionary<string, object>(track);
         }
 
         private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name)
         {
+            return SameSong(hits, name, "");
+        }
+
+        private static Dictionary<string, object> SameSong(List<Dictionary<string, object>> hits, string name, string singer)
+        {
             if (hits == null) return null;
             string wanted = SongKey.TitleKey(name);
             if (wanted.Length == 0) return null;
+            Dictionary<string, object> firstTitleHit = null;
             for (int i = 0; i < hits.Count; i++)
             {
                 if (SongKey.TitleKey(Str(hits[i], "name") ?? "") != wanted) continue;
-                return hits[i];
+                if (!string.IsNullOrEmpty(singer) && SourcePrefsStore.SingerMatches(singer, Str(hits[i], "singer") ?? ""))
+                    return hits[i];
+                if (firstTitleHit == null) firstTitleHit = hits[i];
             }
-            return null;
+            return firstTitleHit;
         }
 
         /// <summary>
