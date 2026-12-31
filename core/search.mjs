@@ -13,15 +13,24 @@
  * 汽水（qs）没有公开搜索，列表里就不出现它。结果按平台缓存几分钟，输入时不至于每敲一下都打一次。
  */
 
-import { getJson, getText } from './http.mjs';
+import { getJson as defaultGetJson, getText as defaultGetText } from './http.mjs';
 
 const CacheTtlMs = 300000;
 const CacheMax = 60;
 const MaxLimit = 50;
+const SearchTimeoutMs = 6000;
+const AllPlatforms = ['wy', 'tx', 'kw', 'kg'];
 const MiguSwitch = '{"song":1,"album":0,"singer":0,"tagSong":1,"mvSong":0,"bestShow":1,"songlist":0}';
 
-export function createSearch({ lookup, log }) {
-  const cache = new Map();   // 'source|query|limit' -> { at, tracks }
+export function createSearch({
+  lookup,
+  log = () => {},
+  getJson = defaultGetJson,
+  getText = defaultGetText,
+  timeoutMs = SearchTimeoutMs,
+} = {}) {
+  const cache = new Map();     // 'source|query|limit' -> { at, tracks }
+  const inflight = new Map();  // 'source|query|limit' -> Promise<{ tracks, cached }>
 
   /** source -> { label, load(query, limit) }. `load` returns raw rows in the common shape. */
   const Platforms = {
@@ -35,10 +44,10 @@ export function createSearch({ lookup, log }) {
   return { search, supports, platforms };
 
   function supports(source) {
-    return Object.prototype.hasOwnProperty.call(Platforms, source);
+    return source === 'all' || Object.prototype.hasOwnProperty.call(Platforms, source);
   }
 
-  /** What the panel offers in its platform picker. */
+  /** What the panel offers in its platform picker (5 real platforms only). */
   function platforms() {
     return Object.keys(Platforms).map((source) => ({ source, label: Platforms[source].label }));
   }
@@ -53,6 +62,23 @@ export function createSearch({ lookup, log }) {
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < CacheTtlMs) return { tracks: hit.tracks, cached: true };
 
+    const pending = inflight.get(key);
+    if (pending) return pending;
+
+    const work = (source === 'all' ? runAllSearch(q, size, key) : runSingleSearch(source, q, size, key))
+      .finally(() => {
+        if (inflight.get(key) === work) inflight.delete(key);
+      });
+    inflight.set(key, work);
+    return work;
+  }
+
+  function putCache(key, tracks) {
+    if (cache.size >= CacheMax) cache.delete(cache.keys().next().value);
+    cache.set(key, { at: Date.now(), tracks });
+  }
+
+  async function runSingleSearch(source, q, size, key) {
     const rows = await Platforms[source].load(q, size);
     const tracks = [];
     for (const row of rows.slice(0, size)) {   // 咪咕 ignores pageSize, so the limit is enforced here
@@ -67,16 +93,49 @@ export function createSearch({ lookup, log }) {
       });
     }
 
-    if (cache.size >= CacheMax) cache.delete(cache.keys().next().value);
-    cache.set(key, { at: Date.now(), tracks });
+    putCache(key, tracks);
     log('search: "' + q + '" -> ' + tracks.length + ' track(s) via ' + source);
     return { tracks, cached: false };
+  }
+
+  async function runAllSearch(q, size, key) {
+    const settled = await Promise.allSettled(
+      AllPlatforms.map((plat) => search(plat, q, size)),
+    );
+    const fulfilled = settled.filter((item) => item.status === 'fulfilled');
+    if (fulfilled.length === 0) {
+      const firstRejected = settled.find((item) => item.status === 'rejected');
+      throw (firstRejected && firstRejected.reason) || new Error('全平台搜索全部失败');
+    }
+
+    const lists = fulfilled.map((item) => (item.value && Array.isArray(item.value.tracks)) ? item.value.tracks : []);
+    const maxLen = lists.reduce((max, list) => Math.max(max, list.length), 0);
+    const seen = new Set();
+    const merged = [];
+
+    for (let i = 0; i < maxLen && merged.length < size; i++) {
+      for (const list of lists) {
+        if (i >= list.length) continue;
+        const track = list[i];
+        const dedupKey = normalizeSearchKey(track.name) + '\0' + normalizeSearchKey(track.singer);
+        if (dedupKey !== '\0') {
+          if (seen.has(dedupKey)) continue;
+          seen.add(dedupKey);
+        }
+        merged.push(track);
+        if (merged.length >= size) break;
+      }
+    }
+
+    putCache(key, merged);
+    log('search: "' + q + '" -> ' + merged.length + ' track(s) via all');
+    return { tracks: merged, cached: false };
   }
 
   // ---------------------------------------------------------------- 网易云
   function loadNetease(query, limit) {
     return getJson('https://music.163.com/api/search/get/web?s=' + encodeURIComponent(query)
-      + '&type=1&limit=' + limit + '&offset=0', { referer: 'https://music.163.com/', lookup })
+      + '&type=1&limit=' + limit + '&offset=0', { referer: 'https://music.163.com/', lookup, timeout: timeoutMs })
       .then((body) => {
         const songs = body && body.result && body.result.songs;
         return (Array.isArray(songs) ? songs : []).map((song) => ({
@@ -92,7 +151,7 @@ export function createSearch({ lookup, log }) {
   // ---------------------------------------------------------------- QQ 音乐
   function loadQQ(query, limit) {
     return getJson('https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=' + limit
-      + '&w=' + encodeURIComponent(query) + '&format=json', { referer: 'https://y.qq.com/', lookup })
+      + '&w=' + encodeURIComponent(query) + '&format=json', { referer: 'https://y.qq.com/', lookup, timeout: timeoutMs })
       .then((body) => {
         const list = body && body.data && body.data.song && body.data.song.list;
         return (Array.isArray(list) ? list : []).map((song) => ({
@@ -109,7 +168,7 @@ export function createSearch({ lookup, log }) {
   function loadKugou(query, limit) {
     // http, not https: on this machine the TLS endpoint of mobilecdn.kugou.com never answers.
     return getJson('http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword='
-      + encodeURIComponent(query) + '&page=1&pagesize=' + limit, { lookup })
+      + encodeURIComponent(query) + '&page=1&pagesize=' + limit, { lookup, timeout: timeoutMs })
       .then((body) => {
         const list = body && body.data && body.data.info;
         return (Array.isArray(list) ? list : []).map((song) => ({
@@ -127,7 +186,7 @@ export function createSearch({ lookup, log }) {
     // The old endpoint: no token needed, but it answers with single-quoted "JSON".
     return getText('http://search.kuwo.cn/r.s?all=' + encodeURIComponent(query)
       + '&ft=music&itemset=web_2013&client=kt&pn=0&rn=' + limit + '&rformat=json&encoding=utf8',
-      { lookup })
+      { lookup, timeout: timeoutMs })
       .then((text) => {
         const rows = [];
         const marker = /'MUSICRID'\s*:\s*'MUSIC_(\d+)'/g;
@@ -155,7 +214,7 @@ export function createSearch({ lookup, log }) {
       + '&version=5.0.1&text=' + encodeURIComponent(query)
       + '&pageNo=1&pageSize=' + limit
       + '&searchSwitch=' + encodeURIComponent(MiguSwitch),
-      { referer: 'https://m.music.migu.cn/v3/search', lookup })
+      { referer: 'https://m.music.migu.cn/v3/search', lookup, timeout: timeoutMs })
       .then((body) => {
         const list = body && body.songResultData && body.songResultData.result;
         return (Array.isArray(list) ? list : []).map((song) => ({
@@ -187,4 +246,11 @@ function clean(text) {
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
     .trim();
+}
+
+function normalizeSearchKey(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .toLowerCase()
+    .replace(/[\s\u3000/／,，、·.。!！?？'"`()（）[\]【】-]+/g, '');
 }

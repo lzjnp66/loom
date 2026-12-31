@@ -25,6 +25,7 @@
   }
 
   function platformLabel(source) {
+    if (source === "all") return "全平台";
     if (source === "file") return "本地";
     for (var i = 0; i < ui.musicPlatforms.length; i++)
       if (ui.musicPlatforms[i].source === source) return ui.musicPlatforms[i].label;
@@ -85,12 +86,16 @@
     var marker = active && S.music.playing ? "▶" : String(index + 1);
     var fav = isFavorite(track);
     var dlOn = !(S.settings && S.settings.downloadEnabled === false) && track && track.source !== "file";
+    var srcTag = (list === "results" && ui.musicSource === "all" && track && track.source)
+      ? '<span class="tagf">' + esc(platformLabel(track.source)) + "</span>"
+      : "";
     return '<div class="mrow' + (active ? " on" : "") + '" data-music-play="' + index +
       '" data-music-list="' + list + '">' +
       '<span class="idx">' + marker + "</span>" +
       '<div class="txt"><div class="t">' + esc(track.name || track.id) + "</div>" +
       '<div class="s">' + esc(track.singer || "未知歌手") +
         (track.album ? " · " + esc(track.album) : "") + "</div></div>" +
+      srcTag +
       (dlOn
         ? '<button class="btn tiny ghost" data-dl-index="' + index + '" data-dl-list="' + list +
           '" title="下载这首单曲（' + esc(ui.dlQuality) + '）">↓</button>'
@@ -255,10 +260,13 @@
     if (ui.musicPlatforms.length > 1 || capHtml) {
       html += '<div class="mq-top-head">';
       if (ui.musicPlatforms.length > 1) {
-        html += '<div class="mq-src">' + ui.musicPlatforms.map(function (platform) {
-          return '<button class="chipf' + (platform.source === ui.musicSource ? " active" : "") +
-            '" data-music-source="' + esc(platform.source) + '">' + esc(platform.label) + "</button>";
-        }).join("") + "</div>";
+        html += '<div class="mq-src">' +
+          '<button class="chipf' + (ui.musicSource === "all" ? " active" : "") +
+          '" data-music-source="all">全平台</button>' +
+          ui.musicPlatforms.map(function (platform) {
+            return '<button class="chipf' + (platform.source === ui.musicSource ? " active" : "") +
+              '" data-music-source="' + esc(platform.source) + '">' + esc(platform.label) + "</button>";
+          }).join("") + "</div>";
       }
       if (capHtml) html += capHtml;
       html += "</div>";
@@ -435,6 +443,7 @@
           '<button class="btn ghost tiny" data-view="player" title="打开完整歌词与导出">完整歌词 ›</button>' +
         "</div>" +
         (tagsHtml ? '<div class="now-tags">' + tagsHtml + "</div>" : "") +
+        (music.resolving ? '<div class="mq-note">' + esc(music.resolveStatus || "正在解析播放地址…") + "</div>" : "") +
         musicMoodSnippetHtml() +
         '<div class="lyric-bar">' +
           '<div class="lb-group" title="放歌时歌词会叠在壁纸底部，跟着时间走；关掉就不画">' +
@@ -597,6 +606,8 @@
       index: typeof message.index === "number" ? message.index : -1,
       core: !!message.core,
       queueLabel: message.queueLabel || "",
+      resolving: !!message.resolving,
+      resolveStatus: message.resolveStatus || "",
       speed: (typeof message.speed === "number" && isFinite(message.speed) && message.speed > 0) ? message.speed : 1
     };
     // 权威快照（换歌/暂停/seek 确认）：基准立即吸附（§5.4）。唯一例外：seek 刚发出、
@@ -674,7 +685,7 @@
     if (!list.length) { ui.platformsAsked = false; return; }   // core not up yet: try again later
     ui.musicPlatforms = list;
     var known = list.some(function (platform) { return platform.source === ui.musicSource; });
-    if (!known) ui.musicSource = list[0].source;
+    if (!known && ui.musicSource !== "all") ui.musicSource = list[0].source;
     log("ui: platforms " + list.map(function (platform) { return platform.source; }).join(","));
     if (ui.view === "music") renderMusic();
   }

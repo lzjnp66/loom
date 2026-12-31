@@ -2,12 +2,36 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Threading;
 
 namespace PenguinWall
 {
     /// <summary>曲目队列播放、多平台自动/手动换源、歌词解析与自动风格。</summary>
     internal sealed partial class MainWindow
     {
+        private PlaybackSession _session;
+
+        private void HookMusicEvents()
+        {
+            // A finished track advances the queue even when nobody is looking at the panel.
+            _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
+            // MediaOpened / Play / Pause change Playing asynchronously; push musicState so UI accent updates immediately.
+            _engine.Music.PlayingChanged += delegate
+            {
+                if (Dispatcher.CheckAccess()) SendMusicState();
+                else Dispatcher.BeginInvoke(new Action(SendMusicState));
+            };
+            _engine.Music.MediaOpened += delegate(string target)
+            {
+                if (Dispatcher.CheckAccess()) OnMusicMediaOpened(target);
+                else Dispatcher.BeginInvoke((Action)delegate { OnMusicMediaOpened(target); });
+            };
+            _engine.Music.MediaFailed += delegate(string target, string error, bool fallbackExhausted)
+            {
+                if (Dispatcher.CheckAccess()) OnMusicMediaFailed(target, error, fallbackExhausted);
+                else Dispatcher.BeginInvoke((Action)delegate { OnMusicMediaFailed(target, error, fallbackExhausted); });
+            };
+        }
         /// <summary>panel "play": the page sends the whole result list as the queue, and an index.</summary>
         private void PlayFromPanel(Dictionary<string, object> message)
         {
@@ -61,12 +85,16 @@ namespace PenguinWall
         }
 
         /// <summary>
-        /// 放一首歌。`attempt` 是「换源」已经试过几个平台：0 表示还没试（正常播放），
-        /// 大于 0 表示这次放的是换来的那一份。
+        /// 放一首歌。统一经 PlaybackSession 与边车 /v1/music/resolve 解析并探活后开播。
         /// </summary>
         private void PlayTrack(Dictionary<string, object> track, int index, int attempt)
         {
             int gen = ++_playGen;
+            if (_session != null)
+            {
+                _session.Cancel();
+                _session = null;
+            }
             if (track == null) return;
             track.Remove("trial");
             track.Remove("resolvedBy");
@@ -139,16 +167,15 @@ namespace PenguinWall
             _engine.Music.StopForSwitch();          // 立刻停掉上一首并归零位置，防止异步取流期间继续推旧歌进度
             OnMusicPlaybackStarted();
             SendLyricDoc();
-            SendMusicState();
-            SyncLyricLibrary(track);                // 换歌换动画（M17）：只在渲染器真的变了时重建页面
 
             if (source == "file")
             {
+                SyncLyricLibrary(track);                // 本地文件曲目已最终确定
+                SendMusicState();
                 Log.Write("music: panel play file " + id);
                 _engine.Music.Open(id, true);
                 // M22: analyse the local file too (the sidecar fingerprints sha256+mtime).
                 _engine.Audio.Request(SongKey.TrackKey(track), id, Num(track, "durationMs"));
-                SendMusicState();
                 if (_engine.Core != null) ResolveLyrics(source, id);
                 return;
             }
@@ -156,6 +183,7 @@ namespace PenguinWall
             CoreSidecar core = _engine.Core;
             if (core == null)
             {
+                SendMusicState();
                 Log.Write("music: panel play " + source + ":" + id + " needs the sidecar (node); it is off");
                 Toast("播放要靠边车：请确认 node 可用", "warn");
                 return;
@@ -165,290 +193,226 @@ namespace PenguinWall
                       + (singer.Length > 0 ? " - " + singer : "") + " (index " + index
                       + " in \"" + _queueLabel + "\")");
 
-            bool useOfficialAccount = (source == "wy" || source == "tx") && MusicAccountEnabled()
-                && _musicAccounts != null && _musicAccounts.Has(source);
-            if (useOfficialAccount)
+            PlaybackSession session = new PlaybackSession(gen, track, index, explicitPick);
+            _session = session;
+            session.State = PlaybackState.Resolving;
+            SendMusicState();
+            StartResolveSession(core, session);
+        }
+
+        private void StartResolveSession(CoreSidecar core, PlaybackSession session)
+        {
+            if (core == null || session == null) return;
+            string quality = MusicAccountQuality();
+            string priority = MusicAccountPriority();
+            bool accountEnabled = MusicAccountEnabled();
+            bool autoSwitch = _engine.Config.GetBool("auto_switch_source", true);
+            Dictionary<string, object> payload = session.BuildResolvePayload(
+                quality, priority, accountEnabled, autoSwitch);
+
+            ThreadPool.QueueUserWorkItem(delegate
             {
-                string mediaMid = Str(track, "mediaMid") ?? "";
-                string accTag = source + "_account";
-                string accTrialTag = source + "_account_trial";
-                string priority = MusicAccountPriority();
-                if (priority == "account_only")
+                if (session.State == PlaybackState.Cancelled) return;
+                if (!core.Ready)
                 {
-                    ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
-                    {
-                        Dispatcher.BeginInvoke((Action)delegate
-                        {
-                            if (gen != _playGen) return;
-                            if (!string.IsNullOrEmpty(accUrl))
-                            {
-                                Log.Write("music: " + source + " account (" + level + (isTrial ? ", trial" : "") + ") " + source + ":" + id);
-                                FinishOpenTrack(track, source, id, accUrl, isTrial, isTrial ? accTrialTag : accTag);
-                                return;
-                            }
-                            Log.Write("music: " + source + " account-only " + source + ":" + id + " failed: " + (accErr ?? "无权限"));
-                            Toast("取不到地址：" + (accErr ?? "账号无播放权限"), "warn");
-                        });
-                    });
-                    return;
+                    core.EnsureStarted("music");
+                    core.WaitForReady(6000);
                 }
+                if (session.State == PlaybackState.Cancelled) return;
 
-                if (priority == "lx_first")
+                if (accountEnabled && _musicAccounts != null && core.Ready)
                 {
-                    core.ResolveLx(source, id, "320k", delegate(string lxUrl, string lxError)
+                    for (int i = 0; i < AccountPlatforms.Length; i++)
                     {
-                        Dispatcher.BeginInvoke((Action)delegate
-                        {
-                            if (gen != _playGen) return;
-                            if (lxError == null && !string.IsNullOrEmpty(lxUrl))
-                            {
-                                Log.Write("music: lx " + source + ":" + id + " -> " + lxUrl);
-                                FinishOpenTrack(track, source, id, lxUrl, false, "lx");
-                                return;
-                            }
-                            Log.Write("music: lx failed (" + (lxError ?? "空") + "), trying " + source + " account for " + source + ":" + id);
-                            ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
-                            {
-                                Dispatcher.BeginInvoke((Action)delegate
-                                {
-                                    if (gen != _playGen) return;
-                                    if (!string.IsNullOrEmpty(accUrl) && !isTrial)
-                                    {
-                                        Log.Write("music: " + source + " account fallback (" + level + ") " + source + ":" + id);
-                                        FinishOpenTrack(track, source, id, accUrl, false, accTag);
-                                        return;
-                                    }
-                                    if (!string.IsNullOrEmpty(accUrl) && isTrial)
-                                    {
-                                        Action playTrial = delegate
-                                        {
-                                            if (gen != _playGen) return;
-                                            FinishOpenTrack(track, source, id, accUrl, true, accTrialTag);
-                                        };
-                                        if (!TrySwitchSource(track, index, source, lxError ?? "仅 30s 试听", attempt, gen, playTrial))
-                                            playTrial();
-                                        return;
-                                    }
-                                    string finalErr = lxError ?? accErr ?? "取址失败";
-                                    if (!TrySwitchSource(track, index, source, finalErr, attempt, gen, null))
-                                        Toast("取不到地址：" + finalErr, "warn");
-                                });
-                            });
-                        });
-                    }, track);
-                    return;
+                        if (session.State == PlaybackState.Cancelled) return;
+                        string plat = AccountPlatforms[i];
+                        if (!_musicAccounts.Has(plat)) continue;
+                        string syncErr;
+                        EnsureAccountSessionSyncedSync(core, plat, out syncErr);
+                    }
                 }
+                if (session.State == PlaybackState.Cancelled) return;
 
-                // 默认 account_first：先走官方账号直链；30s 试听或失败自动回退 LX / 跨平台换源；全无完整版则播 30s 试听并提示
-                ResolveAccountUrl(core, source, id, mediaMid, delegate(string accUrl, bool isTrial, bool expired, string level, string accErr)
+                Action cancel;
+                core.ResolveMusic(payload, out cancel, delegate(Dictionary<string, object> res, string err)
                 {
                     Dispatcher.BeginInvoke((Action)delegate
                     {
-                        if (gen != _playGen) return;
-                        if (!string.IsNullOrEmpty(accUrl) && !isTrial)
-                        {
-                            Log.Write("music: " + source + " account (" + level + ") " + source + ":" + id);
-                            FinishOpenTrack(track, source, id, accUrl, false, accTag);
-                            return;
-                        }
-                        string reason = isTrial ? "30s 试听片段" : (accErr ?? "无完整版权");
-                        Log.Write("music: " + source + " account " + source + ":" + id + " (" + reason + "), trying lx fallback");
-                        ResolveViaLxOrSwitch(core, track, index, source, id, attempt, gen,
-                            !string.IsNullOrEmpty(accUrl) && isTrial ? accUrl : null);
+                        OnResolveCompleted(session, core, res, err);
                     });
                 });
+                session.SetCancelResolve(cancel);
+            });
+        }
+
+        private void HandleExpiredAccountsFromResolve(CoreSidecar core, Dictionary<string, object> res)
+        {
+            if (core == null || res == null) return;
+            object raw;
+            if (!res.TryGetValue("expiredAccounts", out raw) || raw == null) return;
+            System.Collections.IList list = raw as System.Collections.IList;
+            if (list == null) return;
+            for (int i = 0; i < list.Count; i++)
+            {
+                string plat = Convert.ToString(list[i], CultureInfo.InvariantCulture);
+                if (plat == "wy" || plat == "tx")
+                    HandleAccountExpired(core, plat, "expired");
+            }
+        }
+
+        private void OnResolveCompleted(PlaybackSession session, CoreSidecar core,
+            Dictionary<string, object> res, string err)
+        {
+            if (session.State != PlaybackState.Cancelled)
+                HandleExpiredAccountsFromResolve(core, res);
+
+            if (session != _session || session.State != PlaybackState.Resolving) return;
+
+            bool ok = res != null && Bool(res, "ok");
+            string url = res == null ? null : Str(res, "url");
+            if (!ok || string.IsNullOrEmpty(url))
+            {
+                session.State = PlaybackState.Failed;
+                string failErr = err ?? (res == null ? null : Str(res, "error")) ?? "取不到地址";
+                Log.Write("music: resolve failed " + (Str(session.Track, "source") ?? "?")
+                          + ":" + (Str(session.Track, "id") ?? "?") + " -> " + failErr);
+                SendMusicState();
+                Toast("取不到地址：" + failErr, "warn");
                 return;
             }
 
-            ResolveViaLxOrSwitch(core, track, index, source, id, attempt, gen, null);
-        }
+            Dictionary<string, object> origTrack = session.Track ?? new Dictionary<string, object>();
+            Dictionary<string, object> resolvedTrack = MapOf(res, "resolvedTrack");
+            bool switched = Bool(res, "switched");
+            string switchFrom = Str(res, "switchFrom") ?? "";
+            bool isTrial = Bool(res, "trial");
+            string resolvedBy = Str(res, "resolvedBy") ?? "lx";
 
-        private void ResolveViaLxOrSwitch(CoreSidecar core, Dictionary<string, object> track, int index,
-            string source, string id, int attempt, int gen, string trialUrl)
-        {
-            core.ResolveLx(source, id, "320k", delegate(string url, string error)
+            Dictionary<string, object> finalTrack = CloneTrack(origTrack);
+            if (resolvedTrack != null)
             {
-                Dispatcher.BeginInvoke((Action)delegate
+                string rSource = SourcePrefsStore.NormalizeSource(Str(resolvedTrack, "source"));
+                string rId = (Str(resolvedTrack, "id") ?? "").Trim();
+                if (rSource.Length > 0) finalTrack["source"] = rSource;
+                if (rId.Length > 0)
                 {
-                    if (gen != _playGen) return;
-                    if (error != null || string.IsNullOrEmpty(url))
+                    finalTrack["id"] = rId;
+                    finalTrack["songmid"] = rId;
+                    finalTrack["hash"] = rId;
+                }
+                string rMediaMid = (Str(resolvedTrack, "mediaMid") ?? "").Trim();
+                if (rMediaMid.Length > 0) finalTrack["mediaMid"] = rMediaMid;
+                double rDur = Num(resolvedTrack, "durationMs");
+                if (rDur > 0) finalTrack["durationMs"] = rDur;
+                string rAlbum = Str(resolvedTrack, "album") ?? "";
+                if (rAlbum.Length > 0 && string.IsNullOrEmpty(Str(finalTrack, "album")))
+                    finalTrack["album"] = rAlbum;
+                if (string.IsNullOrEmpty(Str(finalTrack, "name")))
+                    finalTrack["name"] = Str(resolvedTrack, "name") ?? rId;
+                if (string.IsNullOrEmpty(Str(finalTrack, "singer")))
+                {
+                    string rSinger = Str(resolvedTrack, "singer") ?? "";
+                    if (rSinger.Length > 0)
                     {
-                        Log.Write("music: panel play " + source + ":" + id + " lx failed: " + (error ?? "空"));
-                        Action onAllFailed = null;
-                        if (!string.IsNullOrEmpty(trialUrl))
-                        {
-                            onAllFailed = delegate
-                            {
-                                if (gen != _playGen) return;
-                                FinishOpenTrack(track, source, id, trialUrl, true, source + "_account_trial");
-                            };
-                        }
-                        if (!TrySwitchSource(track, index, source, error ?? "取址失败", attempt, gen, onAllFailed))
-                        {
-                            if (onAllFailed != null) onAllFailed();
-                            else Toast("取不到地址：" + (error ?? "取址失败"), "warn");
-                        }
-                        return;
+                        finalTrack["singer"] = rSinger;
+                        if (!finalTrack.ContainsKey("origSinger")) finalTrack["origSinger"] = "";
                     }
-                    Log.Write("music: lx " + source + ":" + id + " -> " + url);
-                    FinishOpenTrack(track, source, id, url, false, "lx");
-                });
-            }, track);
-        }
-
-        private void FinishOpenTrack(Dictionary<string, object> track, string source, string id,
-            string url, bool isTrial, string resolvedBy)
-        {
-            if (track != null)
-            {
-                track["trial"] = isTrial;
-                track["resolvedBy"] = resolvedBy ?? "lx";
-            }
-            if (track != null && !isTrial && !string.IsNullOrEmpty(source) && source != "file" && !string.IsNullOrEmpty(id))
-            {
-                bool fromPref = Bool(track, "fromPreferred");
-                bool isSwitched = track.ContainsKey("switchFrom");
-                bool shouldRemember = Bool(track, "rememberSource") || (isSwitched && !fromPref);
-                if (shouldRemember || (fromPref && !isSwitched))
-                {
-                    SourcePrefs().Remember(track, source, id, Str(track, "mediaMid") ?? "", Num(track, "durationMs"));
                 }
             }
+            if (switched)
+            {
+                string origSrc = Str(origTrack, "origSource") ?? SourcePrefsStore.NormalizeSource(Str(origTrack, "source"));
+                string origId = Str(origTrack, "origId") ?? (Str(origTrack, "id") ?? "").Trim();
+                if (string.IsNullOrEmpty(switchFrom)) switchFrom = SourcePrefsStore.NormalizeSource(Str(origTrack, "source"));
+                finalTrack["switchFrom"] = switchFrom;
+                finalTrack["origSource"] = origSrc;
+                finalTrack["origId"] = origId;
+                finalTrack["prevSource"] = SourcePrefsStore.NormalizeSource(Str(origTrack, "source"));
+                finalTrack["prevId"] = (Str(origTrack, "id") ?? "").Trim();
+            }
+            finalTrack["trial"] = isTrial;
+            finalTrack["resolvedBy"] = resolvedBy;
+
+            string finalSource = SourcePrefsStore.NormalizeSource(Str(finalTrack, "source"));
+            string finalId = (Str(finalTrack, "id") ?? "").Trim();
+
+            _now = finalTrack;
+            session.Track = finalTrack;
+            session.CurrentUrl = url;
+            session.State = PlaybackState.Opening;
+
+            Log.Write("music: resolved " + finalSource + ":" + finalId + " via " + resolvedBy
+                      + (switched ? " (switched from " + switchFrom + ")" : "")
+                      + (isTrial ? " [trial]" : "") + " -> " + url);
+
+            SyncLyricLibrary(finalTrack);
             _engine.Music.Open(url, true);
+            if (session != _session || session.State == PlaybackState.Failed || session.State == PlaybackState.Cancelled)
+                return;
+
             // M22: the sidecar analyses the original remote url through its own proxy.
-            _engine.Audio.Request(SongKey.TrackKey(source, id), url, Num(track, "durationMs"));
+            _engine.Audio.Request(SongKey.TrackKey(finalSource, finalId), url, Num(finalTrack, "durationMs"));
             SendMusicState();
 
-            // The desktop's lyric layer follows whatever the panel plays.
-            // 桌面歌词关着也照取：面板的「正在播放」页要显示，桌面那层由 ResolveLyrics 里决定推不推。
-            ResolveLyrics(source, id);
+            // 最终曲目确定后取一次歌词（面板「正在播放」页也要显示，桌面那层由 ResolveLyrics 决定推不推）。
+            ResolveLyrics(finalSource, finalId);
+
+            if (switched) Toast("换了个源：" + switchFrom + " 取不到，改用 " + finalSource, "info");
             if (isTrial) Toast("当前歌曲仅支持 30s 试听（无完整版权/备用音源）", "warn");
         }
 
-        /// <summary>
-        /// 这个源取不到地址时，按「歌名 + 歌手」在别的平台找一份来放 —— 用户看到的就是
-        /// 「换源播放」。LX 的星海后端对 QQ 被上游人机验证挡住的时候，它自己也是这么干的
-        /// （见 PLAN.md 的 M14 一节），所以我们照做。一个平台只试一次，最多两轮。
-        /// </summary>
-        private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
-                                     string failed, int attempt, int gen)
+        private void OnMusicMediaOpened(string target)
         {
-            return TrySwitchSource(track, index, failedSource, failed, attempt, gen, null);
+            if (_session == null || _session.State != PlaybackState.Opening) return;
+            if (!string.Equals(_session.CurrentUrl, target, StringComparison.OrdinalIgnoreCase)) return;
+            if (_session.PreferenceRemembered) return;
+
+            _session.State = PlaybackState.Playing;
+            _session.PreferenceRemembered = true;
+
+            Dictionary<string, object> track = _session.Track;
+            if (track != null)
+            {
+                string source = SourcePrefsStore.NormalizeSource(Str(track, "source"));
+                string id = (Str(track, "id") ?? "").Trim();
+                bool isTrial = Bool(track, "trial");
+                if (!isTrial && !string.IsNullOrEmpty(source) && source != "file" && !string.IsNullOrEmpty(id))
+                {
+                    bool fromPref = Bool(track, "fromPreferred");
+                    bool isSwitched = track.ContainsKey("switchFrom");
+                    bool shouldRemember = Bool(track, "rememberSource") || (isSwitched && !fromPref);
+                    if (shouldRemember || (fromPref && !isSwitched))
+                    {
+                        SourcePrefs().Remember(track, source, id, Str(track, "mediaMid") ?? "", Num(track, "durationMs"));
+                    }
+                }
+            }
+            SendMusicState();
         }
 
-        private bool TrySwitchSource(Dictionary<string, object> track, int index, string failedSource,
-                                     string failed, int attempt, int gen, Action onAllFailed)
+        private void OnMusicMediaFailed(string target, string error, bool fallbackExhausted)
         {
-            if (gen != _playGen) return false;
-            if (!_engine.Config.GetBool("auto_switch_source", true)) return false;
-            if (attempt >= 2) return false;
+            if (_session == null || _session.State == PlaybackState.Cancelled) return;
+            if (!string.Equals(_session.CurrentUrl, target, StringComparison.OrdinalIgnoreCase)) return;
 
-            string name = Str(track, "name") ?? "";
-            string singer = Str(track, "singer") ?? "";
-            if (name.Length == 0) return false;
+            if (!string.IsNullOrEmpty(target))
+                _session.ExcludeUrls.Add(target);
+
             CoreSidecar core = _engine.Core;
-            if (core == null) return false;
-
-            List<string> order = new List<string>();
-            if (MusicAccountEnabled() && _musicAccounts != null)
+            if (fallbackExhausted && core != null && _session.CanRetryOnMediaFail())
             {
-                if (_musicAccounts.Has("wy")) order.Add("wy");
-                if (_musicAccounts.Has("tx")) order.Add("tx");
-            }
-            string[] allSources = new string[] { "wy", "kw", "kg", "tx" };
-            for (int i = 0; i < allSources.Length; i++)
-            {
-                if (!order.Contains(allSources[i])) order.Add(allSources[i]);
+                _session.RetryCount++;
+                _session.CurrentUrl = null;
+                _session.State = PlaybackState.Resolving;
+                Log.Write("music: media failed (" + (error ?? "?") + "), retrying resolve #" + _session.RetryCount);
+                SendMusicState();
+                StartResolveSession(core, _session);
+                return;
             }
 
-            HashSet<string> triedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!string.IsNullOrEmpty(failedSource)) triedSet.Add(failedSource);
-            if (attempt > 0)
-            {
-                string origSrc = Str(track, "origSource") ?? "";
-                if (origSrc.Length > 0) triedSet.Add(origSrc);
-                string switchFrom = Str(track, "switchFrom") ?? "";
-                if (switchFrom.Length > 0) triedSet.Add(switchFrom);
-            }
-            string prevTried = Str(track, "triedSources") ?? "";
-            if (prevTried.Length > 0)
-            {
-                string[] parts = prevTried.Split(',');
-                for (int i = 0; i < parts.Length; i++)
-                {
-                    string part = parts[i].Trim();
-                    if (part.Length > 0) triedSet.Add(part);
-                }
-            }
-
-            string candidate = null;
-            for (int i = 0; i < order.Count; i++)
-            {
-                if (!triedSet.Contains(order[i]))
-                {
-                    candidate = order[i];
-                    break;
-                }
-            }
-            if (candidate == null) return false;
-
-            triedSet.Add(candidate);
-            string nextTriedJoined = string.Join(",", triedSet);
-
-            string query = (name + " " + singer).Trim();
-            Log.Write("music: switch source " + failedSource + " -> try " + candidate + " for \"" + query + "\"");
-            core.Search(candidate, query, 5, delegate(List<Dictionary<string, object>> hits, string error)
-            {
-                Dispatcher.BeginInvoke((Action)delegate
-                {
-                    if (gen != _playGen) return;
-                    Dictionary<string, object> hit = SameSong(hits, name, singer);
-                    if (hit == null && hits != null && hits.Count > 0)
-                        Log.Write("music: switch source " + failedSource + " -> " + candidate
-                                  + " skipped: 没有同一首歌（第一个是 \"" + (Str(hits[0], "name") ?? "?")
-                                  + "\", 要的是 \"" + name + "\"）");
-                    if (hit != null)
-                    {
-                        Dictionary<string, object> merged = new Dictionary<string, object>();
-                        // 名字、歌手还用原来那首的，地址换成找到的这一份。
-                        merged["source"] = Str(hit, "source") ?? candidate;
-                        merged["id"] = Str(hit, "id") ?? "";
-                        merged["songmid"] = Str(hit, "id") ?? "";
-                        merged["hash"] = Str(hit, "id") ?? "";
-                        string hitMediaMid = Str(hit, "mediaMid") ?? "";
-                        if (hitMediaMid.Length > 0) merged["mediaMid"] = hitMediaMid;
-                        merged["name"] = name;
-                        merged["singer"] = singer.Length > 0 ? singer : (Str(hit, "singer") ?? "");
-                        if (singer.Length == 0) merged["origSinger"] = "";
-                        merged["album"] = Str(hit, "album") ?? "";
-                        merged["durationMs"] = Num(hit, "durationMs");
-                        merged["switchFrom"] = failedSource;
-                        merged["origSource"] = Str(track, "origSource") ?? failedSource;
-                        merged["origId"] = Str(track, "origId") ?? (Str(track, "id") ?? "");
-                        merged["triedSources"] = nextTriedJoined;
-                        if (track != null && Bool(track, "fromPreferred")) merged["fromPreferred"] = true;
-                        Log.Write("music: switch source " + failedSource + " -> " + merged["source"] + ":"
-                                  + merged["id"] + " (\"" + Str(hit, "name") + "\")");
-                        Toast("换了个源：" + failedSource + " 取不到，改用 " + merged["source"], "info");
-                        PlayTrack(merged, index, attempt + 1);
-                        return;
-                    }
-                    if (attempt + 1 >= 2)
-                    {
-                        if (onAllFailed != null) onAllFailed();
-                        else Toast("取不到地址：" + failed, "warn");
-                        return;
-                    }
-                    Dictionary<string, object> nextTrack = new Dictionary<string, object>(track);
-                    nextTrack["triedSources"] = nextTriedJoined;
-                    if (!TrySwitchSource(nextTrack, index, failedSource, failed, attempt + 1, gen, onAllFailed))
-                    {
-                        if (onAllFailed != null) onAllFailed();
-                        else Toast("取不到地址：" + failed, "warn");
-                    }
-                });
-            });
-            return true;
+            _session.State = PlaybackState.Failed;
+            SendMusicState();
+            Toast("播放失败：" + (string.IsNullOrEmpty(error) ? "音频流不可用" : error), "warn");
         }
 
         /// <summary>
@@ -942,6 +906,17 @@ namespace PenguinWall
             payload["queueLabel"] = _queueLabel ?? "";
             payload["index"] = _queueIndex;
             payload["core"] = _engine.Core != null;
+            bool resolving = _session != null && _session.State == PlaybackState.Resolving;
+            string resolveStatus = "";
+            if (_session != null)
+            {
+                if (_session.State == PlaybackState.Resolving)
+                    resolveStatus = _session.RetryCount > 0 ? "链接不可用，正在尝试备用音源…" : "正在解析播放地址…";
+                else if (_session.State == PlaybackState.Opening)
+                    resolveStatus = "正在打开音频流…";
+            }
+            payload["resolving"] = resolving;
+            payload["resolveStatus"] = resolveStatus;
             if (Math.Abs(music.SpeedRatio - 1.0) > 0.001) payload["speed"] = Math.Round(music.SpeedRatio, 3);
             return payload;
         }

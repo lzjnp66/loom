@@ -1,35 +1,30 @@
 /* LX Music 音源：直接读我们自己文件夹里的用户 API 脚本，用起来。
  *
- * 不抄 LX 的界面，也不重做它的平台逻辑：LX 把「歌名/ID → 播放地址」这一步交给用户 API 脚本，
- * 这里做的事就是——把 <exe>\lx\*.js（面板里添加/停用的那些）拉起来，跑在独立进程里，替它把
- * 网络请求转出去，然后把 script 返回的地址交给我们自己的播放器。LX 客户端自己那份
- * %APPDATA%\lx-music-desktop\LxDatas\user_api.json 不再读。
- *
  * 一个脚本 = 一个进程 = 一个 vm 上下文（core/lx-host.mjs）。脚本要的每个请求都回到这里，
- * 只放行它自己写死的域名 + 回环地址；超时就杀掉重启。
+ * 执行 SSRF 防护 + 源码显式回环白名单校验，经由 net-transport（Keep-Alive、代理、DoH、解压）发出；
+ * 支持多脚本按健康状态排序、顺序回退、60s 冷却熔断与 AbortSignal 单次请求取消。
  */
 
 import { fork } from 'node:child_process';
 import fs from 'node:fs';
-import http from 'node:http';
-import https from 'node:https';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { isLoopbackHost, normalizeHostname, requestTransport } from './net-transport.mjs';
 
 const MaxBody = 8 * 1024 * 1024;
 const InitTimeoutMs = 12000;
-const AskTimeoutMs = 25000;
+const AskTimeoutMs = 10000;
+const CooldownMs = 60000;
 
-export function createLx({ folder, log, lookup }) {
-  const scripts = [];        // { name, version, sources, child, allowed, restarts }
-  // Copies of the scripts live under <folder>\.cache: readdirSync skips subfolders, so they never
-  // get loaded twice, and the kernel never sees a .js it did not put there itself.
+export function createLx({ folder, log = () => {}, lookup = null } = {}) {
+  const scripts = [];
   const looseFolder = folder || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'lx');
   const cacheFolder = path.join(looseFolder, '.cache');
+  const readyWaiters = new Set();
   let started = false;
 
-  return { start, stop, sources, ask };
+  return { start, stop, sources, supports, waitReady, ask, candidates, askScript, reportOutcome };
 
   /** Loads every script LX knows about plus loose *.js dropped in `folder`. */
   function start() {
@@ -40,18 +35,30 @@ export function createLx({ folder, log, lookup }) {
     const entries = loadScripts(looseFolder, log);
     if (entries.length === 0) {
       log('lx: no scripts in ' + looseFolder + ' - 面板「设置 → 音乐 → 音源脚本」里添加一个');
+      notifyReadyWaiters();
       return;
     }
 
     for (const entry of entries) {
       const state = {
         name: entry.name,
+        fileBase: entry.fileBase,
         version: entry.version,
+        description: entry.description,
+        author: entry.author,
+        homepage: entry.homepage,
         text: entry.text,
         sources: null,
         child: null,
         allowed: hostsIn(entry.text),
         restarts: 0,
+        pending: new Map(),
+        consecutiveFails: 0,
+        cooldownUntil: 0,
+        lastError: '',
+        lastStatusCode: 0,
+        lastFailAt: 0,
+        lastSuccessAt: 0,
       };
       scripts.push(state);
       spawn(state);
@@ -63,54 +70,234 @@ export function createLx({ folder, log, lookup }) {
       if (state.child) { try { state.child.kill(); } catch { /* already gone */ } }
       state.child = null;
     }
+    notifyReadyWaiters();
   }
 
-  /** Flat view for the panel: which platform each loaded script can resolve. */
+  function notifyReadyWaiters() {
+    for (const check of Array.from(readyWaiters)) {
+      try { check(); } catch { /* ignore */ }
+    }
+  }
+
+  function waitReady(timeoutMs = 5000, { signal = null } = {}) {
+    if (signal && signal.aborted) return Promise.resolve(false);
+    if (!started || scripts.length === 0) return Promise.resolve(false);
+    if (scripts.some((s) => s.sources !== null)) return Promise.resolve(true);
+    if (!scripts.some((s) => !!s.child)) return Promise.resolve(false);
+
+    const ms = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+
+      const finish = (ready) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        readyWaiters.delete(check);
+        if (signal) {
+          try { signal.removeEventListener('abort', onAbort); } catch { /* ignore */ }
+        }
+        resolve(!!ready);
+      };
+
+      const check = () => {
+        if (scripts.some((s) => s.sources !== null)) { finish(true); return; }
+        if (!scripts.some((s) => !!s.child)) { finish(false); return; }
+      };
+
+      const onAbort = () => finish(false);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      readyWaiters.add(check);
+      timer = setTimeout(() => finish(scripts.some((s) => s.sources !== null)), ms);
+      check();
+    });
+  }
+
+  function scriptSupports(state, source, action) {
+    if (!state || !state.sources) return false;
+    const entry = state.sources[source];
+    if (!entry) return false;
+    if (!action) return true;
+    const actions = Array.isArray(entry) ? entry : (Array.isArray(entry.actions) ? entry.actions : null);
+    if (!actions) return true;
+    return actions.includes(action);
+  }
+
+  function supports(source, action) {
+    if (!source) return false;
+    return scripts.some((state) => scriptSupports(state, source, action));
+  }
+
+  function candidates(source, action) {
+    const now = Date.now();
+    const matched = [];
+    for (let i = 0; i < scripts.length; i++) {
+      const state = scripts[i];
+      if (!scriptSupports(state, source, action)) continue;
+      matched.push({ state, index: i });
+    }
+    const healthy = [];
+    const cooling = [];
+    for (const item of matched) {
+      if ((item.state.cooldownUntil || 0) <= now) healthy.push(item);
+      else cooling.push(item);
+    }
+    cooling.sort((a, b) => (a.state.cooldownUntil - b.state.cooldownUntil) || (a.index - b.index));
+    return healthy.concat(cooling).map((item) => item.state.name);
+  }
+
+  function reportOutcome(scriptName, ok, meta = {}) {
+    const state = scripts.find((s) => s.name === scriptName);
+    if (!state) return;
+    if (ok) {
+      state.consecutiveFails = 0;
+      state.cooldownUntil = 0;
+      state.lastError = '';
+      state.lastStatusCode = meta && meta.statusCode ? Number(meta.statusCode) : 0;
+      state.lastSuccessAt = Date.now();
+    } else {
+      state.consecutiveFails = (state.consecutiveFails || 0) + 1;
+      state.lastError = String((meta && (meta.error || meta.message)) || '');
+      state.lastStatusCode = meta && meta.statusCode ? Number(meta.statusCode) : 0;
+      state.lastFailAt = Date.now();
+      state.cooldownUntil = Date.now() + CooldownMs;
+    }
+  }
+
+  /** Flat view for the panel: which platform each loaded script can resolve, plus health status. */
   function sources() {
+    const now = Date.now();
     const out = [];
     for (const state of scripts) {
       out.push({
         name: state.name,
         version: state.version,
+        description: state.description || '',
+        author: state.author || '',
+        homepage: state.homepage || '',
         alive: !!state.child,
         sources: state.sources || {},
+        healthy: (state.cooldownUntil || 0) <= now,
+        cooldownUntil: state.cooldownUntil || 0,
+        consecutiveFails: state.consecutiveFails || 0,
+        lastError: state.lastError || '',
+        lastStatusCode: state.lastStatusCode || 0,
       });
     }
     return out;
   }
 
-  /** Asks whichever script provides `source` for one of its actions. */
-  function ask(source, action, info) {
-    if (scripts.length === 0) {
-      const error = new Error('未安装音源脚本');
-      error.pending = false;
-      error.noScripts = true;
-      return Promise.reject(error);
-    }
-    const state = scripts.find((item) => item.sources && item.sources[source]);
+  function askScript(scriptName, source, action, info, { signal = null } = {}) {
+    if (signal && signal.aborted) return Promise.reject(makeAbortError());
+
+    const state = scripts.find((item) => item.name === scriptName);
     if (!state) {
-      const starting = scripts.some((item) => !item.sources && item.child);
-      if (starting) return Promise.reject(pending('没有能处理 ' + source + ' 的音源脚本'));
-      return Promise.reject(new Error('没有能处理 ' + source + ' 的音源脚本'));
+      return Promise.reject(new Error('找不到音源脚本：' + scriptName));
     }
     if (!state.child) {
-      spawn(state);   // it died earlier: give it one more go
+      spawn(state);
       return Promise.reject(pending(state.name + ' 正在重启，请稍后再试'));
     }
 
     const id = ++askSeq;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      let timer = null;
+
+      const detachAbort = () => {
+        if (signal) {
+          try { signal.removeEventListener('abort', onAbort); } catch { /* ignore */ }
+        }
+      };
+
+      const finishResolve = (val) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        detachAbort();
+        resolve(val);
+      };
+
+      const finishReject = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        detachAbort();
+        reject(err);
+      };
+
+      const onAbort = () => {
+        state.pending.delete(id);
+        finishReject(makeAbortError());
+      };
+
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      timer = setTimeout(() => {
         state.pending.delete(id);
         log('lx: ' + state.name + ' timed out on ' + action + '/' + source + ', killing it');
-        try { state.child.kill(); } catch { /* gone */ }
+        try { if (state.child) state.child.kill(); } catch { /* gone */ }
         state.child = null;
-        reject(new Error('音源脚本超时（' + Math.round(AskTimeoutMs / 1000) + ' 秒）'));
+        reportOutcome(state.name, false, { error: 'timeout' });
+        finishReject(new Error('音源脚本超时（' + Math.round(AskTimeoutMs / 1000) + ' 秒）'));
       }, AskTimeoutMs);
 
-      state.pending.set(id, { resolve, reject, timer });
-      state.child.send({ type: 'ask', id, payload: { source, action, info } });
+      state.pending.set(id, { resolve: finishResolve, reject: finishReject, timer });
+      try {
+        state.child.send({ type: 'ask', id, payload: { source, action, info } });
+      } catch (err) {
+        state.pending.delete(id);
+        finishReject(err instanceof Error ? err : new Error(String(err)));
+      }
     });
+  }
+
+  /** Asks scripts providing `source` & `action` with automatic sequential fallback across candidates. */
+  async function ask(source, action, info, options = {}) {
+    const { signal = null, excludeScripts = null } = options || {};
+    if (signal && signal.aborted) throw makeAbortError();
+
+    if (scripts.length === 0) {
+      const error = new Error('未安装音源脚本');
+      error.pending = false;
+      error.noScripts = true;
+      throw error;
+    }
+
+    let list = candidates(source, action);
+    if (excludeScripts) {
+      const excluded = excludeScripts instanceof Set
+        ? excludeScripts
+        : new Set(Array.isArray(excludeScripts) ? excludeScripts : []);
+      list = list.filter((name) => !excluded.has(name));
+    }
+
+    if (list.length === 0) {
+      const starting = scripts.some((item) => !item.sources && item.child);
+      if (starting) throw pending('没有能处理 ' + source + ' 的音源脚本');
+      throw new Error('没有能处理 ' + source + ' 的音源脚本');
+    }
+
+    let lastError = null;
+    for (const scriptName of list) {
+      if (signal && signal.aborted) throw makeAbortError();
+      try {
+        const value = await askScript(scriptName, source, action, info, { signal });
+        reportOutcome(scriptName, true);
+        return value;
+      } catch (err) {
+        if ((signal && signal.aborted) || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'))) {
+          throw err;
+        }
+        if (!(err && err.pending)) {
+          reportOutcome(scriptName, false, { error: err && err.message ? err.message : String(err) });
+        }
+        lastError = err;
+      }
+    }
+    throw lastError || new Error('没有能处理 ' + source + ' 的音源脚本');
   }
 
   // ---------------------------------------------------------------- one script
@@ -123,6 +310,7 @@ export function createLx({ folder, log, lookup }) {
       child = fork(path.join(scriptFolder(), 'lx-host.mjs'), [writeCache(state, cacheFolder)], { silent: true });
     } catch (error) {
       log('lx: cannot start ' + state.name + ': ' + ((error && error.message) || error));
+      notifyReadyWaiters();
       return;
     }
     state.child = child;
@@ -132,14 +320,17 @@ export function createLx({ folder, log, lookup }) {
 
     child.on('message', (message) => handleMessage(state, message));
     child.on('exit', (code) => {
-      for (const [, pending] of state.pending) { clearTimeout(pending.timer); pending.reject(new Error(state.name + ' 已退出')); }
+      for (const [, pendingReq] of state.pending) {
+        clearTimeout(pendingReq.timer);
+        pendingReq.reject(new Error(state.name + ' 已退出'));
+      }
       state.pending.clear();
       state.child = null;
       state.sources = null;
       if (code !== 0 && state.restarts < 3) log('lx: ' + state.name + ' exited (code=' + code + ')');
+      notifyReadyWaiters();
     });
 
-    // inited arrives synchronously from the script's startup; wait for it before answering questions.
     state.ready = (async () => {
       const deadline = Date.now() + InitTimeoutMs;
       while (Date.now() < deadline) {
@@ -161,6 +352,7 @@ export function createLx({ folder, log, lookup }) {
       const names = Object.keys(state.sources);
       log('lx: ' + state.name + (state.version ? ' ' + state.version : '') + ' ready, sources='
           + (names.length ? names.join(',') : 'none') + (payload.status === false ? ' (status=false)' : ''));
+      notifyReadyWaiters();
       return;
     }
 
@@ -181,12 +373,12 @@ export function createLx({ folder, log, lookup }) {
     }
 
     if (message.type === 'result' || message.type === 'error') {
-      const pending = state.pending.get(message.id);
-      if (!pending) return;
+      const pendingReq = state.pending.get(message.id);
+      if (!pendingReq) return;
       state.pending.delete(message.id);
-      clearTimeout(pending.timer);
-      if (message.type === 'result') pending.resolve(message.value);
-      else pending.reject(new Error(message.message || 'script error'));
+      clearTimeout(pendingReq.timer);
+      if (message.type === 'result') pendingReq.resolve(message.value);
+      else pendingReq.reject(new Error(message.message || 'script error'));
       return;
     }
 
@@ -209,24 +401,76 @@ export function createLx({ folder, log, lookup }) {
     catch { return reply({ err: 'bad url' }); }
 
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return reply({ err: 'only http(s)' });
-    if (!allowed(state, url)) {
+
+    const normHost = normalizeHostname(url.hostname);
+    const isLoopback = isLoopbackHost(normHost);
+    const allowLoopback = isLoopback && state.allowed.has(normHost);
+    if (isLoopback ? !allowLoopback : !state.allowed.has(normHost)) {
       log('lx: ' + state.name + ' tried a blocked host: ' + url.host);
       return reply({ err: 'host not allowed: ' + url.host });
     }
 
-    request(url, message.options || {}, 3, lookup).then(
-      (result) => reply({ statusCode: result.statusCode, headers: result.headers, body: result.body }),
-      (error) => reply({ err: String((error && error.message) || error) }));
-  }
+    const rawOpts = message.options || {};
+    let reqBody = rawOpts.body === undefined ? null : rawOpts.body;
+    if (reqBody && typeof reqBody === 'object' && reqBody.type === 'Buffer' && Array.isArray(reqBody.data)) {
+      reqBody = Buffer.from(reqBody.data);
+    }
 
-  function allowed(state, url) {
-    const host = url.hostname.toLowerCase();
-    if (host === '127.0.0.1' || host === 'localhost' || host === '::1') return true;
-    return state.allowed.has(host);
+    const hasFollowMax = rawOpts.follow_max !== undefined && rawOpts.follow_max !== null
+      && Number.isFinite(Number(rawOpts.follow_max));
+    const maxRedirects = hasFollowMax ? Math.max(0, Math.floor(Number(rawOpts.follow_max))) : 3;
+    const followRedirect = maxRedirects > 0;
+    const timeoutMs = Math.min(Math.max(Number(rawOpts.timeout) || 10000, 100), 20000);
+
+    requestTransport(url.toString(), {
+      method: rawOpts.method || 'GET',
+      headers: rawOpts.headers || {},
+      body: reqBody,
+      timeoutMs,
+      lookup,
+      followRedirect,
+      maxRedirects,
+      maxBytes: MaxBody,
+      binary: !!rawOpts.binary,
+      decompress: true,
+      ssrfProtect: true,
+      allowLoopback,
+    }).then(
+      (result) => {
+        if (rawOpts.binary) {
+          reply({
+            statusCode: result.statusCode,
+            statusMessage: result.statusMessage || '',
+            headers: result.headers,
+            body: result.rawBuffer,
+            raw: result.rawBuffer,
+          });
+        } else {
+          const text = typeof result.body === 'string'
+            ? result.body
+            : result.rawBuffer.toString('utf8');
+          reply({
+            statusCode: result.statusCode,
+            statusMessage: result.statusMessage || '',
+            headers: result.headers,
+            body: parseBody(text),
+            raw: text,
+          });
+        }
+      },
+      (error) => reply({ err: String((error && error.message) || error) }),
+    );
   }
 }
 
 let askSeq = 0;
+
+function makeAbortError(message = 'The operation was aborted') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  return err;
+}
 
 /** "Not yet" rather than "never": the kernel retries these while a script is still starting. */
 function pending(message) {
@@ -243,20 +487,41 @@ function scriptFolder() {
 
 function writeCache(state, cacheFolder) {
   fs.mkdirSync(cacheFolder, { recursive: true });
-  const safe = state.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40);
+  const base = state.fileBase || state.name;
+  const safe = base.replace(/[^\w\u4e00-\u9fa5-]+/g, '_').slice(0, 40);
   const file = path.join(cacheFolder, safe + '.js');
   fs.writeFileSync(file, state.text, 'utf8');
   return file;
+}
+
+function parseScriptMeta(raw) {
+  const meta = { name: '', description: '', version: '', author: '', homepage: '' };
+  const head = String(raw || '').split(/\r?\n/).slice(0, 80).join('\n');
+  for (const match of head.matchAll(/^\s*(?:\/\*\*?|\*|\/\/)\s*@(name|description|version|author|homepage)\b[:\s]*(.*)$/gmi)) {
+    const key = match[1].toLowerCase();
+    const val = String(match[2] || '').replace(/\*\/\s*$/, '').trim();
+    if (!meta[key] && val) meta[key] = val;
+  }
+  return meta;
 }
 
 function loadScripts(folder, log) {
   const entries = [];
   const seen = new Set();   // the same script twice would mean two processes doing one job
 
-  const add = (name, version, text) => {
+  const add = (fileBase, text) => {
     if (!text || seen.has(text)) return;
     seen.add(text);
-    entries.push({ name, version, text });
+    const meta = parseScriptMeta(text);
+    entries.push({
+      name: meta.name || fileBase,
+      fileBase,
+      version: meta.version || '',
+      description: meta.description || '',
+      author: meta.author || '',
+      homepage: meta.homepage || '',
+      text,
+    });
   };
 
   if (folder && fs.existsSync(folder)) {
@@ -264,7 +529,7 @@ function loadScripts(folder, log) {
       if (!/\.js$/i.test(file)) continue;
       try {
         const text = decodeScript(fs.readFileSync(path.join(folder, file), 'utf8'));
-        add(path.basename(file, '.js'), '', text);
+        add(path.basename(file, '.js'), text);
       } catch (error) {
         log('lx: cannot read ' + file + ': ' + ((error && error.message) || error));
       }
@@ -286,53 +551,14 @@ function decodeScript(raw) {
   return null;
 }
 
-/** Every host the script itself names. That is the whole allow-list; nothing is guessed. */
+/** Every host the script itself names (including bracketed IPv6). That is the whole allow-list. */
 function hostsIn(text) {
   const hosts = new Set();
-  for (const match of text.matchAll(/https?:\/\/([a-z0-9][a-z0-9.-]*)/gi)) {
-    hosts.add(match[1].toLowerCase());
+  for (const match of String(text || '').matchAll(/https?:\/\/(\[[0-9a-f:.%]+\]|[a-z0-9][a-z0-9.-]*)/gi)) {
+    const norm = normalizeHostname(match[1]);
+    if (norm) hosts.add(norm);
   }
   return hosts;
-}
-
-function request(url, options, redirects, lookup) {
-  return new Promise((resolve, reject) => {
-    const client = url.protocol === 'https:' ? https : http;
-    const headers = Object.assign({}, options.headers || {});
-    const method = (options.method || 'GET').toUpperCase();
-    const body = options.body === undefined ? null : options.body;
-
-    const settings = { method, headers: Object.assign({ 'accept-encoding': 'identity' }, headers) };
-    if (lookup) settings.lookup = lookup;   // DoH fallback for hosts the local resolver black-holes
-    const req = client.request(url, settings, (res) => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
-        res.resume();
-        let next;
-        try { next = new URL(res.headers.location, url); }
-        catch { reject(new Error('bad redirect')); return; }
-        request(next, options, redirects - 1, lookup).then(resolve, reject);
-        return;
-      }
-
-      const chunks = [];
-      let size = 0;
-      res.on('data', (chunk) => {
-        size += chunk.length;
-        if (size > MaxBody) { res.destroy(new Error('response too large')); return; }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        const text = Buffer.concat(chunks).toString('utf8');
-        resolve({ statusCode: res.statusCode, headers: res.headers, body: parseBody(text) });
-      });
-      res.on('error', reject);
-    });
-
-    req.setTimeout(Math.min(options.timeout || 10000, 20000), () => req.destroy(new Error('timeout')));
-    req.on('error', reject);
-    if (body !== null) req.write(body);
-    req.end();
-  });
 }
 
 /** LX scripts expect resp.body to already be an object when the endpoint speaks JSON. */

@@ -36,10 +36,14 @@
     var position = (music.queue && music.queue.length)
       ? (music.index + 1) + " / " + music.queue.length : "";
     var tags = "";
+    if (music.resolving) tags += '<span class="tagf on">' + esc(music.resolveStatus || "正在解析播放地址…") + "</span>";
     var srcLabel = (track && track.source) ? PW.platformLabel(track.source) : "";
     if (srcLabel) tags += '<span class="tagf">' + esc(srcLabel) + "</span>";
-    if (track && track.resolvedBy === "wy_account") tags += '<span class="tagf">网易云直链</span>';
-    if (track && track.resolvedBy === "tx_account") tags += '<span class="tagf">QQ 音乐直链</span>';
+    var rb = (track && track.resolvedBy) ? String(track.resolvedBy) : "";
+    if (rb === "wy_account" || rb === "wy_account_trial") tags += '<span class="tagf">网易云直链</span>';
+    else if (rb === "tx_account" || rb === "tx_account_trial") tags += '<span class="tagf">QQ 音乐直链</span>';
+    else if (rb.indexOf("lx:") === 0 && rb.length > 3) tags += '<span class="tagf">' + esc("音源 · " + rb.slice(3)) + "</span>";
+    if (track && track.switchFrom) tags += '<span class="tagf">已从 ' + esc(PW.platformLabel(track.switchFrom)) + " 换源</span>";
     if (track && track.trial) tags += '<span class="tagf warn">30s 试听</span>';
     if (music.queueLabel) {
       tags += '<span class="tagf">按「' + esc(music.queueLabel) + "」播放" +

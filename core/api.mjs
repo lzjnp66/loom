@@ -8,7 +8,8 @@
  * lyric pipeline arrive in M5 and M6 as more routes on this same router.
  */
 
-import { parseLyric, mergeTranslation, detectFormat, exportLyric, normalizeManualDoc, normalizeTitleKey, parseLocalLyric } from './lyric.mjs';
+import { exportLyric, normalizeManualDoc, normalizeTitleKey, parseLocalLyric } from './lyric.mjs';
+import { createLyricService } from './lyric-service.mjs';
 import { chartList, loadChart } from './charts.mjs';
 
 const IDLE = {
@@ -20,7 +21,18 @@ const IDLE = {
   updatedAt: 0,
 };
 
-export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true, reader = null, readerEnabled = true, rhythm = null }) {
+export function createApi({ store, token, startedAt, version, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, musicResolver = null, lyricService = null, lyricManualIo = true, lyricKgKrc = true, video = null, videoProxy = null, videoEnabled = true, videoAiAssist = true, reader = null, readerEnabled = true, rhythm = null }) {
+  const resolvedLyricService = lyricService || createLyricService({
+    store,
+    lx,
+    lyricApi,
+    search,
+    qsLyric,
+    qsAuto,
+    lyricManualIo,
+    lyricKgKrc,
+  });
+
   return async function handle(req, res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Headers', 'content-type, x-penguin-token');
@@ -133,6 +145,43 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
           return;
         }
 
+        // ---- 统一音乐解析：官方账号 + LX 多脚本 + 探活 + 跨平台换源 ----------------
+        case '/v1/music/resolve': {
+          if (req.method !== 'POST') { send(res, 405, { ok: false, error: '这个路由只收 POST' }); return; }
+          if (!musicResolver) { send(res, 503, { ok: false, error: '统一音乐解析器未启用' }); return; }
+          const body = await readJson(req, 256 * 1024);
+          if (!body || typeof body !== 'object') {
+            send(res, 400, { ok: false, error: '请求体必须是 JSON' });
+            return;
+          }
+          const track = (body.track && typeof body.track === 'object') ? body.track : body;
+          const source = String(track.source || '').trim();
+          const id = String(track.id || track.songmid || track.hash || '').trim();
+          if (!source || !id) {
+            send(res, 400, { ok: false, error: 'track.source 和 track.id 都要给' });
+            return;
+          }
+
+          const ac = new AbortController();
+          const onResClose = () => {
+            if (!res.writableEnded) ac.abort();
+          };
+          if (typeof res.on === 'function') res.on('close', onResClose);
+          try {
+            const result = await musicResolver.resolve(body, { signal: ac.signal });
+            if (ac.signal.aborted || res.writableEnded || res.destroyed) return;
+            send(res, result && result.ok ? 200 : 404, result || { ok: false, error: '解析失败' });
+          } catch (error) {
+            if (ac.signal.aborted || (error && (error.name === 'AbortError' || error.code === 'ABORT_ERR')) || res.writableEnded || res.destroyed) {
+              return;
+            }
+            send(res, 502, { ok: false, error: String((error && error.message) || error) });
+          } finally {
+            if (typeof res.removeListener === 'function') res.removeListener('close', onResClose);
+          }
+          return;
+        }
+
         // ---- 歌词：问音源要一份，解析成页面认识的文档，然后缓存 --------------------
         // /v1/lx/lyric 给的是脚本原样返回的字符串，这个路由给的是能直接画的文档。
         case '/v1/lyric': {
@@ -144,250 +193,18 @@ export function createApi({ store, token, startedAt, version, proxy, fallback, l
             return;
           }
 
-          const key = lyricKeyOf(source, id);
-          const origSource = url.searchParams.get('origSource') || '';
-          const origId = url.searchParams.get('origId') || '';
-          // qs= 是「换源」：不管是关掉汽水、换一首汽水，还是强制重新匹配，都必须重取，
-          // 否则用户点了没反应（缓存里那份还是上次的结果）。
-          const qsParam = url.searchParams.get('qs');   // null | 'auto' | 'off' | 'manual' | id/链接
-          const fromDefault = url.searchParams.get('fromDefault') === '1';
-
-          // 独立表 lyric_manual 优先：普通播放、refresh=1、全局默认覆盖(fromDefault=1)、
-          // 或显式选 manual 时均直接返回手工版，且绝不触发远端抓取或覆盖。
-          const manualDoc = lyricManualIo ? readManual(store, key) : null;
-          if (manualDoc && (qsParam === null || qsParam === 'manual' || fromDefault)) {
-            if (manualDoc.source) {
-              manualDoc.source.wordSync = 'manual';
-              manualDoc.source.wordByWord = true;
-            }
-            send(res, 200, { ok: true, doc: manualDoc, cached: true, manual: true, from: 'manual' });
-            return;
-          }
-          if (qsParam === 'manual') {
-            send(res, 404, { ok: false, error: '这首歌还没有手工歌词' });
-            return;
-          }
-          if (source === 'file') {
-            send(res, 200, { ok: true, doc: null, reason: '本地文件暂无手工歌词' });
-            return;
-          }
-          if (!lx && !lyricApi) { send(res, 503, { ok: false, error: 'lx 音源未启用' }); return; }
-
-          let cached = null;
-          if (!url.searchParams.get('refresh') && qsParam === null) {
-            cached = store.getLyric(key);
-            // 同表兜底守卫：若既有 lyric 表里直接存着 wordSync='manual'，免疫一切过期判旧。
-            const isManualCached = !!(cached && cached.source && cached.source.wordSync === 'manual');
-            if (isManualCached) {
-              if (cached.source.wordByWord !== true) {
-                cached.source.wordByWord = true;
-                store.putLyric(key, cached);
-              }
-              send(res, 200, { ok: true, doc: cached, cached: true, manual: true, from: 'manual' });
-              return;
-            }
-            // 老缓存是按行级 LRC 生成的（`source.wordSync` 缺失）。这一次重新问平台，拿到逐字就
-            // 换掉；问完打上 wordSync 标记，之后不再重复问——不再问是重点，否则每首歌每次播放
-            // 都去多打一次接口，而那 11/14 没有逐字的歌永远问不到，就成了无限重试。
-            // 汽水那条是可选增强：没有逐字的歌过一段时间再问一次，问不到就记住 7 天别再烦。
-            const qsRetry = qsLyric && cached && cached.source && cached.source.wordSync === 'lrc-only'
-              && !(cached.source.qsMiss && Date.now() - cached.source.qsMiss < 7 * 24 * 3600 * 1000);
-            // 优先级规则改过（2026-11-26）。旧文档里可能混着按错误规则生成的汽水分布
-            // （《私奔》就是：13/27 行用汽水、其余 yrc），打上版本号再重取一次，
-            // 之后不再重复问。
-            const staleVersion = cached && cached.source && cached.source.qsVersion !== 3;
-            const kgRetry = source === 'kg' && lyricKgKrc && cached && cached.source
-              && cached.source.wordSync === 'lrc-only' && !cached.source.kgKrcChecked;
-            const stale = cached && (!(cached.source && cached.source.wordSync) || qsRetry || staleVersion || kgRetry);
-            if (cached && !stale) {
-              if (cached.source && cached.source.wordSync === 'qs' && cached.source.wordByWord !== true) {
-                cached.source.wordByWord = true;
-                store.putLyric(key, cached);
-              }
-              send(res, 200, { ok: true, doc: cached, cached: true });
-              return;
-            }
-          }
-
-          let raw = null;
-          let askError = null;
-          const hasLxScripts = !!(lx && (typeof lx.sources !== 'function' || lx.sources().length > 0));
-          if (hasLxScripts) {
-            try {
-              raw = await lx.ask(source, 'lyric', { musicInfo });
-            } catch (error) {
-              // 为了逐字去重问一次，问失败不该把已经有的词弄丢 —— 有旧的就用旧的。
-              if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
-              if (error && error.pending) {
-                send(res, 404, {
-                  ok: false,
-                  pending: true,
-                  error: String(error.message || error),
-                });
-                return;
-              }
-              if (!lyricApi) {
-                send(res, 502, {
-                  ok: false,
-                  pending: false,
-                  error: String((error && error.message) || error),
-                });
-                return;
-              }
-              askError = error;
-            }
-          }
-
-          // Scripts answer with { lyric, tlyric, rlyric, lxlyric } - or, rarely, a bare string.
-          // lxlyric is the one carrying word timings when the source has them.
-          let text = typeof raw === 'string' ? raw : (raw && (raw.lxlyric || raw.lyric)) || '';
-          let tlyric = (raw && typeof raw === 'object' && raw.tlyric) || '';
-          let from = 'script';
-          let fallbackLrc = '';
-          let fallbackFrom = 'script';
-
-          // 星海 把歌词塞在取流响应里一起给，而它的后端不给 - 有地址、没有词，所以我们再问一次平台。
-          if (!hasPlayableLines(text) && lyricApi) {
-            let picked = await tryPlatformLyric(lyricApi, source, musicInfo);
-            if (!picked && origSource && origId && (origSource !== source || origId !== id)) {
-              picked = await tryPlatformLyric(lyricApi, origSource, {
-                ...musicInfo,
-                id: origId,
-                songmid: origId,
-                hash: origId,
-              });
-            }
-            if (!picked && search && musicInfo.name) {
-              const triedPlatforms = new Set([source]);
-              if (origSource) triedPlatforms.add(origSource);
-              const query = (musicInfo.name + ' ' + (musicInfo.singer || '')).trim();
-              for (const plat of ['wy', 'tx', 'kg']) {
-                if (triedPlatforms.has(plat)) continue;
-                triedPlatforms.add(plat);
-                try {
-                  const foundSearch = await search.search(plat, query, 5);
-                  const hit = pickSameTitleHit(foundSearch && foundSearch.tracks, musicInfo.name, musicInfo.singer);
-                  if (hit) {
-                    picked = await tryPlatformLyric(lyricApi, plat, hit);
-                    if (picked) break;
-                  }
-                } catch {
-                  // cross-platform fallback best-effort
-                }
-              }
-            }
-            if (picked) {
-              fallbackLrc = picked.fallbackLrc;
-              fallbackFrom = picked.fallbackFrom;
-              text = picked.text;
-              tlyric = picked.tlyric || tlyric;
-              from = picked.from;
-            }
-          } else if (text && source === 'kg' && lyricKgKrc && lyricApi && detectFormat(text) === 'lrc') {
-            const scriptDoc = parseLyric(text, { format: 'lrc' });
-            if (!scriptDoc.source || !scriptDoc.source.wordByWord) {
-              fallbackLrc = text;
-              fallbackFrom = 'script';
-              try {
-                const found = await lyricApi.fetchLyric(source, musicInfo);
-                if (found && found.krc) {
-                  text = found.krc;
-                  tlyric = found.tlyric || tlyric;
-                  from = 'platform-krc';
-                }
-              } catch {
-                // 酷狗 KRC 升格失败时静默保留脚本给的 LRC
-              }
-            }
-          }
-
-          if (!text) {
-            if (cached) { send(res, 200, { ok: true, doc: cached, cached: true, stale: true }); return; }
-            if (askError) {
-              send(res, 502, {
-                ok: false,
-                pending: false,
-                error: String((askError && askError.message) || askError),
-              });
-              return;
-            }
-            send(res, 200, { ok: true, doc: null, reason: '音源没给歌词' }); return;
-          }
-
-          // 文本自称 yrc/krc 就按 yrc/krc 解析：调用方传 format=lrc 意思是「不知道还有更精确的写法」，
-          // 不是「请降级成行级」。没传就按文本自己判断。
-          const hinted = url.searchParams.get('format') || undefined;
-          const detected = detectFormat(text);
-          const format = hinted && hinted !== 'yrc' && hinted !== 'krc' && (detected === 'yrc' || detected === 'krc')
-            ? detected
-            : hinted;
-          let doc = null;
-          try {
-            doc = parseLyric(text, { providerId: 'lx:' + source, format });
-          } catch {
-            doc = null;
-          }
-          if ((!doc || !doc.lines.length || (from === 'platform-krc' && (!doc.source || !doc.source.wordByWord))) && fallbackLrc) {
-            doc = parseLyric(fallbackLrc, { providerId: 'lx:' + source });
-            from = fallbackFrom;
-          }
-          if (!doc) doc = parseLyric('', { providerId: 'lx:' + source });
-          if (tlyric) mergeTranslation(doc, tlyric);
-          // 标记「这份缓存已经是逐字优先问过的」，避免下次播放又重问一遍。
-          if (doc.source) {
-            doc.source.wordSync = doc.source.format === 'yrc'
-              ? 'yrc'
-              : (doc.source.format === 'krc' ? 'krc' : 'lrc-only');
-            doc.source.qsVersion = 3;      // 见上面 staleVersion：改规则就 +1
-            if (source === 'kg' && lyricKgKrc && doc.source.wordSync === 'lrc-only') {
-              doc.source.kgKrcChecked = true;
-            }
-          }
-          // 汽水逐字：只在「没有 yrc/krc 且有歌词」时才试，开关关着 qsLyric 是 null，这一段整体跳过。
-          // 行的起止仍用平台那份 LRC，汽水只贡献行内分布；失败就记一笔 qsMiss，原样返回。
-          // 汽水这一档的四种情况：
-          //   qs=off        不用汽水（用户明确选了「只平台」）
-          //   qs=<id/链接>  用指定的那一首，不再搜索
-          //   qs=auto       显式要求试一次（不受 ini lyric_qs 影响）
-          //   没传          按 ini lyric_qs 的默认（qsAuto）
-          const qsMode = qsParam === null ? (qsAuto ? 'auto' : 'off') : (qsParam === 'auto' || qsParam === 'off' ? qsParam : 'forced');
-          // 优先级（2026-11-26 校准过两次，最后一次是用户实测的结论）：
-          //   · 有 yrc / krc 就用 yrc / krc —— 它是**跟这首歌绑定的**逐字，行分割、时间轴都对得上；
-          //   · 没有 yrc / krc 才用汽水 —— 汽水是**另一版**的逐字，行分割可能不一样
-          //     （《私奔》实测只对上 13/27 行，混着用反而更糟）；
-          //   · 但用户**显式**选了汽水（点芯片 / 指定 id）时压过 yrc / krc —— 那是他明确的要求。
-          const qsExplicit = qsParam !== null;
-          const qsUse = !!qsLyric && !!doc.source && doc.lines.length && qsMode !== 'off'
-            && ((doc.source.wordSync !== 'yrc' && doc.source.wordSync !== 'krc') || qsExplicit);
-          if (doc.source && qsMode === 'off') doc.source.wordSync = doc.source.wordSync || 'lrc-only';
-          if (qsUse) {
-            const added = await qsLyric.enhance(doc, {
-              name: musicInfo.name, singer: musicInfo.singer, interval: musicInfo.interval,
-            }, qsMode === 'forced' ? qsParam : null);
-            if (added && added.ok) {
-              doc.source.wordSync = 'qs';
-              doc.source.wordByWord = true;
-              doc.source.qsTrackId = added.id;
-              doc.source.qsMatched = added.matched;
-              doc.source.qsForced = qsMode === 'forced';
-            } else {
-              doc.source.qsMiss = Date.now();
-              if (qsMode === 'forced') doc.source.qsForcedMiss = String(qsParam).slice(0, 120);
-            }
-          }
-          if (doc.lines.length) {
-            const existing = store.getLyric(key);
-            if (!(existing && existing.source && existing.source.wordSync === 'manual')) {
-              store.putLyric(key, doc);
-            }
-          }
-          send(res, 200, {
-            ok: true,
-            doc,
-            cached: false,
-            from,
-            translated: doc.lines.filter((line) => line.translation).length,
+          const result = await resolvedLyricService.getLyric({
+            source,
+            id,
+            musicInfo,
+            origSource: url.searchParams.get('origSource') || '',
+            origId: url.searchParams.get('origId') || '',
+            qsParam: url.searchParams.get('qs'),
+            fromDefault: url.searchParams.get('fromDefault') === '1',
+            refresh: Boolean(url.searchParams.get('refresh')),
+            format: url.searchParams.get('format') || undefined,
           });
+          send(res, result.status, result.body);
           return;
         }
 
@@ -2113,60 +1930,6 @@ function writeDraft(store, key, draftObj, titleKey) {
 function removeDraft(store, key) {
   if (!store || typeof store.deleteLyricDraft !== 'function') return false;
   return store.deleteLyricDraft(key);
-}
-
-function hasPlayableLines(text) {
-  if (typeof text !== 'string' || !text.trim()) return false;
-  try {
-    const parsed = parseLyric(text);
-    return !!(parsed && Array.isArray(parsed.lines) && parsed.lines.length > 0);
-  } catch {
-    return false;
-  }
-}
-
-function pickFoundLyric(found) {
-  if (!found || (!found.yrc && !found.krc && !found.lyric)) return null;
-  const lrcOk = found.lyric && hasPlayableLines(found.lyric);
-  const fallbackLrc = lrcOk ? found.lyric : '';
-  const fallbackFrom = 'platform';
-  if (found.yrc && hasPlayableLines(found.yrc)) {
-    return { text: found.yrc, tlyric: found.tlyric || '', from: 'platform-yrc', fallbackLrc, fallbackFrom };
-  }
-  if (found.krc && hasPlayableLines(found.krc)) {
-    return { text: found.krc, tlyric: found.tlyric || '', from: 'platform-krc', fallbackLrc, fallbackFrom };
-  }
-  if (lrcOk) {
-    return { text: found.lyric, tlyric: found.tlyric || '', from: 'platform', fallbackLrc, fallbackFrom };
-  }
-  return null;
-}
-
-async function tryPlatformLyric(lyricApi, plat, info) {
-  if (!lyricApi || !plat || !info) return null;
-  try {
-    const found = await lyricApi.fetchLyric(plat, info);
-    return pickFoundLyric(found);
-  } catch {
-    return null;
-  }
-}
-
-function pickSameTitleHit(hits, name, singer) {
-  if (!Array.isArray(hits) || !hits.length || !name) return null;
-  const wantedTitle = normalizeTitleKey(name);
-  if (!wantedTitle) return null;
-  const matched = hits.filter((hit) => hit && normalizeTitleKey(hit.name) === wantedTitle);
-  if (!matched.length) return null;
-  const wantedSinger = normalizeTitleKey(singer);
-  if (wantedSinger) {
-    const singerHit = matched.find((hit) => {
-      const s = normalizeTitleKey(hit.singer);
-      return s && (s.includes(wantedSinger) || wantedSinger.includes(s));
-    });
-    if (singerHit) return singerHit;
-  }
-  return matched[0];
 }
 
 function checkVideoReady(res, videoEnabled, service) {

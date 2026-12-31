@@ -15,11 +15,13 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openStore } from './store.mjs';
 import { createApi } from './api.mjs';
-import { createProxy } from './proxy.mjs';
+import { createProxy, probeAudioUrl } from './proxy.mjs';
 import { createFallback } from './fallback.mjs';
 import { createLx } from './lx.mjs';
 import { createResolver } from './resolve.mjs';
 import { createLyricApi } from './lyric-api.mjs';
+import { createLyricService } from './lyric-service.mjs';
+import { createMusicResolver } from './music-resolver.mjs';
 import { getJson } from './http.mjs';
 import { createQishuLyric } from './qs-lyric.mjs';
 import { createSearch } from './search.mjs';
@@ -94,7 +96,7 @@ const qsLyric = createQishuLyric({
   log,
   json: (url, options = {}) => getJson(url, {
     referer: options.referer,
-    timeout: options.timeout || 15000,
+    timeout: options.timeout || 8000,
     lookup: resolver.lookup,
   }),
 });
@@ -150,7 +152,26 @@ const reader = createReader({
 });
 const rhythmEnabled = !!args['rhythm-enabled'];
 const rhythm = createRhythm({ store, enabled: rhythmEnabled, log });
-const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled, rhythm });
+const musicResolver = createMusicResolver({
+  lx,
+  wyAccount,
+  txAccount,
+  search,
+  probeAudioUrl,
+  lookup: resolver.lookup,
+  log,
+});
+const lyricService = createLyricService({
+  store,
+  lx,
+  lyricApi,
+  search,
+  qsLyric,
+  qsAuto,
+  lyricManualIo,
+  lyricKgKrc,
+});
+const api = createApi({ store, token, startedAt, version: VERSION, proxy, fallback, lx, resolver, lyricApi, qsLyric, qsAuto, search, llm, mood, moodTemplate, playlists, audio, wyAccount, txAccount, musicResolver, lyricService, lyricManualIo, lyricKgKrc, video, videoProxy: video.proxy, videoEnabled, videoAiAssist, reader, readerEnabled, rhythm });
 const server = http.createServer((req, res) => {
   api(req, res).catch((error) => {
     try { res.writeHead(500); res.end('{}'); } catch { /* already gone */ }

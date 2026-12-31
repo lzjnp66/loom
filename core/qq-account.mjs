@@ -8,13 +8,13 @@
  */
 
 import crypto from 'node:crypto';
-import http from 'node:http';
-import https from 'node:https';
-import zlib from 'node:zlib';
+import { requestTransport } from './net-transport.mjs';
 import { renderQrSvg } from './qr.mjs';
 
 const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
 const CACHE_TTL_MS = 8 * 60 * 1000;
+const MEDIA_MID_TTL_MS = 30 * 60 * 1000;
+const MAX_MEDIA_MID_CACHE = 500;
 const QR_TTL_MS = 5 * 60 * 1000;
 const MAX_PLAYLIST_CACHE = 24;
 const MAX_PLAYLIST_TRACKS = 1000;
@@ -156,53 +156,26 @@ export function normalizeQqCookie(rawCookie) {
   return { cookie: parts.join('; '), uin, qmKeyst, loginType, gtk, euin };
 }
 
-function defaultTransport(urlStr, options = {}, lookup) {
-  return new Promise((resolve, reject) => {
-    const url = new URL(urlStr);
-    const client = url.protocol === 'https:' ? https : http;
-    const reqOpts = {
-      method: options.method || 'GET',
-      headers: Object.assign({
-        'user-agent': DEFAULT_UA,
-        'accept-encoding': 'gzip, deflate',
-      }, options.headers || {}),
-    };
-    if (lookup) reqOpts.lookup = lookup;
-
-    const req = client.request(url, reqOpts, (res) => {
-      const chunks = [];
-      let size = 0;
-      res.on('data', (chunk) => {
-        size += chunk.length;
-        if (size > 16 * 1024 * 1024) {
-          res.destroy(new Error('response too large'));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        let buf = Buffer.concat(chunks);
-        const enc = String(res.headers['content-encoding'] || '').toLowerCase();
-        try {
-          if (enc.includes('gzip')) buf = zlib.gunzipSync(buf);
-          else if (enc.includes('deflate')) buf = zlib.inflateSync(buf);
-        } catch {
-          // fallback raw buffer
-        }
-        resolve({
-          statusCode: res.statusCode || 0,
-          headers: res.headers || {},
-          body: options.binary ? buf : buf.toString('utf8'),
-        });
-      });
-      res.on('error', reject);
-    });
-
-    req.setTimeout(options.timeout || 15000, () => req.destroy(new Error('request timeout')));
-    req.on('error', reject);
-    if (options.body) req.write(options.body);
-    req.end();
+async function defaultTransport(urlStr, options = {}, lookup) {
+  const resp = await requestTransport(urlStr, {
+    method: options.method || 'GET',
+    headers: Object.assign({
+      'user-agent': DEFAULT_UA,
+    }, options.headers || {}),
+    body: options.body === undefined ? null : options.body,
+    timeoutMs: options.timeout || 6000,
+    lookup,
+    signal: options.signal || null,
+    followRedirect: options.followRedirect !== false,
+    binary: !!options.binary,
+    decompress: true,
+    maxBytes: 16 * 1024 * 1024,
   });
+  return {
+    statusCode: resp.statusCode,
+    headers: resp.headers || {},
+    body: resp.body,
+  };
 }
 
 function normalizeTrack(song) {
@@ -302,6 +275,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
   let playlistsCache = null; // { at, playlists }
   let dailyCache = null; // { at, tracks }
   const playlistTracksCache = new Map(); // id -> { at, playlist, tracks }
+  const mediaMidCache = new Map(); // songmid -> { mid, at }
 
   function clearCache() {
     playlistsCache = null;
@@ -360,7 +334,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return { ok: true };
   }
 
-  async function requestJson(urlStr, { method = 'GET', bodyObj = null, headers = {}, overrideCookie } = {}) {
+  async function requestJson(urlStr, { method = 'GET', bodyObj = null, headers = {}, overrideCookie, signal = null, timeout = 6000 } = {}) {
     const useCookie = overrideCookie !== undefined ? overrideCookie : session.cookie;
     const reqHeaders = Object.assign({
       referer: 'https://y.qq.com/',
@@ -374,7 +348,9 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       body = typeof bodyObj === 'string' ? bodyObj : JSON.stringify(bodyObj);
     }
 
-    const resp = await sendHttp(urlStr, { method, headers: reqHeaders, body, timeout: 15000 });
+    const reqOpts = { method, headers: reqHeaders, body, timeout };
+    if (signal) reqOpts.signal = signal;
+    const resp = await sendHttp(urlStr, reqOpts);
     let json = null;
     try {
       json = JSON.parse(String(resp.body || '{}'));
@@ -384,7 +360,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return { statusCode: resp.statusCode, headers: resp.headers || {}, json };
   }
 
-  async function postMusicu(modulesObj, overrideCookie, { commExtra = null, useFormContentType = false } = {}) {
+  async function postMusicu(modulesObj, overrideCookie, { commExtra = null, useFormContentType = false, signal = null, timeout = 6000 } = {}) {
     const norm = overrideCookie !== undefined ? normalizeQqCookie(overrideCookie) : session;
     const isAuthed = !!(norm.uin && norm.qmKeyst);
     const baseComm = {
@@ -416,6 +392,8 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       bodyObj: payload,
       headers,
       overrideCookie,
+      signal,
+      timeout,
     });
   }
 
@@ -1021,7 +999,19 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return { ok: true, cached: false, tracks };
   }
 
-  async function fetchMediaMid(songmid) {
+  async function fetchMediaMid(songmid, { signal = null } = {}) {
+    if (signal && signal.aborted) {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      throw err;
+    }
+    const cached = mediaMidCache.get(songmid);
+    if (cached && Date.now() - cached.at < MEDIA_MID_TTL_MS) {
+      return cached.mid;
+    }
+    if (cached) mediaMidCache.delete(songmid);
+
     try {
       const { json } = await postMusicu({
         req_0: {
@@ -1029,11 +1019,22 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
           method: 'get_song_detail_yqq',
           param: { song_mid: songmid, song_type: 0 },
         },
-      });
+      }, undefined, { signal });
       const info = json && json.req_0 && json.req_0.data && json.req_0.data.track_info;
       const mid = info && info.file && (info.file.media_mid || info.file.strMediaMid);
-      return mid ? String(mid).trim() : songmid;
-    } catch {
+      const cleanMid = mid ? String(mid).trim() : '';
+      if (cleanMid) {
+        if (mediaMidCache.size >= MAX_MEDIA_MID_CACHE) {
+          mediaMidCache.delete(mediaMidCache.keys().next().value);
+        }
+        mediaMidCache.set(songmid, { mid: cleanMid, at: Date.now() });
+        return cleanMid;
+      }
+      return songmid;
+    } catch (err) {
+      if ((signal && signal.aborted) || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'))) {
+        throw err;
+      }
       return songmid;
     }
   }
@@ -1068,7 +1069,13 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     return 'QQ 音乐未返回可播放直链（可能无版权或需付费）';
   }
 
-  async function getSongUrl(id, level = 'exhigh', providedMediaMid = '') {
+  async function getSongUrl(id, level = 'exhigh', providedMediaMid = '', { signal = null } = {}) {
+    if (signal && signal.aborted) {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      throw err;
+    }
     const songmid = String(id || '').trim();
     if (!songmid) return { ok: false, error: '缺少歌曲 songmid' };
     if (!session.cookie || !session.qmKeyst) {
@@ -1077,7 +1084,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     const wantLevel = ALLOWED_LEVELS.has(level) ? level : 'exhigh';
     const profiles = QUALITY_PROFILES[wantLevel] || QUALITY_PROFILES.exhigh;
 
-    const mediaMid = String(providedMediaMid || '').trim() || await fetchMediaMid(songmid);
+    const mediaMid = String(providedMediaMid || '').trim() || await fetchMediaMid(songmid, { signal });
     const attempts = profiles.map((p) => ({
       filename: p.prefix + mediaMid + p.ext,
       level: p.level,
@@ -1090,6 +1097,12 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
     let firstTrial = null;
 
     for (const attempt of attempts) {
+      if (signal && signal.aborted) {
+        const err = new Error('The operation was aborted');
+        err.name = 'AbortError';
+        err.code = 'ABORT_ERR';
+        throw err;
+      }
       const param = {
         guid,
         songmid: [songmid],
@@ -1108,7 +1121,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
           method: 'CgiGetVkey',
           param,
         },
-      });
+      }, undefined, { signal });
 
       if (!json || isExpiredCode(json.code)) {
         return { ok: false, expired: true, error: 'QQ 音乐登录已过期，请重新扫码' };
@@ -1126,12 +1139,17 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
       const base = sip.endsWith('/') ? sip : (sip + '/');
       const midurlinfo = Array.isArray(data.midurlinfo) ? data.midurlinfo : [];
 
+      let fatalNoRights = false;
       for (const row of midurlinfo) {
         if (!row) continue;
         const purl = typeof row.purl === 'string' ? row.purl.trim() : '';
         if (!purl) {
           if (row.result !== undefined && Number(row.result) !== 0) {
-            resultCodes.add(Number(row.result));
+            const code = Number(row.result);
+            resultCodes.add(code);
+            if (code === 104001 || code === 104002) {
+              fatalNoRights = true;
+            }
           }
           continue;
         }
@@ -1157,6 +1175,7 @@ export function createQqAccount({ lookup, log = () => {}, transport } = {}) {
           };
         }
       }
+      if (fatalNoRights) break;
     }
 
     if (firstTrial) {

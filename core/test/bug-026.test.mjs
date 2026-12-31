@@ -128,15 +128,19 @@ function runAppClickSandbox() {
 
 test('BUG-026 静态审计：C# 5 语法合规与行数红线', () => {
   const sourcePrefsCs = read('src/SourcePrefs.cs');
+  const playbackSessionCs = read('src/PlaybackSession.cs');
+  const mainWindowCs = read('src/MainWindow.cs');
   const playbackCs = read('src/MainWindow.Playback.cs');
   const commandsCs = read('src/MainWindow.Commands.cs');
   const appJs = read('ui/app.js');
 
+  assert.ok(mainWindowCs.split(/\r?\n/).length <= 1400, 'MainWindow.cs must be <= 1400 lines');
   assert.ok(playbackCs.split(/\r?\n/).length <= 1400, 'MainWindow.Playback.cs must be <= 1400 lines');
   assert.ok(appJs.split(/\r?\n/).length <= 850, 'ui/app.js must be <= 850 lines');
 
   for (const [rel, src] of [
     ['src/SourcePrefs.cs', sourcePrefsCs],
+    ['src/PlaybackSession.cs', playbackSessionCs],
     ['src/MainWindow.Playback.cs', playbackCs],
     ['src/MainWindow.Commands.cs', commandsCs],
   ]) {
@@ -172,9 +176,17 @@ test('BUG-026 SourcePrefsStore 契约：兼容新旧格式、track 精确键、�
   assert.ok(cs.includes('File.Copy(tmp, _path, true);'), 'must atomically save via temp file + copy');
 });
 
-test('BUG-026 播放链路契约：快速直播、防死循环、早退兜底、成功落盘与不覆盖偏好', () => {
+test('BUG-026 播放链路契约：快速直播、防死循环、早退兜底、PlaybackSession 状态机与 MediaOpened 幂等落盘', () => {
+  const mainWindow = read('src/MainWindow.cs');
   const playback = read('src/MainWindow.Playback.cs');
+  const playbackSession = read('src/PlaybackSession.cs');
   const commands = read('src/MainWindow.Commands.cs');
+
+  // MainWindow -> HookMusicEvents -> MediaOpened / MediaFailed
+  assert.ok(mainWindow.includes('HookMusicEvents();'), 'MainWindow.cs must delegate music event wiring to HookMusicEvents()');
+  assert.ok(playback.includes('private void HookMusicEvents()'));
+  assert.ok(playback.includes('_engine.Music.MediaOpened += delegate(string target)'));
+  assert.ok(playback.includes('_engine.Music.MediaFailed += delegate(string target, string error, bool fallbackExhausted)'));
 
   // PlayFromPanel & PlayAt
   assert.ok(playback.includes('string listKind = (Str(message, "listKind") ?? "").Trim();'));
@@ -183,7 +195,7 @@ test('BUG-026 播放链路契约：快速直播、防死循环、早退兜底、
   assert.ok(playback.includes('copy["explicitSourcePick"] = true;'));
   assert.ok(playback.includes('copy["rememberSource"] = true;'));
 
-  // PlayTrack fast path & skip guards & legacy onMissing anti-loop
+  // PlayTrack fast path & skip guards & legacy onMissing anti-loop & PlaybackSession wiring
   const prefGuardIdx = playback.indexOf('if (source != "file" && !explicitPick && !skipPreferred && !isSwitched)');
   const sendStateIdx = playback.indexOf('SendMusicState();', prefGuardIdx);
   const fastPathIdx = playback.indexOf('preferredTrack["fromPreferred"] = true;', prefGuardIdx);
@@ -193,14 +205,46 @@ test('BUG-026 播放链路契约：快速直播、防死循环、早退兜底、
   assert.ok(playback.includes('ManualSwitchSource(pref.Source, delegate'), 'legacy search fallback must call ManualSwitchSource');
   assert.ok(playback.includes('}, true);'), 'legacy search fallback must pass isAutoPreferred=true');
 
-  // FinishOpenTrack persistence & trial guard
-  assert.ok(playback.includes('if (track != null && !isTrial && !string.IsNullOrEmpty(source) && source != "file" && !string.IsNullOrEmpty(id))'));
-  assert.ok(playback.includes('bool shouldRemember = Bool(track, "rememberSource") || (isSwitched && !fromPref);'));
-  assert.ok(playback.includes('SourcePrefs().Remember(track, source, id, Str(track, "mediaMid") ?? "", Num(track, "durationMs"));'));
+  assert.ok(playbackSession.includes('internal enum PlaybackState'));
+  assert.ok(playbackSession.includes('public bool PreferenceRemembered;'));
+  assert.ok(playbackSession.includes('return State != PlaybackState.Cancelled && RetryCount < 1;'));
+  assert.ok(playback.includes('_session.Cancel();'), 'PlayTrack must cancel any active PlaybackSession');
+  assert.ok(playback.includes('PlaybackSession session = new PlaybackSession(gen, track, index, explicitPick);'));
+  assert.ok(playback.includes('session.State = PlaybackState.Resolving;'));
+  assert.ok(playback.includes('core.ResolveMusic(payload, out cancel, delegate'));
+  assert.ok(playback.includes('session.SetCancelResolve(cancel);'));
 
-  // TrySwitchSource origSource/switchFrom guard & fromPreferred propagation
-  assert.ok(playback.includes('if (attempt > 0)'), 'TrySwitchSource must only exclude origSource/switchFrom when attempt > 0');
-  assert.ok(playback.includes('if (track != null && Bool(track, "fromPreferred")) merged["fromPreferred"] = true;'));
+  // OnResolveCompleted must enter Opening state and NOT persist preference prematurely
+  const resolveDoneStart = playback.indexOf('private void OnResolveCompleted(');
+  const mediaOpenedStart = playback.indexOf('private void OnMusicMediaOpened(string target)');
+  const mediaFailedStart = playback.indexOf('private void OnMusicMediaFailed(string target, string error, bool fallbackExhausted)');
+  assert.ok(resolveDoneStart > 0 && mediaOpenedStart > resolveDoneStart && mediaFailedStart > mediaOpenedStart);
+
+  const resolveDoneBody = playback.slice(resolveDoneStart, mediaOpenedStart);
+  assert.ok(resolveDoneBody.includes('session.State = PlaybackState.Opening;'));
+  assert.ok(resolveDoneBody.includes('SyncLyricLibrary(finalTrack);'));
+  assert.ok(!resolveDoneBody.includes('SourcePrefs().Remember('), 'OnResolveCompleted must not persist source preference before MediaOpened');
+
+  // OnMusicMediaOpened: idempotent PreferenceRemembered guard + non-trial & non-file check
+  const mediaOpenedBody = playback.slice(mediaOpenedStart, mediaFailedStart);
+  assert.ok(mediaOpenedBody.includes('if (_session == null || _session.State != PlaybackState.Opening) return;'));
+  assert.ok(mediaOpenedBody.includes('if (!string.Equals(_session.CurrentUrl, target, StringComparison.OrdinalIgnoreCase)) return;'));
+  assert.ok(mediaOpenedBody.includes('if (_session.PreferenceRemembered) return;'), 'must enforce idempotent PreferenceRemembered guard');
+  assert.ok(mediaOpenedBody.includes('_session.State = PlaybackState.Playing;'));
+  assert.ok(mediaOpenedBody.includes('_session.PreferenceRemembered = true;'));
+  assert.ok(mediaOpenedBody.includes('if (!isTrial && !string.IsNullOrEmpty(source) && source != "file" && !string.IsNullOrEmpty(id))'));
+  assert.ok(mediaOpenedBody.includes('bool shouldRemember = Bool(track, "rememberSource") || (isSwitched && !fromPref);'));
+  assert.ok(mediaOpenedBody.includes('if (shouldRemember || (fromPref && !isSwitched))'));
+  assert.ok(mediaOpenedBody.includes('SourcePrefs().Remember(track, source, id, Str(track, "mediaMid") ?? "", Num(track, "durationMs"));'));
+
+  // OnMusicMediaFailed: dead URL exclusion + bounded 1x retry
+  const manualSwitchStart = playback.indexOf('private void ManualSwitchSource(string want)');
+  assert.ok(manualSwitchStart > mediaFailedStart);
+  const mediaFailedBody = playback.slice(mediaFailedStart, manualSwitchStart);
+  assert.ok(mediaFailedBody.includes('_session.ExcludeUrls.Add(target);'));
+  assert.ok(mediaFailedBody.includes('if (fallbackExhausted && core != null && _session.CanRetryOnMediaFail())'));
+  assert.ok(mediaFailedBody.includes('_session.RetryCount++;'));
+  assert.ok(mediaFailedBody.includes('StartResolveSession(core, _session);'));
 
   // ManualSwitchSource early-exit onMissing & numeric title check & no premature RememberSource
   const msStart = playback.indexOf('private void ManualSwitchSource(string want, Action onMissing, bool isAutoPreferred)');
@@ -208,7 +252,8 @@ test('BUG-026 播放链路契约：快速直播、防死循环、早退兜底、
   assert.ok(msStart > 0 && msEnd > msStart, 'ManualSwitchSource 3-arg overload must exist');
   const msBody = playback.slice(msStart, msEnd);
   assert.ok(msBody.includes('name == curId && System.Text.RegularExpressions.Regex.IsMatch(name, "^[0-9]+$")'));
-  assert.ok(!msBody.includes('RememberSource('), 'ManualSwitchSource must not persist preference before ResolveLx succeeds');
+  assert.ok(!msBody.includes('RememberSource('), 'ManualSwitchSource must not persist preference before ResolveMusic/MediaOpened succeeds');
+  assert.ok(msBody.includes('PlayTrack(merged, _queueIndex, 0);'), 'ManualSwitchSource must route matched track through PlayTrack');
   const onMissingCalls = (msBody.match(/if\s*\(onMissing\s*!=\s*null\)\s*onMissing\(\);/g) || []).length;
   assert.ok(onMissingCalls >= 5, 'ManualSwitchSource must invoke onMissing on all early exits and not-found path (got ' + onMissingCalls + ')');
 

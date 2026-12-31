@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
@@ -82,24 +83,44 @@ namespace PenguinWall
                     try { _player.Play(); } catch (Exception ex) { Log.Write("music: play failed: " + ex.Message); }
                 }
                 NotifyPlayingChanged();
+                Action<string> opened = MediaOpened;
+                if (opened != null) opened(_target);
             };
             _player.MediaFailed += delegate(object sender, ExceptionEventArgs e)
             {
                 _opened = false;
                 NotifyPlayingChanged();
-                Log.Write("music: failed target=" + _target + ": "
-                          + (e.ErrorException == null ? "?" : e.ErrorException.Message));
+                string target = _target;
+                string errMsg = e.ErrorException == null ? "?" : e.ErrorException.Message;
+                Log.Write("music: failed target=" + target + ": " + errMsg);
+
+                if (IsNetworkOrHttpError(e.ErrorException))
+                {
+                    Action<string, string, bool> netFailed = MediaFailed;
+                    if (netFailed != null) netFailed(target, errMsg, true);
+                    return;
+                }
 
                 // Media Foundation has no Ogg decoder (and friends). Ask the sidecar for a
                 // converted copy once instead of leaving the desktop silent.
-                if (_fallbackTried || _target == null) return;
-                Func<string, string> fallback = FallbackUrl;
-                if (fallback == null || !IsRemote(_target)) return;
-                string address = fallback(_target);
-                if (address == null) return;
-                _fallbackTried = true;
-                Log.Write("music: fallback transcode " + _target);
-                PlayAddress(address, true);
+                if (!_fallbackTried && target != null)
+                {
+                    Func<string, string> fallback = FallbackUrl;
+                    if (fallback != null && IsRemote(target))
+                    {
+                        string address = fallback(target);
+                        if (address != null)
+                        {
+                            _fallbackTried = true;
+                            Log.Write("music: fallback transcode " + target);
+                            PlayAddress(address, true);
+                            return;
+                        }
+                    }
+                }
+
+                Action<string, string, bool> mediaFailed = MediaFailed;
+                if (mediaFailed != null) mediaFailed(target, errMsg, true);
             };
             _player.MediaEnded += delegate
             {
@@ -118,6 +139,31 @@ namespace PenguinWall
         public event Action Ended;
         public event Action TargetOpened;
         public event Action PlayingChanged;
+        public event Action<string> MediaOpened;
+        public event Action<string, string, bool> MediaFailed;
+
+        internal static bool IsNetworkOrHttpError(Exception ex)
+        {
+            for (Exception cur = ex; cur != null; cur = cur.InnerException)
+            {
+                if (cur is WebException) return true;
+                string msg = cur.Message ?? "";
+                if (msg.Length == 0) continue;
+                string[] markers = new string[]
+                {
+                    "403", "404", "500", "502", "503", "522", "HTTP ",
+                    "timed out", "timeout", "connection", "无法连接",
+                    "找不到服务器", "name not resolved", "0x800C",
+                    "0x80072EE", "0x80072EF"
+                };
+                for (int i = 0; i < markers.Length; i++)
+                {
+                    if (msg.IndexOf(markers[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                        return true;
+                }
+            }
+            return false;
+        }
 
         private void NotifyPlayingChanged()
         {
@@ -328,6 +374,8 @@ namespace PenguinWall
             if (!Uri.TryCreate(pathOrUrl, UriKind.Absolute, out uri))
             {
                 Log.Write("music: bad target " + pathOrUrl);
+                Action<string, string, bool> failed = MediaFailed;
+                if (failed != null) failed(pathOrUrl, "无效音频地址", true);
                 return;
             }
 
@@ -388,6 +436,8 @@ namespace PenguinWall
             if (!Uri.TryCreate(address, UriKind.Absolute, out uri))
             {
                 Log.Write("music: bad address " + address);
+                Action<string, string, bool> failed = MediaFailed;
+                if (failed != null) failed(_target ?? address, "无效播放地址", true);
                 return;
             }
             _address = address;
@@ -402,6 +452,8 @@ namespace PenguinWall
             catch (Exception ex)
             {
                 Log.Write("music: open threw for " + _target + ": " + ex.Message);
+                Action<string, string, bool> failed = MediaFailed;
+                if (failed != null) failed(_target ?? address, ex.Message, true);
                 return;
             }
             StartClock();

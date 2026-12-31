@@ -7,9 +7,7 @@
  */
 
 import crypto from 'node:crypto';
-import http from 'node:http';
-import https from 'node:https';
-import zlib from 'node:zlib';
+import { requestTransport } from './net-transport.mjs';
 import { renderQrSvg } from './qr.mjs';
 
 const WEAPI_PRESET_KEY = Buffer.from('0CoJUm6Qyw8W8jud', 'utf8');
@@ -171,53 +169,26 @@ function cookieJarToString(jar) {
   return parts.join('; ');
 }
 
-function defaultTransport(urlStr, options = {}, lookup) {
-  return new Promise((resolve, reject) => {
-    const url = new URL(urlStr);
-    const client = url.protocol === 'https:' ? https : http;
-    const reqOpts = {
-      method: options.method || 'POST',
-      headers: Object.assign({
-        'user-agent': DEFAULT_UA,
-        'accept-encoding': 'gzip, deflate',
-      }, options.headers || {}),
-    };
-    if (lookup) reqOpts.lookup = lookup;
-
-    const req = client.request(url, reqOpts, (res) => {
-      const chunks = [];
-      let size = 0;
-      res.on('data', (chunk) => {
-        size += chunk.length;
-        if (size > 16 * 1024 * 1024) {
-          res.destroy(new Error('response too large'));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.on('end', () => {
-        let buf = Buffer.concat(chunks);
-        const enc = String(res.headers['content-encoding'] || '').toLowerCase();
-        try {
-          if (enc.includes('gzip')) buf = zlib.gunzipSync(buf);
-          else if (enc.includes('deflate')) buf = zlib.inflateSync(buf);
-        } catch {
-          // fallback raw buffer
-        }
-        resolve({
-          statusCode: res.statusCode || 0,
-          headers: res.headers || {},
-          body: buf.toString('utf8'),
-        });
-      });
-      res.on('error', reject);
-    });
-
-    req.setTimeout(options.timeout || 15000, () => req.destroy(new Error('request timeout')));
-    req.on('error', reject);
-    if (options.body) req.write(options.body);
-    req.end();
+async function defaultTransport(urlStr, options = {}, lookup) {
+  const resp = await requestTransport(urlStr, {
+    method: options.method || 'POST',
+    headers: Object.assign({
+      'user-agent': DEFAULT_UA,
+    }, options.headers || {}),
+    body: options.body === undefined ? null : options.body,
+    timeoutMs: options.timeout || 6000,
+    lookup,
+    signal: options.signal || null,
+    followRedirect: options.followRedirect !== false,
+    binary: !!options.binary,
+    decompress: true,
+    maxBytes: 16 * 1024 * 1024,
   });
+  return {
+    statusCode: resp.statusCode,
+    headers: resp.headers || {},
+    body: resp.body,
+  };
 }
 
 function normalizeTrack(song) {
@@ -322,7 +293,7 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
     return { ok: true };
   }
 
-  async function postWeapi(urlStr, dataObj, overrideCookie) {
+  async function postWeapi(urlStr, dataObj, overrideCookie, { signal = null, timeout = 6000 } = {}) {
     const useCookie = overrideCookie !== undefined ? overrideCookie : session.cookie;
     const norm = overrideCookie !== undefined ? normalizeCookie(overrideCookie) : session;
     const payload = Object.assign({}, dataObj || {});
@@ -340,7 +311,9 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
       'cookie': withClientCookie(useCookie),
     };
 
-    const resp = await sendHttp(fullUrl, { method: 'POST', headers, body: form, timeout: 15000 });
+    const reqOpts = { method: 'POST', headers, body: form, timeout };
+    if (signal) reqOpts.signal = signal;
+    const resp = await sendHttp(fullUrl, reqOpts);
     let json = null;
     try {
       json = JSON.parse(resp.body || '{}');
@@ -350,7 +323,7 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
     return { statusCode: resp.statusCode, headers: resp.headers || {}, json };
   }
 
-  async function postEapi(urlStr, apiPath, dataObj, overrideCookie) {
+  async function postEapi(urlStr, apiPath, dataObj, overrideCookie, { signal = null, timeout = 6000 } = {}) {
     const useCookie = overrideCookie !== undefined ? overrideCookie : session.cookie;
     const form = new URLSearchParams(eapiEncrypt(apiPath, dataObj)).toString();
     const headers = {
@@ -359,7 +332,9 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
       'cookie': withClientCookie(useCookie),
     };
 
-    const resp = await sendHttp(urlStr, { method: 'POST', headers, body: form, timeout: 15000 });
+    const reqOpts = { method: 'POST', headers, body: form, timeout };
+    if (signal) reqOpts.signal = signal;
+    const resp = await sendHttp(urlStr, reqOpts);
     let json = null;
     try {
       json = JSON.parse(resp.body || '{}');
@@ -732,7 +707,13 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
     return { ok: true, cached: false, tracks };
   }
 
-  async function getSongUrl(songId, level = 'exhigh') {
+  async function getSongUrl(songId, level = 'exhigh', { signal = null } = {}) {
+    if (signal && signal.aborted) {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      throw err;
+    }
     const id = String(songId || '').trim();
     if (!id) return { ok: false, error: '缺少歌曲 id' };
     if (!session.cookie) return { ok: false, error: '尚未登录网易云账号' };
@@ -748,11 +729,23 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
           level: useLevel,
           encodeType: 'flac',
           header: JSON.stringify({ os: 'pc', appver: '2.10.13' }),
-        }
+        },
+        undefined,
+        { signal }
       );
       json = eapiResp.json;
     } catch (err) {
+      if ((signal && signal.aborted) || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'))) {
+        throw err;
+      }
       log('wy: eapi url fallback to weapi (' + ((err && err.message) || err) + ')');
+    }
+
+    if (signal && signal.aborted) {
+      const err = new Error('The operation was aborted');
+      err.name = 'AbortError';
+      err.code = 'ABORT_ERR';
+      throw err;
     }
 
     if (!json || (json.code !== 200 && json.code !== 301) || !Array.isArray(json.data) || !json.data.length) {
@@ -761,9 +754,12 @@ export function createNeteaseAccount({ lookup, log = () => {}, transport } = {})
           ids: [Number(id) || id],
           level: useLevel,
           encodeType: 'flac',
-        });
+        }, undefined, { signal });
         json = weapiResp.json;
       } catch (err) {
+        if ((signal && signal.aborted) || (err && (err.name === 'AbortError' || err.code === 'ABORT_ERR'))) {
+          throw err;
+        }
         return { ok: false, error: '网易云直链请求失败：' + ((err && err.message) || err) };
       }
     }

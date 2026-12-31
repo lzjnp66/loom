@@ -376,7 +376,8 @@
       ui.musicSource = target.dataset.musicSource;
       ui.musicResults = [];          // the old list belongs to the old platform
       ui.musicNote = "";
-      PW.renderMusic();
+      if ((ui.musicQuery || "").trim() && !ui.musicSearching && PW.doSearch) PW.doSearch();
+      else PW.renderMusic();
       return;
     }
 

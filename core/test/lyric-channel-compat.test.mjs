@@ -257,10 +257,12 @@ test('C# sources keep channel bridges, WebMessageAsJson fallback, and LayerPrevi
     'prompt requires z-index and DOMContentLoaded mount');
 
   const mainCs = read('src/MainWindow.cs');
-  assert.ok(mainCs.includes('_engine.Music.PlayingChanged += delegate'),
+  const playbackCs = read('src/MainWindow.Playback.cs');
+  assert.ok(
+    mainCs.includes('_engine.Music.PlayingChanged += delegate')
+      || (mainCs.includes('HookMusicEvents();') && playbackCs.includes('_engine.Music.PlayingChanged += delegate')),
     'MainWindow subscribes to Music.PlayingChanged to push playing=true after MediaOpened');
 
-  const playbackCs = read('src/MainWindow.Playback.cs');
   assert.ok(playbackCs.includes('StyleMoodHexFallback(entry.Style)'),
     'SyncTaskbarMoodColor falls back to entry.Style mood label when mood JSON is absent');
 

@@ -42,14 +42,16 @@ export function createFallback({ cacheDir, audioTool = null, ffmpeg = null, log 
     if (!fs.existsSync(output)) {
       let work = inflight.get(output);
       if (!work) {
-        work = transcode({ source, referer, output, audioTool, ffmpeg, log, loopback });
+        const rawWork = transcode({ source, referer, output, audioTool, ffmpeg, log, loopback });
+        work = rawWork.finally(() => inflight.delete(output));
+        work.catch(() => {});
         inflight.set(output, work);
-        work.finally(() => inflight.delete(output));
       }
       try { await work; }
       catch (error) {
         log('fallback: ' + source + ' failed: ' + ((error && error.message) || error));
-        return fail(res, 502, 'transcode failed: ' + ((error && error.message) || error));
+        const upstreamStatus = (error && Number(error.upstreamStatus)) || 0;
+        return fail(res, 502, 'transcode failed: ' + ((error && error.message) || error), upstreamStatus);
       }
     }
 
@@ -95,15 +97,19 @@ async function transcodeWithAudioTool({ source, referer, output, audioTool, log,
   let tempIn = null;
   if (isRemoteUrl(source)) {
     log('fallback: transcode ' + source + ' via loom-audio (loopback fetch)');
-    tempIn = await downloadAudioToTemp({
-      url: source,
-      referer,
-      loopback,
-      timeoutMs: TranscodeTimeoutMs,
-      maxBytes: 128 * 1024 * 1024,
-      truncateOnCap: false,
-      prefix: 'loom-audio-fb-',
-    });
+    try {
+      tempIn = await downloadAudioToTemp({
+        url: source,
+        referer,
+        loopback,
+        timeoutMs: TranscodeTimeoutMs,
+        maxBytes: 128 * 1024 * 1024,
+        truncateOnCap: false,
+        prefix: 'loom-audio-fb-',
+      });
+    } catch (err) {
+      throw markUpstreamIfApplicable(err);
+    }
     inputPath = tempIn;
   } else {
     log('fallback: transcode ' + source + ' via loom-audio');
@@ -154,11 +160,29 @@ async function transcode({ source, referer, output, audioTool, ffmpeg, log, loop
       await transcodeWithAudioTool({ source, referer, output, audioTool, log, loopback });
       return;
     } catch (err) {
+      if (err && err.upstreamError) throw err;
       if (!ffmpeg) throw err;
       log('fallback: loom-audio failed (' + ((err && err.message) || err) + '), falling back to ffmpeg');
     }
   }
   await transcodeWithFfmpeg({ source, referer, output, ffmpeg, log, loopback });
+}
+
+function markUpstreamIfApplicable(err) {
+  if (!err || typeof err !== 'object') return err;
+  const msg = String(err.message || '');
+  const httpMatch = /upstream HTTP (\d{3})/i.exec(msg);
+  if (httpMatch) {
+    err.upstreamError = true;
+    err.upstreamStatus = Number(httpMatch[1]);
+    return err;
+  }
+  const netCodes = new Set(['ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EAI_AGAIN']);
+  if ((err.code && netCodes.has(String(err.code))) || /timed out|timeout|socket hang up|network/i.test(msg)) {
+    err.upstreamError = true;
+    err.upstreamStatus = Number(err.upstreamStatus) || 0;
+  }
+  return err;
 }
 
 function serve(req, res, file) {
@@ -197,12 +221,19 @@ function key(source, referer) {
   return crypto.createHash('sha1').update(source + '|' + (referer || '')).digest('hex').slice(0, 20);
 }
 
-function fail(res, status, message) {
-  const body = JSON.stringify({ ok: false, error: message });
-  res.writeHead(status, {
+function fail(res, status, message, upstreamStatus = 0) {
+  const payload = upstreamStatus > 0
+    ? { ok: false, error: message, upstreamStatus }
+    : { ok: false, error: message };
+  const body = JSON.stringify(payload);
+  const headers = {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(body),
     'access-control-allow-origin': '*',
-  });
+  };
+  if (status === 502 && upstreamStatus > 0) {
+    headers['X-Loom-Upstream-Status'] = String(upstreamStatus);
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }

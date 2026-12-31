@@ -367,14 +367,7 @@ namespace PenguinWall
             HookLyricTapperEvents();
             HookVideoCoreEvents();
 
-            // A finished track advances the queue even when nobody is looking at the panel.
-            _engine.Music.Ended += delegate { AdvanceQueue(1, true); };
-            // MediaOpened / Play / Pause change Playing asynchronously; push musicState so UI accent updates immediately.
-            _engine.Music.PlayingChanged += delegate
-            {
-                if (Dispatcher.CheckAccess()) SendMusicState();
-                else Dispatcher.BeginInvoke(new Action(SendMusicState));
-            };
+            HookMusicEvents();
 
             // What the panel already knows before the user clicks anything: a track started from
             // the command line (--music / --music-lx) is a one-item queue.

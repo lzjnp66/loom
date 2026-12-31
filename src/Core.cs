@@ -519,6 +519,167 @@ namespace PenguinWall
             return url;
         }
 
+        private sealed class ResolveCancelToken
+        {
+            public volatile bool Cancelled;
+            public readonly object ReqLock = new object();
+            public HttpWebRequest ActiveReq;
+        }
+
+        /// <summary>
+        /// Unified music resolver (POST /v1/music/resolve) with real-time HttpWebRequest.Abort()
+        /// cancellation and cold-start WaitForReady race protection.
+        /// </summary>
+        public void ResolveMusic(Dictionary<string, object> payload, out Action cancel,
+            Action<Dictionary<string, object>, string> done)
+        {
+            ResolveCancelToken tokenState = new ResolveCancelToken();
+            string bodyJson = CreateJson().Serialize(payload ?? new Dictionary<string, object>());
+
+            cancel = delegate
+            {
+                tokenState.Cancelled = true;
+                HttpWebRequest reqToAbort = null;
+                lock (tokenState.ReqLock)
+                {
+                    reqToAbort = tokenState.ActiveReq;
+                    tokenState.ActiveReq = null;
+                }
+                if (reqToAbort != null)
+                {
+                    try { reqToAbort.Abort(); }
+                    catch (Exception) { }
+                }
+            };
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                lock (tokenState.ReqLock)
+                {
+                    if (tokenState.Cancelled || _stopping) return;
+                }
+
+                if (!_startInvoked && !_stopping) EnsureStarted("music");
+                lock (tokenState.ReqLock)
+                {
+                    if (tokenState.Cancelled || _stopping) return;
+                }
+
+                if (_port <= 0 && _startInvoked && !_stopping && (_status == "starting" || _status == "spawned"))
+                    WaitForReady(6000);
+
+                lock (tokenState.ReqLock)
+                {
+                    if (tokenState.Cancelled || _stopping) return;
+                }
+
+                int port = _port;
+                string authToken = _token;
+                if (port <= 0 || string.IsNullOrEmpty(authToken))
+                {
+                    if (!tokenState.Cancelled && !_stopping && done != null)
+                    {
+                        try { done(null, "边车没有响应（" + _status + "）"); }
+                        catch (Exception ex) { Log.Write("core: resolveMusic callback failed: " + ex.Message); }
+                    }
+                    return;
+                }
+
+                string respBody = null;
+                int status = 0;
+                try
+                {
+                    string url = "http://127.0.0.1:" + port + "/v1/music/resolve?token=" + Uri.EscapeDataString(authToken);
+                    byte[] bytes = Encoding.UTF8.GetBytes(bodyJson);
+                    HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url);
+                    request.Method = "POST";
+                    request.Proxy = null;
+                    request.Timeout = 25000;
+                    request.ReadWriteTimeout = 25000;
+                    request.KeepAlive = false;
+                    request.ContentType = "application/json; charset=utf-8";
+                    request.ContentLength = bytes.Length;
+
+                    lock (tokenState.ReqLock)
+                    {
+                        if (tokenState.Cancelled || _stopping) return;
+                        tokenState.ActiveReq = request;
+                    }
+
+                    using (Stream stream = request.GetRequestStream())
+                    {
+                        stream.Write(bytes, 0, bytes.Length);
+                    }
+                    using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
+                    {
+                        status = (int)response.StatusCode;
+                        respBody = ReadBody(response);
+                    }
+                }
+                catch (WebException ex)
+                {
+                    if (tokenState.Cancelled || _stopping) return;
+                    HttpWebResponse errResp = ex.Response as HttpWebResponse;
+                    if (errResp != null)
+                    {
+                        try
+                        {
+                            status = (int)errResp.StatusCode;
+                            respBody = ReadBody(errResp);
+                        }
+                        catch (Exception)
+                        {
+                            status = 0;
+                        }
+                        finally
+                        {
+                            try { errResp.Close(); } catch (Exception) { }
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    if (tokenState.Cancelled || _stopping) return;
+                    status = 0;
+                }
+                finally
+                {
+                    lock (tokenState.ReqLock)
+                    {
+                        tokenState.ActiveReq = null;
+                    }
+                }
+
+                if (tokenState.Cancelled || _stopping) return;
+
+                Dictionary<string, object> json = SafeDeserialize(respBody);
+                string error = null;
+                if (status == 200)
+                {
+                    if (json == null)
+                    {
+                        error = "边车回来的不是 JSON";
+                    }
+                    else
+                    {
+                        object okRaw;
+                        if (json.TryGetValue("ok", out okRaw) && okRaw is bool && !(bool)okRaw)
+                            error = Field(json, "error") ?? "解析失败";
+                    }
+                }
+                else
+                {
+                    error = Field(json, "error") ?? (status == 0 ? "边车没有响应（" + _status + "）" : "边车返回 " + status);
+                }
+
+                if (done != null)
+                {
+                    try { done(json, error); }
+                    catch (Exception ex) { Log.Write("core: resolveMusic callback failed: " + ex.Message); }
+                }
+            });
+        }
+
         /// <summary>`&name=..&singer=..&album=..&interval=..` for a panel row, or "".</summary>
         private static string TrackQuery(Dictionary<string, object> track)
         {

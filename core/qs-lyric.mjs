@@ -23,6 +23,9 @@ const SEO = 'https://api.qishui.com/luna/h5/seo_track';
 const LINE = /^\[(\d+),(\d+)\](.*)$/;
 const GROUP = /<(\d+),(\d+),(-?\d+)>([^<]*)/g;
 const STRIP = /[\s\u3000，。、！？；：""''《》〈〉（）【】…—～·,.!?;:"'()\[\]{}<>~`|]/g;
+const DEFAULT_BUDGET_MS = 8000;
+const RELAY_FAIL_THRESHOLD = 2;
+const RELAY_COOLDOWN_MS = 10 * 60 * 1000;
 
 /** 「今天我 寒夜里看雪飘过」和「今天我寒夜里看雪飘过」要能对上。 */
 export function normalize(text) {
@@ -166,25 +169,26 @@ export async function fetchQishuById({ id, json, log }) {
  */
 export async function fetchQishuKrc({ title, artist, durationMs, json, log, budgetMs }) {
   if (!title) return null;
-  // 中转搜索实测 5s 起步、偶尔十几秒（2026-11-26 见过 14s 一次），8s 会被撞死。
-  // 这个代价只出现在「一首歌第一次要歌词」时，之后走库里的缓存，所以给到 15s 上限。
-  const budget = Math.max(1000, budgetMs || 15000);
+  // 总预算默认收紧至 8000ms，避免首次抓词拖慢播放响应。
+  const budget = Math.max(1000, budgetMs || DEFAULT_BUDGET_MS);
   const until = Date.now() + budget;
   const left = () => Math.max(300, until - Date.now());
 
   const keyword = (String(title) + ' ' + String(artist || '')).trim();
   const startedAt = Date.now();
   const searchUrl = RELAY + '?action=search&keywords=' + encodeURIComponent(keyword) + '&page=1';
-  // 中转会偶发 5xx/超时（2026-11-26 实测 5 次全成，但同一分钟里也见过一次 504），
-  // 一次失败不代表这首歌没有；重试一次，还在预算里就再试。
+  // 中转会偶发 5xx/超时；一次失败在预算内重试一次，已超时则直接抛出不再等 400ms。
   let search = null;
   for (let attempt = 0; attempt < 2 && !search; attempt++) {
     try {
       search = await json(searchUrl, { timeout: left() });
     } catch (error) {
       if (attempt === 1) throw error;
+      if (Date.now() >= until) throw error;
       log('lyric: qishu search retry after ' + ((error && error.message) || error));
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      const sleepMs = Math.min(400, Math.max(0, until - Date.now()));
+      if (sleepMs <= 0) throw error;
+      await new Promise((resolve) => setTimeout(resolve, sleepMs));
     }
   }
   const list = (search && Array.isArray(search.list)) ? search.list : [];
@@ -242,8 +246,20 @@ export function trackIdFrom(text) {
   return digits ? digits.sort((a, b) => b.length - a.length)[0] : '';
 }
 
+function isRelayNetworkOr5xx(error) {
+  if (!error) return false;
+  const status = Number(error.statusCode || error.status || 0);
+  if (status >= 400 && status < 500) return false;
+  const msg = String(error.message || error || '');
+  if (/^HTTP\s+4\d\d\b/i.test(msg)) return false;
+  return true;
+}
+
 /** createApi 要用的那个服务：开关由内核传进来，关着就整个不建。 */
-export function createQishuLyric({ json, log }) {
+export function createQishuLyric({ json, log = () => {}, cooldownMs = RELAY_COOLDOWN_MS, now = Date.now }) {
+  let relayFailCount = 0;
+  let relayCooldownUntil = 0;
+
   return {
     /** 就地增强 doc，返回 { ok, id, matched } —— 失败也在返回值里说清楚。 */
     async enhance(doc, info, forced) {
@@ -253,17 +269,66 @@ export function createQishuLyric({ json, log }) {
       // 不换算的话下面那个时长闸门会把每一首都判成「另一版」——踩过。
       const raw = Number(info && info.interval) || 0;
       const durationMs = raw > 0 && raw < 10000 ? raw * 1000 : raw;
+
+      // forced：手动指定了汽水那首歌（id 或分享链接）——直连官方，不走中转也不受中转熔断影响。
+      if (forced) {
+        try {
+          const found = await fetchQishuById({ id: forced, json, log });
+          if (!found) return { ok: false, reason: 'no match' };
+          const matched = applyKrc(doc, parseQishuKrc(found.krc));
+          if (!matched) { log('lyric: qishu ' + found.id + ' words did not line up'); return { ok: false, reason: 'no line matched' }; }
+          log('lyric: qishu ' + found.id + ' word timing applied to ' + matched + ' line(s)');
+          return { ok: true, id: found.id, matched };
+        } catch (error) {
+          log('lyric: qishu failed - ' + ((error && error.message) || error));
+          return { ok: false, reason: 'error' };
+        }
+      }
+
+      const currentTime = now();
+      if (relayCooldownUntil > currentTime) {
+        log('lyric: qishu relay circuit open (' + Math.ceil((relayCooldownUntil - currentTime) / 1000) + 's left)');
+        return { ok: false, reason: 'circuit_open' };
+      }
+
+      let relayCalled = false;
+      let relaySucceeded = false;
+      let relayError = null;
+      const trackedJson = async (targetUrl, opts) => {
+        const isRelay = typeof targetUrl === 'string' && targetUrl.startsWith(RELAY);
+        if (isRelay) relayCalled = true;
+        try {
+          const res = await json(targetUrl, opts);
+          if (isRelay) relaySucceeded = true;
+          return res;
+        } catch (err) {
+          if (isRelay) relayError = err;
+          throw err;
+        }
+      };
+
       try {
-        // forced：手动指定了汽水那首歌（id 或分享链接）——不再搜，直接用。
-        const found = forced
-          ? await fetchQishuById({ id: forced, json, log })
-          : await fetchQishuKrc({ title, artist, durationMs, json, log });
+        const found = await fetchQishuKrc({ title, artist, durationMs, json: trackedJson, log });
+        if (relaySucceeded) {
+          relayFailCount = 0;
+          relayCooldownUntil = 0;
+        }
         if (!found) return { ok: false, reason: 'no match' };
         const matched = applyKrc(doc, parseQishuKrc(found.krc));
         if (!matched) { log('lyric: qishu ' + found.id + ' words did not line up'); return { ok: false, reason: 'no line matched' }; }
         log('lyric: qishu ' + found.id + ' word timing applied to ' + matched + ' line(s)');
         return { ok: true, id: found.id, matched };
       } catch (error) {
+        if (relaySucceeded) {
+          relayFailCount = 0;
+          relayCooldownUntil = 0;
+        } else if (relayCalled && isRelayNetworkOr5xx(relayError || error)) {
+          relayFailCount++;
+          if (relayFailCount >= RELAY_FAIL_THRESHOLD) {
+            relayCooldownUntil = now() + cooldownMs;
+            log('lyric: qishu relay circuit tripped for ' + Math.round(cooldownMs / 1000) + 's');
+          }
+        }
         log('lyric: qishu failed - ' + ((error && error.message) || error));
         return { ok: false, reason: 'error' };
       }

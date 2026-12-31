@@ -26,6 +26,14 @@ namespace PenguinWall
             new Regex("@name\\s+([^\\r\\n*]+)", RegexOptions.IgnoreCase);
         private static readonly Regex VersionPattern =
             new Regex("@version\\s+([^\\r\\n*]+)", RegexOptions.IgnoreCase);
+        private static readonly Regex BareLxPattern =
+            new Regex("\\blx\\.(?:on|send)\\s*\\(|\\blx\\.EVENT_NAMES\\b");
+
+        internal static bool LooksLikeLxScript(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return false;
+            return text.Contains("globalThis.lx") || BareLxPattern.IsMatch(text);
+        }
 
         public static string Folder
         {
@@ -88,7 +96,7 @@ namespace PenguinWall
                 string text = ReadHead(path, 4096);
                 if (text != null)
                 {
-                    if (!text.Contains("globalThis.lx")) row["note"] = "没有 globalThis.lx：可能不是 LX 音源脚本";
+                    if (!LooksLikeLxScript(text)) row["note"] = "没有 globalThis.lx 或 lx.on/lx.send：可能不是 LX 音源脚本";
                     Match name = NamePattern.Match(text);
                     if (name.Success) row["name"] = name.Groups[1].Value.Trim();
                     Match version = VersionPattern.Match(text);
@@ -146,9 +154,9 @@ namespace PenguinWall
                     error = "这是 LX 数据库里的 gz_ 格式，先解出 .js 再添加";
                     return null;
                 }
-                if (!text.Contains("globalThis.lx"))
+                if (!LooksLikeLxScript(text))
                 {
-                    error = "这个文件里没有 globalThis.lx，不像 LX 音源脚本";
+                    error = "这个文件里没有 globalThis.lx 或 lx.on/lx.send，不像 LX 音源脚本";
                     return null;
                 }
 
