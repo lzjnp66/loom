@@ -361,6 +361,17 @@ namespace PenguinWall
             if (isTrial) Toast("当前歌曲仅支持 30s 试听（无完整版权/备用音源）", "warn");
         }
 
+        private bool TryReplayFailedOrStoppedTrack(string origin)
+        {
+            if (_engine.Music.IsOpen || !string.IsNullOrEmpty(_engine.Music.Target) || _now == null)
+                return false;
+            if (_session != null && (_session.State == PlaybackState.Resolving || _session.State == PlaybackState.Opening))
+                return false;
+            Log.Write("music: " + origin + " replay failed/stopped track");
+            PlayTrack(CloneTrack(_now), _queueIndex, 0);
+            return true;
+        }
+
         private void OnMusicMediaOpened(string target)
         {
             if (_session == null || _session.State != PlaybackState.Opening) return;

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 
-import { probeAudioUrl } from '../proxy.mjs';
+import { createProxy, probeAudioUrl } from '../proxy.mjs';
 import { createMusicResolver } from '../music-resolver.mjs';
 import { createSearch } from '../search.mjs';
 import { createApi } from '../api.mjs';
@@ -488,4 +488,109 @@ test('search.mjs: platforms() has 5 real platforms and search("all") aggregates,
     getText: async () => { throw new Error('down'); },
   });
   await assert.rejects(() => failSearch.search('all', 'Beyond', 5), /down/);
+});
+
+test('createMusicResolver: deadHostCache short-circuits same provider+host timeouts without blocking other scripts, and formats Chinese timeout error', async () => {
+  const probeCalls = [];
+  const resolver = createMusicResolver({
+    lx: {
+      supports: () => true,
+      candidates: () => ['长青SVIP', '星海'],
+      async askScript(name, src) {
+        if (name === '长青SVIP') return `http://dead.example.com/song-${src}.mp3`;
+        return `http://dead.example.com/xinghai-${src}.mp3`;
+      },
+      reportOutcome() {},
+    },
+    search: {
+      async search(plat) {
+        if (plat === 'tx') {
+          return { tracks: [{ source: 'tx', id: 'tx-1', name: '晴天', singer: '周杰伦' }] };
+        }
+        return { tracks: [] };
+      },
+    },
+    probeAudioUrl: async (url) => {
+      probeCalls.push(url);
+      if (url.includes('song-')) {
+        return { ok: false, statusCode: 0, reason: 'timeout', error: 'probe timed out' };
+      }
+      return { ok: false, statusCode: 403, reason: 'http_403', error: 'HTTP 403' };
+    },
+  });
+
+  // First resolve with only 长青SVIP enabled across Step A (wy) and Step B (tx):
+  // dead.example.com times out once in Step A and MUST short-circuit in Step B.
+  const soleCalls = [];
+  const soleResolver = createMusicResolver({
+    lx: {
+      supports: () => true,
+      candidates: () => ['长青SVIP'],
+      async askScript(_name, src) { return `http://dead.example.com/song-${src}.mp3`; },
+      reportOutcome() {},
+    },
+    search: {
+      async search(plat) {
+        if (plat === 'tx') {
+          return { tracks: [{ source: 'tx', id: 'tx-1', name: '晴天', singer: '周杰伦' }] };
+        }
+        return { tracks: [] };
+      },
+    },
+    probeAudioUrl: async (url) => {
+      soleCalls.push(url);
+      return { ok: false, statusCode: 0, reason: 'timeout', error: 'probe timed out' };
+    },
+  });
+
+  const failRes = await soleResolver.resolve({
+    track: { source: 'wy', id: 'wy-1', name: '晴天', singer: '周杰伦' },
+    autoSwitch: true,
+  });
+  assert.equal(failRes.ok, false);
+  assert.equal(soleCalls.length, 1, 'same provider+host must short-circuit on Step B after Step A timeout');
+  assert.equal(failRes.error, '长青SVIP上游连接超时（可能已失效或网络不可达）');
+  assert.equal(soleResolver.stats().deadHostsCached, 1);
+
+  // Second script (星海) on the SAME host must NOT be blocked by 长青SVIP's deadHostCache entry.
+  const mixedRes = await resolver.resolve({
+    track: { source: 'wy', id: 'wy-1', name: '晴天', singer: '周杰伦' },
+    autoSwitch: true,
+  });
+  assert.equal(mixedRes.ok, false);
+  assert.ok(probeCalls.includes('http://dead.example.com/song-wy.mp3'));
+  assert.ok(!probeCalls.includes('http://dead.example.com/song-tx.mp3'), '长青SVIP Step B must short-circuit dead host');
+  assert.ok(probeCalls.includes('http://dead.example.com/xinghai-wy.mp3'), 'other script must not be blocked by deadHostCache');
+});
+
+test('createProxy: auto-infers Referer for music.126.net when ref= query param is omitted', async () => {
+  let seenReferer = '';
+  const fwdProxy = await startServer((req, res) => {
+    seenReferer = req.headers.referer || '';
+    res.writeHead(200, { 'content-type': 'audio/mpeg', 'content-length': '8' });
+    res.end('ID3audio');
+  });
+  const proxyHandler = createProxy();
+  const loomProxySrv = await startServer((req, res) => {
+    proxyHandler(req, res, new URL(req.url, 'http://127.0.0.1'));
+  });
+
+  const prevProxy = process.env.PENGUIN_HTTP_PROXY;
+  const prevNoProxy = process.env.NO_PROXY;
+  process.env.PENGUIN_HTTP_PROXY = fwdProxy.base;
+  delete process.env.NO_PROXY;
+  try {
+    const target = encodeURIComponent('http://m701.music.126.net/song.mp3');
+    const resp = await fetch(`${loomProxySrv.base}/proxy?u=${target}`);
+    assert.equal(resp.status, 200);
+    assert.equal(await resp.text(), 'ID3audio');
+    assert.equal(seenReferer, 'https://music.163.com/');
+  } finally {
+    if (prevProxy === undefined) delete process.env.PENGUIN_HTTP_PROXY;
+    else process.env.PENGUIN_HTTP_PROXY = prevProxy;
+    if (prevNoProxy === undefined) delete process.env.NO_PROXY;
+    else process.env.NO_PROXY = prevNoProxy;
+    await loomProxySrv.close();
+    await fwdProxy.close();
+  }
 });

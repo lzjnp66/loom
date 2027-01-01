@@ -11,6 +11,8 @@ const PROBE_POSITIVE_TTL_MS = 60 * 1000;
 const PROBE_POSITIVE_MAX = 200;
 const DEAD_URL_TTL_MS = 120 * 1000;
 const DEAD_URL_MAX = 300;
+const DEAD_HOST_TTL_MS = 60 * 1000;
+const DEAD_HOST_MAX = 100;
 const STEP_B_PLATFORMS = ['wy', 'tx', 'kw', 'kg'];
 const STEP_B_SEARCH_TIMEOUT_MS = 5000;
 
@@ -190,6 +192,13 @@ function withTimeoutAndAbort(promiseFactory, timeoutMs, signal) {
   });
 }
 
+function isTransportFailure(probeResult) {
+  if (!probeResult) return false;
+  if (probeResult.reason === 'timeout' || probeResult.reason === 'network_error') return true;
+  const code = Number(probeResult.statusCode || 0);
+  return code === 522 || code === 502 || code === 503 || code === 504;
+}
+
 function buildFailureMessage(attempts) {
   if (!Array.isArray(attempts) || attempts.length === 0) {
     return '没有可用的音源或账号';
@@ -202,6 +211,11 @@ function buildFailureMessage(attempts) {
     if (name.includes('长青') && (status === 522 || /\b522\b/.test(errText))) {
       return '长青SVIP音源上游不可达（HTTP 522）';
     }
+  }
+  const withTimeout = attempts.find((a) => a && !a.ok && (a.reason === 'timeout' || /probe timed out/i.test(String(a.error || ''))));
+  if (withTimeout) {
+    const label = withTimeout.scriptName || withTimeout.provider || withTimeout.source || '音源';
+    return label + '上游连接超时（可能已失效或网络不可达）';
   }
   const withStatus = attempts.find((a) => a && !a.ok && Number(a.statusCode) > 0);
   if (withStatus) {
@@ -227,6 +241,7 @@ export function createMusicResolver({
 } = {}) {
   const probePositiveCache = new Map(); // url -> { at, res }
   const deadUrlCache = new Map();       // url -> { at, reason, statusCode, error }
+  const deadHostCache = new Map();      // `${providerKey}|${host}` -> { at, reason, statusCode, error }
 
   function pruneCaches(now = Date.now()) {
     for (const [k, v] of probePositiveCache.entries()) {
@@ -235,11 +250,15 @@ export function createMusicResolver({
     for (const [k, v] of deadUrlCache.entries()) {
       if (!v || now - v.at >= DEAD_URL_TTL_MS) deadUrlCache.delete(k);
     }
+    for (const [k, v] of deadHostCache.entries()) {
+      if (!v || now - v.at >= DEAD_HOST_TTL_MS) deadHostCache.delete(k);
+    }
   }
 
   function clearCaches() {
     probePositiveCache.clear();
     deadUrlCache.clear();
+    deadHostCache.clear();
   }
 
   function stats() {
@@ -247,6 +266,7 @@ export function createMusicResolver({
     return {
       probePositiveCached: probePositiveCache.size,
       deadUrlsCached: deadUrlCache.size,
+      deadHostsCached: deadHostCache.size,
     };
   }
 
@@ -260,13 +280,33 @@ export function createMusicResolver({
     return true;
   }
 
-  async function probeWithCache(url, referer, excludeUrls, signal) {
+  async function probeWithCache(url, referer, excludeUrls, signal, providerKey = '') {
     checkAborted(signal);
     if (excludeUrls && excludeUrls.has(url)) {
       return { ok: false, skipped: true, statusCode: 0, reason: 'excluded', error: 'url excluded' };
     }
 
+    let host = '';
+    try { host = new URL(url).host.toLowerCase(); } catch { host = ''; }
+    const hostKey = (providerKey && host) ? (providerKey + '|' + host) : '';
+
     const now = Date.now();
+    if (hostKey) {
+      const deadHostHit = deadHostCache.get(hostKey);
+      if (deadHostHit) {
+        if (now - deadHostHit.at < DEAD_HOST_TTL_MS) {
+          return {
+            ok: false,
+            cached: true,
+            statusCode: deadHostHit.statusCode || 0,
+            reason: deadHostHit.reason || 'dead_host_cached',
+            error: deadHostHit.error || deadHostHit.reason || 'dead host',
+          };
+        }
+        deadHostCache.delete(hostKey);
+      }
+    }
+
     const deadHit = deadUrlCache.get(url);
     if (deadHit) {
       if (now - deadHit.at < DEAD_URL_TTL_MS) {
@@ -295,6 +335,7 @@ export function createMusicResolver({
     }
 
     if (res && res.ok) {
+      if (hostKey) deadHostCache.delete(hostKey);
       setBoundedCache(probePositiveCache, url, { at: Date.now(), res }, PROBE_POSITIVE_MAX);
       return res;
     }
@@ -305,12 +346,21 @@ export function createMusicResolver({
       reason: (res && res.reason) || 'probe_failed',
       error: (res && res.error) || 'probe failed',
     };
+    const failedAt = Date.now();
     setBoundedCache(deadUrlCache, url, {
-      at: Date.now(),
+      at: failedAt,
       reason: failed.reason,
       statusCode: failed.statusCode,
       error: failed.error,
     }, DEAD_URL_MAX);
+    if (hostKey && isTransportFailure(failed)) {
+      setBoundedCache(deadHostCache, hostKey, {
+        at: failedAt,
+        reason: failed.reason,
+        statusCode: failed.statusCode,
+        error: failed.error,
+      }, DEAD_HOST_MAX);
+    }
     return failed;
   }
 
@@ -379,7 +429,7 @@ export function createMusicResolver({
       return null;
     }
 
-    const probe = await probeWithCache(candidateUrl, refererFor(source), ctx.excludeUrls, ctx.signal);
+    const probe = await probeWithCache(candidateUrl, refererFor(source), ctx.excludeUrls, ctx.signal, provider);
     if (!probe.ok) {
       ctx.attempts.push({
         step: stepName,
@@ -508,7 +558,7 @@ export function createMusicResolver({
         continue;
       }
 
-      const probe = await probeWithCache(candidateUrl, refererFor(source), ctx.excludeUrls, ctx.signal);
+      const probe = await probeWithCache(candidateUrl, refererFor(source), ctx.excludeUrls, ctx.signal, provider);
       if (!probe.ok) {
         if (scriptName && typeof lx.reportOutcome === 'function') {
           lx.reportOutcome(scriptName, false, {

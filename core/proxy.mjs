@@ -15,6 +15,24 @@ const maxRedirects = 4;
 const upstreamTimeoutMs = 8000;
 const idleTimeoutMs = 20000;
 
+function inferDefaultReferer(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
+  if (!host) return null;
+  if (host === 'music.126.net' || host.endsWith('.music.126.net')
+    || host === 'music.163.com' || host.endsWith('.music.163.com')) {
+    return 'https://music.163.com/';
+  }
+  if (host === 'qqmusic.qq.com' || host.endsWith('.qqmusic.qq.com')
+    || host === 'y.qq.com' || host.endsWith('.y.qq.com')
+    || host === 'qpic.cn' || host.endsWith('.qpic.cn')) {
+    return 'https://y.qq.com/';
+  }
+  if (host === 'kuwo.cn' || host.endsWith('.kuwo.cn')) return 'https://www.kuwo.cn/';
+  if (host === 'kugou.com' || host.endsWith('.kugou.com')) return 'https://www.kugou.com/';
+  if (host === 'migu.cn' || host.endsWith('.migu.cn')) return 'https://music.migu.cn/';
+  return null;
+}
+
 export function createProxy({ log = () => {}, lookup = null } = {}) {
   /**
    * GET/HEAD /proxy?u=<absolute url>[&ref=<referer>][&ua=<user agent>]
@@ -35,7 +53,7 @@ export function createProxy({ log = () => {}, lookup = null } = {}) {
     }
 
     const range = req.headers.range || null;
-    const referer = url.searchParams.get('ref') || null;
+    const referer = url.searchParams.get('ref') || inferDefaultReferer(upstreamUrl.hostname);
     const userAgent = url.searchParams.get('ua') || DEFAULT_UA;
 
     const ac = new AbortController();
@@ -256,8 +274,8 @@ export async function probeAudioUrl(targetUrl, {
       };
       const onData = (chunk) => {
         if (!chunk || chunk.length === 0) return;
-        upstream.stream.destroy();
         done(resolve, chunk);
+        upstream.stream.destroy();
       };
       const onEnd = () => done(resolve, Buffer.alloc(0));
       const onError = (err) => done(reject, err);

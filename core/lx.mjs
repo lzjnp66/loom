@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { isLoopbackHost, normalizeHostname, requestTransport } from './net-transport.mjs';
+import { isLoopbackHost, isPrivateIp, normalizeHostname, requestTransport } from './net-transport.mjs';
 
 const MaxBody = 8 * 1024 * 1024;
 const InitTimeoutMs = 12000;
@@ -405,15 +405,36 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     const normHost = normalizeHostname(url.hostname);
     const isLoopback = isLoopbackHost(normHost);
     const allowLoopback = isLoopback && state.allowed.has(normHost);
-    if (isLoopback ? !allowLoopback : !state.allowed.has(normHost)) {
+    if (isLoopback && !allowLoopback) {
       log('lx: ' + state.name + ' tried a blocked host: ' + url.host);
       return reply({ err: 'host not allowed: ' + url.host });
+    }
+    if (!isLoopback && isPrivateIp(normHost)) {
+      log('lx: ' + state.name + ' tried a blocked private host: ' + url.host);
+      return reply({ err: 'SSRF blocked address: ' + url.host });
     }
 
     const rawOpts = message.options || {};
     let reqBody = rawOpts.body === undefined ? null : rawOpts.body;
     if (reqBody && typeof reqBody === 'object' && reqBody.type === 'Buffer' && Array.isArray(reqBody.data)) {
       reqBody = Buffer.from(reqBody.data);
+    }
+
+    const method = String(rawOpts.method || 'GET').toUpperCase();
+    const reqHeaders = rawOpts.headers || {};
+    let truncateOn200Bytes = 0;
+    if (method === 'GET' && reqHeaders && typeof reqHeaders === 'object') {
+      for (const [k, v] of Object.entries(reqHeaders)) {
+        if (String(k).toLowerCase() !== 'range') continue;
+        const m = /^bytes\s*=\s*0\s*-\s*(\d+)$/i.exec(String(v || '').trim());
+        if (m) {
+          const end = Number(m[1]);
+          if (Number.isFinite(end) && end >= 0) {
+            truncateOn200Bytes = Math.min(MaxBody, Math.max(end + 1, 65536));
+          }
+        }
+        break;
+      }
     }
 
     const hasFollowMax = rawOpts.follow_max !== undefined && rawOpts.follow_max !== null
@@ -423,25 +444,28 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     const timeoutMs = Math.min(Math.max(Number(rawOpts.timeout) || 10000, 100), 20000);
 
     requestTransport(url.toString(), {
-      method: rawOpts.method || 'GET',
-      headers: rawOpts.headers || {},
+      method,
+      headers: reqHeaders,
       body: reqBody,
       timeoutMs,
       lookup,
       followRedirect,
       maxRedirects,
       maxBytes: MaxBody,
+      truncateOn200Bytes,
       binary: !!rawOpts.binary,
       decompress: true,
       ssrfProtect: true,
       allowLoopback,
     }).then(
       (result) => {
+        const bytes = result.rawBuffer ? result.rawBuffer.length : 0;
         if (rawOpts.binary) {
           reply({
             statusCode: result.statusCode,
             statusMessage: result.statusMessage || '',
             headers: result.headers,
+            bytes,
             body: result.rawBuffer,
             raw: result.rawBuffer,
           });
@@ -453,6 +477,7 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
             statusCode: result.statusCode,
             statusMessage: result.statusMessage || '',
             headers: result.headers,
+            bytes,
             body: parseBody(text),
             raw: text,
           });
@@ -551,7 +576,7 @@ function decodeScript(raw) {
   return null;
 }
 
-/** Every host the script itself names (including bracketed IPv6). That is the whole allow-list. */
+/** Extracts explicit hosts named in script source (used as the loopback allowlist; public hosts go through SSRF protection). */
 function hostsIn(text) {
   const hosts = new Set();
   for (const match of String(text || '').matchAll(/https?:\/\/(\[[0-9a-f:.%]+\]|[a-z0-9][a-z0-9.-]*)/gi)) {

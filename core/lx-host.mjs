@@ -188,13 +188,18 @@ process.on('message', (message) => {
       if (!Buffer.isBuffer(body) && body !== null && body !== undefined) body = toBuffer(body);
       if (!Buffer.isBuffer(raw) && raw !== null && raw !== undefined) raw = toBuffer(raw);
     }
-    return cb(null, {
+    const bytes = typeof message.bytes === 'number'
+      ? message.bytes
+      : (Buffer.isBuffer(raw) ? raw.length : (typeof raw === 'string' ? Buffer.byteLength(raw) : 0));
+    const respObj = {
       statusCode: message.statusCode,
       statusMessage: message.statusMessage || '',
       headers: message.headers || {},
+      bytes,
       body,
       raw,
-    });
+    };
+    return cb(null, respObj, body);
   }
 
   if (message.type === 'ask') {

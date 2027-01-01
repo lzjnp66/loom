@@ -786,3 +786,149 @@ send(EVENT_NAMES.inited, {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lx.mjs dynamic public host: SSRF-blocks private IP, allows dynamic public host via proxy, reports bytes & 3rd cb arg, and truncates ignored Range GET 200', async () => {
+  const proxySeen = [];
+  const proxySrv = await startServer((req, res) => {
+    proxySeen.push({ url: req.url, method: req.method });
+    res.writeHead(200, { 'content-type': 'audio/mpeg' });
+    res.end('ID3proxied-ok');
+  });
+
+  const bigSrv = await startServer((req, res) => {
+    res.writeHead(200, {
+      'content-type': 'audio/mpeg',
+      'content-length': String(10 * 1024 * 1024),
+    });
+    let sent = 0;
+    const chunk = Buffer.alloc(65536, 0x41);
+    let stopped = false;
+    res.on('close', () => { stopped = true; });
+    const pump = () => {
+      while (!stopped && sent < 10 * 1024 * 1024) {
+        const ok = res.write(chunk);
+        sent += chunk.length;
+        if (!ok) {
+          res.once('drain', pump);
+          return;
+        }
+      }
+      if (!stopped) res.end();
+    };
+    pump();
+  });
+
+  const dir = makeTempDir('loom-lx-dyn-');
+  // Deliberately do NOT mention m701.music.126.net or 192.168.1.10 in script source.
+  const scriptText = `
+// @name DynamicHostTest
+const { EVENT_NAMES, on, send, request } = lx;
+function reqAsync(url, opts) {
+  return new Promise((resolve) => {
+    request(url, opts || { timeout: 2500 }, (err, resp, body) => {
+      if (err) resolve({ ok: false, err: err.message });
+      else resolve({
+        ok: true,
+        statusCode: resp.statusCode,
+        bytes: resp.bytes,
+        body: resp.body,
+        thirdArg: body,
+      });
+    });
+  });
+}
+on(EVENT_NAMES.request, async ({ info }) => {
+  if (info.mode === 'ssrf') {
+    const dynHost = await reqAsync(info.dynUrl);
+    const privLit = await reqAsync(info.privUrl);
+    const rangeBig = await reqAsync('${bigSrv.base}/big.mp3', {
+      method: 'GET',
+      headers: { Range: 'bytes=0-2047' },
+      binary: true,
+      timeout: 3000,
+    });
+    return {
+      dynHost,
+      privLit,
+      rangeBigOk: rangeBig.ok,
+      rangeBigStatus: rangeBig.statusCode,
+      rangeBigBytes: rangeBig.bytes,
+      rangeBigErr: rangeBig.err || '',
+    };
+  }
+  return await reqAsync(info.dynUrl);
+});
+send(EVENT_NAMES.inited, {
+  status: true,
+  sources: { wy: { actions: ['musicUrl'] } },
+});
+`;
+  fs.writeFileSync(path.join(dir, 'dyn.js'), scriptText, 'utf8');
+
+  const prevProxy = process.env.PENGUIN_HTTP_PROXY;
+  const prevNoProxy = process.env.NO_PROXY;
+  delete process.env.NO_PROXY;
+
+  const privateLookup = (_host, opts, cb) => {
+    if (opts && opts.all) return cb(null, [{ address: '10.0.0.1', family: 4 }]);
+    return cb(null, '10.0.0.1', 4);
+  };
+
+  let lx1 = null;
+  let lx2 = null;
+  try {
+    // (a) Dynamic public host resolves to 10.0.0.1 -> SSRF blocked (NOT host not allowed);
+    //     dynamic private literal IP -> SSRF blocked;
+    //     Range GET returning HTTP 200 with 10MB body -> truncated cleanly instead of >8MB error.
+    process.env.PENGUIN_HTTP_PROXY = 'off';
+    lx1 = createLx({ folder: dir, lookup: privateLookup });
+    lx1.start();
+    assert.equal(await lx1.waitReady(4000), true);
+    const r1 = await lx1.ask('wy', 'musicUrl', {
+      mode: 'ssrf',
+      dynUrl: 'http://m701.music.126.net/song.mp3',
+      privUrl: 'http://192.168.1.10/test',
+    });
+    assert.equal(r1.dynHost.ok, false);
+    assert.match(r1.dynHost.err, /SSRF blocked/i);
+    assert.doesNotMatch(r1.dynHost.err, /host not allowed/i);
+
+    assert.equal(r1.privLit.ok, false);
+    assert.match(r1.privLit.err, /SSRF blocked/i);
+
+    assert.equal(r1.rangeBigOk, true, 'expected truncated Range GET 200, got: ' + r1.rangeBigErr);
+    assert.equal(r1.rangeBigStatus, 200);
+    assert.equal(r1.rangeBigBytes, 65536);
+    lx1.stop();
+    lx1 = null;
+
+    // (b) Dynamic public host NOT in script source succeeds via HTTP proxy,
+    //     returning resp.bytes > 0 and 3rd callback arg `body`.
+    process.env.PENGUIN_HTTP_PROXY = proxySrv.base;
+    lx2 = createLx({ folder: dir });
+    lx2.start();
+    assert.equal(await lx2.waitReady(4000), true);
+    const r2 = await lx2.ask('wy', 'musicUrl', {
+      mode: 'proxy',
+      dynUrl: 'http://m701.music.126.net/audio.mp3',
+    });
+    assert.equal(r2.ok, true, 'expected proxied dynamic host to succeed, got: ' + (r2.err || ''));
+    assert.equal(r2.statusCode, 200);
+    assert.equal(r2.bytes, Buffer.byteLength('ID3proxied-ok'));
+    assert.equal(r2.body, 'ID3proxied-ok');
+    assert.equal(r2.thirdArg, 'ID3proxied-ok');
+    assert.ok(proxySeen.some((p) => p.url === 'http://m701.music.126.net/audio.mp3'));
+  } finally {
+    if (lx1) lx1.stop();
+    if (lx2) lx2.stop();
+    if (prevProxy === undefined) delete process.env.PENGUIN_HTTP_PROXY;
+    else process.env.PENGUIN_HTTP_PROXY = prevProxy;
+    if (prevNoProxy === undefined) delete process.env.NO_PROXY;
+    else process.env.NO_PROXY = prevNoProxy;
+    if (typeof bigSrv.server.closeAllConnections === 'function') bigSrv.server.closeAllConnections();
+    if (typeof proxySrv.server.closeAllConnections === 'function') proxySrv.server.closeAllConnections();
+    await bigSrv.close();
+    await proxySrv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

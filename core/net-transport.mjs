@@ -571,7 +571,7 @@ function openHopStream(urlObj, {
   });
 }
 
-function readStreamBody(stream, { method, maxBytes, signal }) {
+function readStreamBody(stream, { method, maxBytes, truncateBytes = 0, signal }) {
   return new Promise((resolve, reject) => {
     if (method === 'HEAD') {
       stream.resume();
@@ -604,6 +604,15 @@ function readStreamBody(stream, { method, maxBytes, signal }) {
     stream.on('data', (chunk) => {
       if (settled) return;
       total += chunk.length;
+      if (truncateBytes > 0 && total >= truncateBytes) {
+        chunks.push(chunk);
+        settled = true;
+        detach();
+        const truncated = Buffer.concat(chunks).subarray(0, truncateBytes);
+        resolve(truncated);
+        stream.destroy();
+        return;
+      }
       if (total > maxBytes) {
         settled = true;
         detach();
@@ -728,6 +737,7 @@ export async function requestTransport(targetUrl, {
   signal = null,
   maxRedirects = DEFAULT_MAX_REDIRECTS,
   maxBytes = DEFAULT_MAX_BYTES,
+  truncateOn200Bytes = 0,
   followRedirect = true,
   binary = false,
   encoding = '',
@@ -757,9 +767,11 @@ export async function requestTransport(targetUrl, {
     defaultAcceptEncoding: decompress === false ? 'identity' : 'gzip, deflate, br',
   });
 
+  const truncateBytes = (hop.statusCode === 200 && truncateOn200Bytes > 0) ? truncateOn200Bytes : 0;
   const rawCompressed = await readStreamBody(hop.stream, {
     method: upperMethod,
     maxBytes: limitBytes,
+    truncateBytes,
     signal,
   });
 

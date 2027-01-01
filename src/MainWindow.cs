@@ -1292,6 +1292,7 @@ namespace PenguinWall
         /// <summary>Play/pause from anywhere (panel, tray, a media key).</summary>
         public void ToggleMusic(string origin)
         {
+            if (TryReplayFailedOrStoppedTrack(origin)) return;
             MusicEngine music = _engine.Music;
             music.Toggle();
             if (music.Playing) OnMusicPlaybackStarted();
