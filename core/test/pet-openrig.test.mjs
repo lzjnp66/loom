@@ -160,6 +160,26 @@ test('LoomOpenRigMath pure helpers and factory routing', () => {
   const r2 = sandbox.PetRendererFactory.create('orig');
   assert.ok(r1 instanceof sandbox.LoomOpenRigRenderer && r1 instanceof sandbox.PetRenderer);
   assert.ok(r2 instanceof sandbox.LoomOpenRigRenderer && r2 instanceof sandbox.PetRenderer);
+
+  // computeOpenRigLocomotionParams for multi-view vs legacy single-view rigs
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const multiParams = { ParamViewMode: true, ParamWalkSpeed: true, ParamFacing: true };
+  assert.deepEqual(plain(math.computeOpenRigLocomotionParams('walk', -1, multiParams)), {
+    smooth: { ParamWalkSpeed: 1 },
+    immediate: { ParamViewMode: 1, ParamFacing: -1 },
+  });
+  assert.deepEqual(plain(math.computeOpenRigLocomotionParams('walk', 1, multiParams)), {
+    smooth: { ParamWalkSpeed: 1 },
+    immediate: { ParamViewMode: 1, ParamFacing: 1 },
+  });
+  assert.deepEqual(plain(math.computeOpenRigLocomotionParams('idle', -1, multiParams)), {
+    smooth: {},
+    immediate: { ParamViewMode: 0, ParamWalkSpeed: 0 },
+  });
+  assert.deepEqual(plain(math.computeOpenRigLocomotionParams('walk', 1, {})), {
+    smooth: {},
+    immediate: {},
+  });
 });
 
 test('LoomOpenRigRenderer lifecycle, no-WebGL2 fallback, and fresh canvas swap across Live2D <-> OpenRig', () => {
@@ -272,6 +292,7 @@ test('vendored OpenRig runtime executes RigRuntime.step and DriverBlender.step i
 
   const api = sb.LoomOpenRig;
   assert.ok(api && api.RigRuntime && api.getBuiltinModifierPlugins && api.DriverBlender && api.PresetBlendDriver);
+  assert.ok(api.MotionPlayer && api.MotionParameterDriver, 'MotionPlayer and MotionParameterDriver exported');
 
   const project = {
     schemaVersion: '0.4.0',
@@ -322,4 +343,44 @@ test('vendored OpenRig runtime executes RigRuntime.step and DriverBlender.step i
   assert.equal(frame.height, 256);
   assert.equal(frame.meshes.length, 1);
   assert.ok(frame.meshes[0].vertices.length > 0, 'RigRuntime evaluates mesh vertices');
+
+  // Verify 2-view PartSlot subtree visibility propagation inside VM
+  const slotProj = {
+    schemaVersion: '0.6.0',
+    meta: { name: 'SlotSmoke', canvas: { width: 256, height: 256 } },
+    assets: { a: { path: 'assets/a.png', width: 32, height: 32 } },
+    parameters: [{ id: 'ParamViewMode', name: 'View', min: 0, max: 1, default: 0, group: 'View' }],
+    nodes: [
+      { id: 'view_front', type: 'rotation_deformer', name: 'F', parentId: null, position: [0, 0], rotation: 0, scale: [1, 1] },
+      { id: 'view_side', type: 'rotation_deformer', name: 'S', parentId: null, position: [0, 0], rotation: 0, scale: [1, 1] },
+      { id: 'm_front', type: 'mesh', name: 'MF', parentId: 'view_front', assetId: 'a', position: [0, 0], pivot: [0.5, 0.5], rotation: 0, scale: [1, 1], opacity: 1, drawOrder: 0, visible: true, blendMode: 'normal', zDepth: 0, meshSpec: { kind: 'grid', cols: 2, rows: 2 } },
+      { id: 'm_side', type: 'mesh', name: 'MS', parentId: 'view_side', assetId: 'a', position: [0, 0], pivot: [0.5, 0.5], rotation: 0, scale: [1, 1], opacity: 1, drawOrder: 1, visible: true, blendMode: 'normal', zDepth: 0, meshSpec: { kind: 'grid', cols: 2, rows: 2 } },
+    ],
+    keyforms: [],
+    modifiers: [],
+    physics: [],
+    glue: [],
+    motions: [],
+    ikConstraints: [],
+    slots: [
+      {
+        id: 'slot_view',
+        name: 'View',
+        paramId: 'ParamViewMode',
+        defaultPartId: 'view_front',
+        options: [
+          { partId: 'view_front', min: -0.5, max: 0.4999 },
+          { partId: 'view_side', min: 0.5, max: 1.5 },
+        ],
+      },
+    ],
+    presets: {},
+  };
+  const slotRt = new api.RigRuntime(slotProj, api.getBuiltinModifierPlugins());
+  const fFront = slotRt.step(0, { ParamViewMode: 0 }, false);
+  assert.equal(fFront.meshes.find((m) => m.nodeId === 'm_front').visible, true);
+  assert.equal(fFront.meshes.find((m) => m.nodeId === 'm_side').visible, false);
+  const fSide = slotRt.step(0, { ParamViewMode: 1 }, false);
+  assert.equal(fSide.meshes.find((m) => m.nodeId === 'm_front').visible, false);
+  assert.equal(fSide.meshes.find((m) => m.nodeId === 'm_side').visible, true);
 });

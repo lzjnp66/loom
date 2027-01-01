@@ -84,8 +84,33 @@
     out.modifiers = Array.isArray(src.modifiers) ? src.modifiers : [];
     out.physics = Array.isArray(src.physics) ? src.physics : [];
     out.glue = Array.isArray(src.glue) ? src.glue : [];
+    out.motions = Array.isArray(src.motions) ? src.motions : [];
+    out.ikConstraints = Array.isArray(src.ikConstraints) ? src.ikConstraints : [];
+    out.slots = Array.isArray(src.slots) ? src.slots : [];
     out.presets = (src.presets && typeof src.presets === "object" && !Array.isArray(src.presets)) ? src.presets : {};
     return out;
+  }
+
+  function computeOpenRigLocomotionParams(stateName, facing, paramSet) {
+    var ps = (paramSet && typeof paramSet === "object") ? paramSet : {};
+    var smooth = {};
+    var immediate = {};
+    var isWalk = stateName === "walk";
+    var dir = (facing === -1) ? -1 : 1;
+
+    if (isWalk) {
+      if (ps.ParamWalkSpeed) smooth.ParamWalkSpeed = 1;
+      if (ps.ParamViewMode) immediate.ParamViewMode = 1;
+      if (ps.ParamFacing) immediate.ParamFacing = dir;
+    } else {
+      if (ps.ParamViewMode) {
+        immediate.ParamViewMode = 0;
+        if (ps.ParamWalkSpeed) immediate.ParamWalkSpeed = 0;
+      } else if (ps.ParamWalkSpeed) {
+        smooth.ParamWalkSpeed = 0;
+      }
+    }
+    return { smooth: smooth, immediate: immediate };
   }
 
   function computeOpenRigGazeParams(gx, gy, walkBias, beatSway, beatPulse) {
@@ -332,6 +357,7 @@
     this._presetDriver = null;
     this._contentBounds = null;
     this._lastFrame = null;
+    this._paramSet = {};
 
     this._ready = false;
     this._failed = false;
@@ -561,6 +587,26 @@
       var restFrame = runtime.step(0, {}, false);
       var bounds = measureContentBounds(restFrame);
 
+      var paramSet = {};
+      if (Array.isArray(project.parameters)) {
+        for (var pi = 0; pi < project.parameters.length; pi++) {
+          if (project.parameters[pi] && project.parameters[pi].id) {
+            paramSet[project.parameters[pi].id] = true;
+          }
+        }
+      }
+      if (typeof runtime.getAllParameters === "function") {
+        var allParams = runtime.getAllParameters();
+        if (Array.isArray(allParams)) {
+          for (var ai = 0; ai < allParams.length; ai++) {
+            if (allParams[ai] && allParams[ai].id) {
+              paramSet[allParams[ai].id] = true;
+            }
+          }
+        }
+      }
+      self._paramSet = paramSet;
+
       var blender = new api.DriverBlender(project.parameters, { smoothingHz: 14 });
       var gazeDriver = {
         id: "loom-gaze",
@@ -574,13 +620,30 @@
           var gx = self._gazeEnabled ? self._gazeX : 0;
           var gy = self._gazeEnabled ? self._gazeY : 0;
           if (!self._gazeEnabled && self.beatPulse <= 0.05) return {};
-          var walkBias = (self.stateName === "walk") ? (self.facing * 0.28) : 0;
           var beatSway = self.beatPulse * Math.sin(self._timeSec * 8.0) * 6.0;
+          if (self.stateName === "walk" && self._paramSet && self._paramSet.ParamViewMode) {
+            var sideSign = self.facing === -1 ? -1 : 1;
+            return computeOpenRigGazeParams(gx * sideSign * 0.35, gy * 0.35, 0, beatSway, self.beatPulse);
+          }
+          var walkBias = (self.stateName === "walk") ? (self.facing * 0.28) : 0;
           return computeOpenRigGazeParams(gx, gy, walkBias, beatSway, self.beatPulse);
         },
         dispose: function () {}
       };
       var presetDriver = new api.PresetBlendDriver({ id: "preset", priority: 30 });
+      var walkDriver = {
+        id: "loom-walk",
+        kind: "locomotion",
+        priority: 40,
+        getStatus: function () { return "active"; },
+        getError: function () { return null; },
+        connect: function () { return Promise.resolve(); },
+        sample: function () {
+          if (!self._motionEnabled) return {};
+          return computeOpenRigLocomotionParams(self.stateName, self.facing, self._paramSet).smooth;
+        },
+        dispose: function () {}
+      };
       var lipSyncDriver = {
         id: "loom-lipsync",
         kind: "mic",
@@ -597,6 +660,7 @@
 
       blender.addDriver(gazeDriver);
       blender.addDriver(presetDriver);
+      blender.addDriver(walkDriver);
       blender.addDriver(lipSyncDriver);
 
       self._onContextLostBound = function (ev) {
@@ -669,7 +733,8 @@
       return;
     }
 
-    var overrides = this._blender.step(dt);
+    var loco = computeOpenRigLocomotionParams(this.stateName, this.facing, this._paramSet);
+    var overrides = this._blender.step(dt, loco.immediate);
     this._lastFrame = this._runtime.step(dt, overrides, true);
   };
 
@@ -734,6 +799,7 @@
     this._presetDriver = null;
     this._contentBounds = null;
     this._lastFrame = null;
+    this._paramSet = {};
     this._ready = false;
   };
 
@@ -761,6 +827,7 @@
   global.LoomOpenRigMath = {
     normalizeOpenRigProject: normalizeOpenRigProject,
     computeOpenRigGazeParams: computeOpenRigGazeParams,
+    computeOpenRigLocomotionParams: computeOpenRigLocomotionParams,
     computeOpenRigFraming: computeOpenRigFraming,
     matchOpenRigPreset: matchOpenRigPreset
   };
