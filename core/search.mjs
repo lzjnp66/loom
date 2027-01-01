@@ -83,14 +83,16 @@ export function createSearch({
     const tracks = [];
     for (const row of rows.slice(0, size)) {   // 咪咕 ignores pageSize, so the limit is enforced here
       if (!row || !row.id) continue;
-      tracks.push({
+      const track = {
         source,
         id: String(row.id),
         name: String(row.name || ''),
         singer: String(row.singer || ''),
         album: String(row.album || ''),
         durationMs: Number(row.durationMs) || 0,
-      });
+      };
+      if (row.mediaMid) track.mediaMid = String(row.mediaMid);
+      tracks.push(track);
     }
 
     putCache(key, tracks);
@@ -156,6 +158,7 @@ export function createSearch({
         const list = body && body.data && body.data.song && body.data.song.list;
         return (Array.isArray(list) ? list : []).map((song) => ({
           id: song.songmid,
+          mediaMid: String(song.strMediaMid || song.media_mid || (song.file && (song.file.media_mid || song.file.strMediaMid)) || ''),
           name: song.songname,
           singer: names(song.singer),
           album: song.albumname,

@@ -8,6 +8,7 @@
  * blocks costs one restart, never the wallpaper.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { types } from 'node:util';
@@ -29,6 +30,16 @@ const scriptMeta = parseScriptMeta(source);
 let handler = null;
 let httpSeq = 0;
 const pendingHttp = new Map();
+const askContext = new AsyncLocalStorage();
+const activeAsks = new Map(); // askId -> { askId, cancelled: false, httpIds: Set }
+
+function makeAbortError(message = 'request aborted') {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  err.code = 'ABORT_ERR';
+  err.noCooldown = true;
+  return err;
+}
 
 function toBuffer(value, encoding) {
   if (Buffer.isBuffer(value)) return value;
@@ -108,11 +119,25 @@ const lx = {
       cb = opts;
       opts = {};
     }
+    const ctx = askContext.getStore();
+    if (ctx && ctx.cancelled) {
+      if (typeof cb === 'function') {
+        queueMicrotask(() => askContext.run(ctx, () => cb(makeAbortError(), null)));
+      }
+      return () => {};
+    }
     const id = ++httpSeq;
+    const askId = ctx ? ctx.askId : 0;
     const binary = !!(opts && opts.binary);
-    if (typeof cb === 'function') pendingHttp.set(id, { cb, binary });
-    process.send({ type: 'http', id, url: String(url), options: plainOptions(opts) });
-    return () => { pendingHttp.delete(id); };
+    if (typeof cb === 'function') pendingHttp.set(id, { cb, binary, ctx });
+    if (ctx) ctx.httpIds.add(id);
+    process.send({ type: 'http', id, askId, url: String(url), options: plainOptions(opts) });
+    return () => {
+      const entry = pendingHttp.get(id);
+      pendingHttp.delete(id);
+      if (entry && entry.ctx) entry.ctx.httpIds.delete(id);
+      try { process.send({ type: 'http-cancel', id }); } catch { /* parent gone */ }
+    };
   },
 
   utils: {
@@ -176,12 +201,35 @@ const context = vm.createContext(sandbox);
 process.on('message', (message) => {
   if (!message || !message.type) return;
 
+  if (message.type === 'cancel-ask') {
+    const ctx = activeAsks.get(message.id);
+    if (!ctx) return;
+    ctx.cancelled = true;
+    activeAsks.delete(message.id);
+    const httpIds = Array.from(ctx.httpIds);
+    ctx.httpIds.clear();
+    for (const httpId of httpIds) {
+      const entry = pendingHttp.get(httpId);
+      pendingHttp.delete(httpId);
+      if (entry && typeof entry.cb === 'function') {
+        try { askContext.run(ctx, () => entry.cb(makeAbortError(), null)); } catch { /* ignore */ }
+      }
+    }
+    return;
+  }
+
   if (message.type === 'http-result') {
     const entry = pendingHttp.get(message.id);
     pendingHttp.delete(message.id);
     if (!entry) return;
-    const { cb, binary } = entry;
-    if (message.err) return cb(new Error(message.err), null);
+    const { cb, binary, ctx } = entry;
+    if (ctx) ctx.httpIds.delete(message.id);
+    const invoke = (fn) => (ctx ? askContext.run(ctx, fn) : fn());
+    if (ctx && ctx.cancelled) return invoke(() => cb(makeAbortError(), null));
+    if (message.err) {
+      const err = message.aborted ? makeAbortError(message.err) : new Error(message.err);
+      return invoke(() => cb(err, null));
+    }
     let body = reviveIpcBuffer(message.body);
     let raw = message.raw !== undefined ? reviveIpcBuffer(message.raw) : body;
     if (binary) {
@@ -199,20 +247,32 @@ process.on('message', (message) => {
       body,
       raw,
     };
-    return cb(null, respObj, body);
+    return invoke(() => cb(null, respObj, body));
   }
 
   if (message.type === 'ask') {
-    Promise.resolve()
-      .then(() => {
-        if (!handler) throw new Error('script did not register a request handler');
-        return handler(message.payload);
-      })
-      .then((value) => process.send({ type: 'result', id: message.id, ok: true, value: value === undefined ? null : value }))
-      .catch((error) => process.send({
-        type: 'error', id: message.id,
-        message: String((error && error.message) || error),
-      }));
+    const ctx = { askId: message.id, cancelled: false, httpIds: new Set() };
+    activeAsks.set(message.id, ctx);
+    askContext.run(ctx, () => {
+      Promise.resolve()
+        .then(() => {
+          if (!handler) throw new Error('script did not register a request handler');
+          return handler(message.payload);
+        })
+        .then((value) => {
+          activeAsks.delete(message.id);
+          if (ctx.cancelled) return;
+          process.send({ type: 'result', id: message.id, ok: true, value: value === undefined ? null : value });
+        })
+        .catch((error) => {
+          activeAsks.delete(message.id);
+          if (ctx.cancelled) return;
+          process.send({
+            type: 'error', id: message.id,
+            message: String((error && error.message) || error),
+          });
+        });
+    });
   }
 });
 
@@ -337,6 +397,8 @@ function parseScriptMeta(raw) {
 
 function scriptConsole() {
   const emit = (level) => (...args) => {
+    const ctx = askContext.getStore();
+    if (ctx && ctx.cancelled) return;
     try {
       process.send({ type: 'log', level, message: args.map((a) => {
         try { return typeof a === 'string' ? a : JSON.stringify(a); } catch { return String(a); }

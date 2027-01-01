@@ -17,12 +17,23 @@ const InitTimeoutMs = 12000;
 const AskTimeoutMs = 10000;
 const CooldownMs = 60000;
 
-export function createLx({ folder, log = () => {}, lookup = null } = {}) {
+export function createLx({
+  folder,
+  log = () => {},
+  lookup = null,
+  askTimeoutMs = AskTimeoutMs,
+  initTimeoutMs = InitTimeoutMs,
+} = {}) {
+  const effectiveAskTimeoutMs = Number.isFinite(Number(askTimeoutMs)) && Number(askTimeoutMs) > 0
+    ? Number(askTimeoutMs) : AskTimeoutMs;
+  const effectiveInitTimeoutMs = Number.isFinite(Number(initTimeoutMs)) && Number(initTimeoutMs) > 0
+    ? Number(initTimeoutMs) : InitTimeoutMs;
   const scripts = [];
   const looseFolder = folder || path.join(process.env.LOCALAPPDATA || process.cwd(), 'penguin-wall', 'lx');
   const cacheFolder = path.join(looseFolder, '.cache');
   const readyWaiters = new Set();
   let started = false;
+  let stopped = false;
 
   return { start, stop, sources, supports, waitReady, ask, candidates, askScript, reportOutcome };
 
@@ -30,6 +41,7 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
   function start() {
     if (started) return;
     started = true;
+    stopped = false;
 
     log('lx: folder=' + looseFolder);
     const entries = loadScripts(looseFolder, log);
@@ -49,10 +61,15 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
         homepage: entry.homepage,
         text: entry.text,
         sources: null,
+        knownSources: null,
         child: null,
         allowed: hostsIn(entry.text),
         restarts: 0,
         pending: new Map(),
+        inflightHttp: new Map(),
+        respawnTimer: null,
+        crashTimes: [],
+        permanentlyDead: false,
         consecutiveFails: 0,
         cooldownUntil: 0,
         lastError: '',
@@ -66,11 +83,50 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
   }
 
   function stop() {
+    stopped = true;
     for (const state of scripts) {
-      if (state.child) { try { state.child.kill(); } catch { /* already gone */ } }
+      if (state.respawnTimer) {
+        clearTimeout(state.respawnTimer);
+        state.respawnTimer = null;
+      }
+      const child = state.child;
       state.child = null;
+      abortChildHttp(state, child);
+      abortChildHttp(state, null, true);
+      if (child) {
+        rejectChildPending(state, child, state.name + ' 已停止');
+        try { child.kill(); } catch { /* already gone */ }
+      }
     }
     notifyReadyWaiters();
+  }
+
+  function abortChildHttp(state, targetChild, all = false) {
+    if (!state || !state.inflightHttp) return;
+    for (const [httpId, entry] of Array.from(state.inflightHttp.entries())) {
+      if (!all && entry.child !== targetChild) continue;
+      state.inflightHttp.delete(httpId);
+      try { entry.controller.abort(); } catch { /* ignore */ }
+    }
+  }
+
+  function abortAskHttp(state, askId) {
+    if (!state || !state.inflightHttp || !askId) return;
+    for (const [httpId, entry] of Array.from(state.inflightHttp.entries())) {
+      if (entry.askId !== askId) continue;
+      state.inflightHttp.delete(httpId);
+      try { entry.controller.abort(); } catch { /* ignore */ }
+    }
+  }
+
+  function rejectChildPending(state, targetChild, errMessage) {
+    if (!state || !state.pending) return;
+    for (const [reqId, pendingReq] of Array.from(state.pending.entries())) {
+      if (pendingReq.child !== targetChild) continue;
+      state.pending.delete(reqId);
+      clearTimeout(pendingReq.timer);
+      pendingReq.reject(new Error(errMessage));
+    }
   }
 
   function notifyReadyWaiters() {
@@ -81,9 +137,9 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
   function waitReady(timeoutMs = 5000, { signal = null } = {}) {
     if (signal && signal.aborted) return Promise.resolve(false);
-    if (!started || scripts.length === 0) return Promise.resolve(false);
+    if (!started || stopped || scripts.length === 0) return Promise.resolve(false);
     if (scripts.some((s) => s.sources !== null)) return Promise.resolve(true);
-    if (!scripts.some((s) => !!s.child)) return Promise.resolve(false);
+    if (!scripts.some((s) => !s.permanentlyDead && (!!s.child || !!s.respawnTimer))) return Promise.resolve(false);
 
     const ms = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 5000;
     return new Promise((resolve) => {
@@ -103,7 +159,7 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
       const check = () => {
         if (scripts.some((s) => s.sources !== null)) { finish(true); return; }
-        if (!scripts.some((s) => !!s.child)) { finish(false); return; }
+        if (stopped || !scripts.some((s) => !s.permanentlyDead && (!!s.child || !!s.respawnTimer))) { finish(false); return; }
       };
 
       const onAbort = () => finish(false);
@@ -115,9 +171,47 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     });
   }
 
+  function waitScriptReady(state, timeoutMs = 4000, { signal = null } = {}) {
+    if (signal && signal.aborted) return Promise.resolve(false);
+    if (!state || stopped || state.permanentlyDead) return Promise.resolve(false);
+    if (state.sources !== null) return Promise.resolve(true);
+    if (!state.child && !state.respawnTimer) return Promise.resolve(false);
+
+    const ms = Number.isFinite(Number(timeoutMs)) && Number(timeoutMs) > 0 ? Number(timeoutMs) : 4000;
+    return new Promise((resolve) => {
+      let settled = false;
+      let timer = null;
+
+      const finish = (ready) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        readyWaiters.delete(check);
+        if (signal) {
+          try { signal.removeEventListener('abort', onAbort); } catch { /* ignore */ }
+        }
+        resolve(!!ready);
+      };
+
+      const check = () => {
+        if (state.sources !== null) { finish(true); return; }
+        if (stopped || state.permanentlyDead || (!state.child && !state.respawnTimer)) { finish(false); return; }
+      };
+
+      const onAbort = () => finish(false);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      readyWaiters.add(check);
+      timer = setTimeout(() => finish(state.sources !== null), ms);
+      check();
+    });
+  }
+
   function scriptSupports(state, source, action) {
-    if (!state || !state.sources) return false;
-    const entry = state.sources[source];
+    if (!state || state.permanentlyDead) return false;
+    const caps = state.sources || (!stopped ? state.knownSources : null);
+    if (!caps) return false;
+    const entry = caps[source];
     if (!entry) return false;
     if (!action) return true;
     const actions = Array.isArray(entry) ? entry : (Array.isArray(entry.actions) ? entry.actions : null);
@@ -178,7 +272,7 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
         author: state.author || '',
         homepage: state.homepage || '',
         alive: !!state.child,
-        sources: state.sources || {},
+        sources: state.sources || state.knownSources || {},
         healthy: (state.cooldownUntil || 0) <= now,
         cooldownUntil: state.cooldownUntil || 0,
         consecutiveFails: state.consecutiveFails || 0,
@@ -189,18 +283,28 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     return out;
   }
 
-  function askScript(scriptName, source, action, info, { signal = null } = {}) {
-    if (signal && signal.aborted) return Promise.reject(makeAbortError());
+  async function askScript(scriptName, source, action, info, { signal = null } = {}) {
+    if (signal && signal.aborted) throw makeAbortError();
 
     const state = scripts.find((item) => item.name === scriptName);
     if (!state) {
-      return Promise.reject(new Error('找不到音源脚本：' + scriptName));
+      throw new Error('找不到音源脚本：' + scriptName);
+    }
+    if (stopped || state.permanentlyDead) {
+      throw new Error(state.name + ' 未运行');
     }
     if (!state.child) {
       spawn(state);
-      return Promise.reject(pending(state.name + ' 正在重启，请稍后再试'));
+    }
+    if (!state.sources) {
+      const ready = await waitScriptReady(state, Math.min(effectiveInitTimeoutMs, 4000), { signal });
+      if (signal && signal.aborted) throw makeAbortError();
+      if (!ready || !state.child || !state.sources) {
+        throw pending(state.name + ' 正在重启，请稍后再试');
+      }
     }
 
+    const activeChild = state.child;
     const id = ++askSeq;
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -230,6 +334,12 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
       const onAbort = () => {
         state.pending.delete(id);
+        abortAskHttp(state, id);
+        try {
+          if (activeChild && activeChild.connected) {
+            activeChild.send({ type: 'cancel-ask', id });
+          }
+        } catch { /* child gone */ }
         finishReject(makeAbortError());
       };
 
@@ -237,16 +347,23 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
       timer = setTimeout(() => {
         state.pending.delete(id);
-        log('lx: ' + state.name + ' timed out on ' + action + '/' + source + ', killing it');
-        try { if (state.child) state.child.kill(); } catch { /* gone */ }
-        state.child = null;
+        const deadChild = state.child;
+        log('lx: ' + state.name + ' timed out on ' + action + '/' + source + ', killing and restarting');
+        if (deadChild === activeChild) {
+          state.child = null;
+          state.sources = null;
+          abortChildHttp(state, deadChild);
+          rejectChildPending(state, deadChild, state.name + ' 超时重启中');
+          try { deadChild.kill(); } catch { /* gone */ }
+          if (!stopped && !state.permanentlyDead) spawn(state);
+        }
         reportOutcome(state.name, false, { error: 'timeout' });
-        finishReject(new Error('音源脚本超时（' + Math.round(AskTimeoutMs / 1000) + ' 秒）'));
-      }, AskTimeoutMs);
+        finishReject(new Error('音源脚本超时（' + Math.round(effectiveAskTimeoutMs / 1000) + ' 秒）'));
+      }, effectiveAskTimeoutMs);
 
-      state.pending.set(id, { resolve: finishResolve, reject: finishReject, timer });
+      state.pending.set(id, { resolve: finishResolve, reject: finishReject, timer, child: activeChild });
       try {
-        state.child.send({ type: 'ask', id, payload: { source, action, info } });
+        activeChild.send({ type: 'ask', id, payload: { source, action, info } });
       } catch (err) {
         state.pending.delete(id);
         finishReject(err instanceof Error ? err : new Error(String(err)));
@@ -302,8 +419,24 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
   // ---------------------------------------------------------------- one script
 
+  function scheduleRespawn(state, delayMs) {
+    if (stopped || state.permanentlyDead || state.child || state.respawnTimer) return;
+    state.respawnTimer = setTimeout(() => {
+      state.respawnTimer = null;
+      if (!stopped && !state.permanentlyDead && !state.child) {
+        spawn(state);
+      }
+    }, delayMs);
+  }
+
   function spawn(state) {
+    if (stopped || state.permanentlyDead || state.child) return;
+    if (state.respawnTimer) {
+      clearTimeout(state.respawnTimer);
+      state.respawnTimer = null;
+    }
     if (state.pending === undefined) state.pending = new Map();
+    if (state.inflightHttp === undefined) state.inflightHttp = new Map();
 
     let child;
     try {
@@ -318,37 +451,66 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     child.stdout.on('data', (chunk) => log('lx[' + state.name + ']: ' + String(chunk).trim()));
     child.stderr.on('data', (chunk) => log('lx[' + state.name + '] err: ' + String(chunk).trim()));
 
-    child.on('message', (message) => handleMessage(state, message));
+    child.on('message', (message) => {
+      if (state.child !== child) return;
+      handleMessage(state, child, message);
+    });
     child.on('exit', (code) => {
-      for (const [, pendingReq] of state.pending) {
-        clearTimeout(pendingReq.timer);
-        pendingReq.reject(new Error(state.name + ' 已退出'));
-      }
-      state.pending.clear();
+      abortChildHttp(state, child);
+      rejectChildPending(state, child, state.name + ' 已退出');
+      if (state.child !== child) return;
+
+      const hadInited = state.knownSources !== null;
       state.child = null;
       state.sources = null;
-      if (code !== 0 && state.restarts < 3) log('lx: ' + state.name + ' exited (code=' + code + ')');
+      if (stopped) {
+        notifyReadyWaiters();
+        return;
+      }
+
+      if (!hadInited) {
+        state.permanentlyDead = true;
+        log('lx: ' + state.name + ' exited before init (code=' + code + '), not restarting');
+        notifyReadyWaiters();
+        return;
+      }
+
+      const now = Date.now();
+      state.crashTimes = (state.crashTimes || []).filter((t) => now - t < 60000);
+      state.crashTimes.push(now);
+      if (state.crashTimes.length <= 3) {
+        const delay = 200 * Math.pow(3, state.crashTimes.length - 1);
+        log('lx: ' + state.name + ' exited (code=' + code + '), restarting in ' + delay + 'ms');
+        scheduleRespawn(state, delay);
+      } else {
+        state.permanentlyDead = true;
+        log('lx: ' + state.name + ' crashed too many times in 60s (code=' + code + '), giving up');
+      }
       notifyReadyWaiters();
     });
 
     state.ready = (async () => {
-      const deadline = Date.now() + InitTimeoutMs;
+      const deadline = Date.now() + effectiveInitTimeoutMs;
       while (Date.now() < deadline) {
         if (state.sources) return;
-        if (!state.child) return;
+        if (state.child !== child) return;
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      if (!state.sources) log('lx: ' + state.name + ' did not report any source within '
-                              + InitTimeoutMs / 1000 + 's');
+      if (!state.sources && state.child === child) {
+        log('lx: ' + state.name + ' did not report any source within '
+          + effectiveInitTimeoutMs / 1000 + 's');
+      }
     })();
   }
 
-  function handleMessage(state, message) {
+  function handleMessage(state, child, message) {
     if (!message || !message.type) return;
 
     if (message.type === 'inited') {
       const payload = message.payload || {};
       state.sources = payload.sources || {};
+      state.knownSources = state.sources;
+      state.permanentlyDead = false;
       const names = Object.keys(state.sources);
       log('lx: ' + state.name + (state.version ? ' ' + state.version : '') + ' ready, sources='
           + (names.length ? names.join(',') : 'none') + (payload.status === false ? ' (status=false)' : ''));
@@ -367,8 +529,17 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
       return;
     }
 
+    if (message.type === 'http-cancel') {
+      const entry = state.inflightHttp.get(message.id);
+      if (entry) {
+        state.inflightHttp.delete(message.id);
+        try { entry.controller.abort(); } catch { /* ignore */ }
+      }
+      return;
+    }
+
     if (message.type === 'http') {
-      forward(state, message);
+      forward(state, child, message);
       return;
     }
 
@@ -389,12 +560,17 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
 
   // ---------------------------------------------------------------- network
 
-  function forward(state, message) {
+  function forward(state, child, message) {
     const reply = (payload) => {
-      if (!state.child) return;
-      try { state.child.send(Object.assign({ type: 'http-result', id: message.id }, payload)); }
+      if (state.child !== child || !child || !child.connected) return;
+      try { child.send(Object.assign({ type: 'http-result', id: message.id }, payload)); }
       catch { /* child gone */ }
     };
+
+    const askId = Number(message.askId) || 0;
+    if (askId > 0 && !state.pending.has(askId)) {
+      return reply({ err: 'request aborted', aborted: true });
+    }
 
     let url;
     try { url = new URL(message.url); }
@@ -443,12 +619,16 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
     const followRedirect = maxRedirects > 0;
     const timeoutMs = Math.min(Math.max(Number(rawOpts.timeout) || 10000, 100), 20000);
 
+    const controller = new AbortController();
+    state.inflightHttp.set(message.id, { askId, controller, child });
+
     requestTransport(url.toString(), {
       method,
       headers: reqHeaders,
       body: reqBody,
       timeoutMs,
       lookup,
+      signal: controller.signal,
       followRedirect,
       maxRedirects,
       maxBytes: MaxBody,
@@ -459,6 +639,7 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
       allowLoopback,
     }).then(
       (result) => {
+        state.inflightHttp.delete(message.id);
         const bytes = result.rawBuffer ? result.rawBuffer.length : 0;
         if (rawOpts.binary) {
           reply({
@@ -483,7 +664,12 @@ export function createLx({ folder, log = () => {}, lookup = null } = {}) {
           });
         }
       },
-      (error) => reply({ err: String((error && error.message) || error) }),
+      (error) => {
+        state.inflightHttp.delete(message.id);
+        const aborted = !!(error && (error.name === 'AbortError' || error.code === 'ABORT_ERR'))
+          || controller.signal.aborted;
+        reply({ err: String((error && error.message) || error), aborted });
+      },
     );
   }
 }

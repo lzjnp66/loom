@@ -594,3 +594,82 @@ test('createProxy: auto-infers Referer for music.126.net when ref= query param i
     await fwdProxy.close();
   }
 });
+
+test('QQ mediaMid / strMediaMid passthrough across search, resolver, and /v1/lx/url', async () => {
+  // 1. createMusicResolver passes mediaMid, strMediaMid, and meta.strMediaMid when present (and omits when absent)
+  const capturedMusicInfos = [];
+  const resolver = createMusicResolver({
+    lx: {
+      supports: () => true,
+      candidates: () => ['TxScript'],
+      async askScript(_name, _src, _action, { musicInfo }) {
+        capturedMusicInfos.push(musicInfo);
+        return 'https://cdn.example.com/tx.mp3';
+      },
+      reportOutcome() {},
+    },
+    probeAudioUrl: async () => ({ ok: true, statusCode: 200, contentType: 'audio/mpeg' }),
+  });
+
+  await resolver.resolve({
+    track: { source: 'tx', id: '003N7EbT2mUdPG', mediaMid: '002MediaMidABC', name: '愿与愁', singer: '林俊杰' },
+    autoSwitch: false,
+  });
+  await resolver.resolve({
+    track: { source: 'tx', id: '000NoMediaMid', name: '普通歌曲', singer: '歌手' },
+    autoSwitch: false,
+  });
+
+  assert.equal(capturedMusicInfos[0].mediaMid, '002MediaMidABC');
+  assert.equal(capturedMusicInfos[0].strMediaMid, '002MediaMidABC');
+  assert.deepEqual(capturedMusicInfos[0].meta, { songmid: '003N7EbT2mUdPG', strMediaMid: '002MediaMidABC' });
+  assert.equal('mediaMid' in capturedMusicInfos[1], false);
+  assert.equal('strMediaMid' in capturedMusicInfos[1], false);
+  assert.equal('meta' in capturedMusicInfos[1], false);
+
+  // 2. createSearch().search('tx') extracts strMediaMid and file.media_mid into track.mediaMid
+  const search = createSearch({
+    getJson: async () => ({
+      data: {
+        song: {
+          list: [
+            { songmid: 'Q1', strMediaMid: 'M1', songname: 'A', singer: [{ name: 'S1' }], albumname: 'AL1', interval: 200 },
+            { songmid: 'Q2', file: { media_mid: 'M2' }, songname: 'B', singer: [{ name: 'S2' }], albumname: 'AL2', interval: 210 },
+            { songmid: 'Q3', songname: 'C', singer: [{ name: 'S3' }], albumname: 'AL3', interval: 220 },
+          ],
+        },
+      },
+    }),
+  });
+  const searchRes = await search.search('tx', 'test', 5);
+  assert.equal(searchRes.tracks[0].mediaMid, 'M1');
+  assert.equal(searchRes.tracks[1].mediaMid, 'M2');
+  assert.equal('mediaMid' in searchRes.tracks[2], false);
+
+  // 3. GET /v1/lx/url forwards mediaMid, strMediaMid, and meta.strMediaMid to lx.ask
+  let seenLxAskInfo = null;
+  const TOKEN = 'mid-token';
+  const api = createApi({
+    store: makeMemoryStore(),
+    token: TOKEN,
+    startedAt: Date.now(),
+    version: 'test',
+    lx: {
+      sources: () => [],
+      async ask(_src, _action, info) {
+        seenLxAskInfo = info;
+        return 'https://cdn.example.com/ok.mp3';
+      },
+    },
+  });
+  const srv = await startServer(api);
+  try {
+    const resp = await fetch(`${srv.base}/v1/lx/url?token=${TOKEN}&source=tx&id=003N7EbT2mUdPG&mediaMid=009StrMid`);
+    assert.equal(resp.status, 200);
+    assert.equal(seenLxAskInfo.musicInfo.mediaMid, '009StrMid');
+    assert.equal(seenLxAskInfo.musicInfo.strMediaMid, '009StrMid');
+    assert.deepEqual(seenLxAskInfo.musicInfo.meta, { songmid: '003N7EbT2mUdPG', strMediaMid: '009StrMid' });
+  } finally {
+    await srv.close();
+  }
+});

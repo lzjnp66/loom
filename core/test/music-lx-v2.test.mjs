@@ -932,3 +932,188 @@ send(EVENT_NAMES.inited, {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('lx.mjs lifecycle: timeout auto-respawn, post-init crash auto-respawn, and pre-init fatal does not loop', async () => {
+  const dir = makeTempDir('loom-lx-heal-');
+  fs.writeFileSync(path.join(dir, '01-heal.js'), `
+// @name HealSource
+const { EVENT_NAMES, on, send } = lx;
+on(EVENT_NAMES.request, async ({ info }) => {
+  if (info && info.mode === 'hang') {
+    await new Promise(() => {});
+  }
+  if (info && info.mode === 'crash') {
+    setTimeout(() => { throw new Error('post-init boom'); }, 10);
+    await new Promise((r) => setTimeout(r, 1500));
+  }
+  return 'https://cdn.example.com/healed.mp3';
+});
+send(EVENT_NAMES.inited, {
+  status: true,
+  sources: { tx: { actions: ['musicUrl'] } },
+});
+`, 'utf8');
+
+  const lx = createLx({ folder: dir, askTimeoutMs: 250, initTimeoutMs: 4000 });
+  const badDir = makeTempDir('loom-lx-bad-');
+  fs.writeFileSync(path.join(badDir, '01-bad.js'), `
+// @name BrokenInitSource
+throw new Error('broken on load');
+`, 'utf8');
+
+  const logs = [];
+  const badLx = createLx({ folder: badDir, log: (m) => logs.push(m), initTimeoutMs: 2000 });
+  try {
+    lx.start();
+    assert.equal(await lx.waitReady(4000), true);
+
+    // 1. Timeout kills and immediately respawns; knownSources keeps script discoverable
+    await assert.rejects(() => lx.ask('tx', 'musicUrl', { mode: 'hang' }), /超时/);
+    assert.equal(lx.supports('tx', 'musicUrl'), true, 'supports() must remain true while respawning after timeout');
+    assert.deepEqual(lx.candidates('tx', 'musicUrl'), ['HealSource']);
+
+    const healedAfterTimeout = await lx.ask('tx', 'musicUrl', { mode: 'ok' });
+    assert.equal(healedAfterTimeout, 'https://cdn.example.com/healed.mp3');
+
+    // 2. Post-init crash triggers delayed respawn and recovers
+    await assert.rejects(() => lx.ask('tx', 'musicUrl', { mode: 'crash' }), /已退出/);
+    assert.equal(lx.supports('tx', 'musicUrl'), true, 'supports() must remain true after post-init crash');
+    const healedAfterCrash = await lx.ask('tx', 'musicUrl', { mode: 'ok' });
+    assert.equal(healedAfterCrash, 'https://cdn.example.com/healed.mp3');
+
+    // 3. Pre-init fatal marks script permanentlyDead and does not restart loop
+    badLx.start();
+    const badReady = await badLx.waitReady(2000);
+    assert.equal(badReady, false);
+    await new Promise((r) => setTimeout(r, 350));
+    const preInitLogs = logs.filter((line) => line.includes('exited before init'));
+    assert.equal(preInitLogs.length, 1, 'pre-init fatal script must exit once without restarting');
+    assert.equal(badLx.supports('tx', 'musicUrl'), false);
+    await assert.rejects(() => badLx.ask('tx', 'musicUrl', {}), /没有能处理|未运行/);
+  } finally {
+    lx.stop();
+    badLx.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(badDir, { recursive: true, force: true });
+  }
+});
+
+test('lx.mjs & lx-host: AbortSignal cancels in-flight HTTP request, stops chained calls, sets noCooldown, and preserves sibling request', async () => {
+  let slowStartedResolve = null;
+  const slowStarted = new Promise((resolve) => { slowStartedResolve = resolve; });
+  let slowClosedEarly = false;
+  let step2Hits = 0;
+
+  const srv = await startServer((req, res) => {
+    if (req.url === '/slow-1') {
+      if (slowStartedResolve) { slowStartedResolve(); slowStartedResolve = null; }
+      const timer = setTimeout(() => {
+        if (!res.destroyed && !res.writableEnded) {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.end('late-slow');
+        }
+      }, 4000);
+      req.on('close', () => {
+        clearTimeout(timer);
+        if (!res.writableEnded) slowClosedEarly = true;
+      });
+      return;
+    }
+    if (req.url === '/step-2') {
+      step2Hits++;
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('should-not-run');
+      return;
+    }
+    if (req.url === '/fast') {
+      setTimeout(() => {
+        if (!res.destroyed && !res.writableEnded) {
+          res.writeHead(200, { 'content-type': 'text/plain' });
+          res.end('fast-ok');
+        }
+      }, 80);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  const dir = makeTempDir('loom-lx-cancel-');
+  const scriptText = `
+// @name CancelChainSource
+const { EVENT_NAMES, on, send, request } = lx;
+const observed = [];
+function reqAsync(url, opts) {
+  return new Promise((resolve, reject) => {
+    request(url, opts || { timeout: 5000 }, (err, resp) => (err ? reject(err) : resolve(resp)));
+  });
+}
+on(EVENT_NAMES.request, async ({ info }) => {
+  if (info && info.mode === 'inspect-observed') {
+    return observed;
+  }
+  if (info && info.mode === 'cancel-chain') {
+    try {
+      await reqAsync('${srv.base}/slow-1');
+    } catch (err) {
+      observed.push({ code: err && err.code, name: err && err.name, noCooldown: !!(err && err.noCooldown) });
+      // Chained request inside cancelled ask context must NOT hit server
+      try {
+        await reqAsync('${srv.base}/step-2');
+      } catch (err2) {
+        observed.push({ step2Code: err2 && err2.code, step2NoCooldown: !!(err2 && err2.noCooldown) });
+      }
+      throw err;
+    }
+    return 'unexpected';
+  }
+  const resp = await reqAsync('${srv.base}/fast');
+  return 'https://cdn.example.com/' + resp.body + '.mp3';
+});
+send(EVENT_NAMES.inited, {
+  status: true,
+  sources: { wy: { actions: ['musicUrl'] } },
+});
+`;
+  fs.writeFileSync(path.join(dir, 'cancel-chain.js'), scriptText, 'utf8');
+
+  const prevProxy = process.env.PENGUIN_HTTP_PROXY;
+  process.env.PENGUIN_HTTP_PROXY = 'off';
+  const lx = createLx({ folder: dir });
+  try {
+    lx.start();
+    assert.equal(await lx.waitReady(4000), true);
+
+    const ac = new AbortController();
+    const cancelledReq = lx.askScript('CancelChainSource', 'wy', 'musicUrl', { mode: 'cancel-chain' }, { signal: ac.signal });
+    const fastReq = lx.askScript('CancelChainSource', 'wy', 'musicUrl', { mode: 'fast' });
+
+    await slowStarted;
+    ac.abort();
+
+    await assert.rejects(() => cancelledReq, { code: 'ABORT_ERR' });
+    const fastUrl = await fastReq;
+    assert.equal(fastUrl, 'https://cdn.example.com/fast-ok.mp3');
+
+    // Allow close & microtask callbacks to settle
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(slowClosedEarly, true, '/slow-1 upstream connection must close early on abort');
+    assert.equal(step2Hits, 0, '/step-2 must never be requested after ask cancellation');
+
+    const observed = await lx.askScript('CancelChainSource', 'wy', 'musicUrl', { mode: 'inspect-observed' });
+    assert.ok(observed.length >= 2, 'expected cancelled errors to be observed inside script');
+    assert.equal(observed[0].code, 'ABORT_ERR');
+    assert.equal(observed[0].name, 'AbortError');
+    assert.equal(observed[0].noCooldown, true);
+    assert.equal(observed[1].step2Code, 'ABORT_ERR');
+    assert.equal(observed[1].step2NoCooldown, true);
+    assert.equal(lx.sources().find((s) => s.name === 'CancelChainSource').alive, true);
+  } finally {
+    if (prevProxy === undefined) delete process.env.PENGUIN_HTTP_PROXY;
+    else process.env.PENGUIN_HTTP_PROXY = prevProxy;
+    lx.stop();
+    if (typeof srv.server.closeAllConnections === 'function') srv.server.closeAllConnections();
+    await srv.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -492,6 +492,11 @@ export function createMusicResolver({
       singer: trackObj.singer || '',
       album: trackObj.album || '',
     };
+    if (trackObj.mediaMid) {
+      musicInfo.mediaMid = trackObj.mediaMid;
+      musicInfo.strMediaMid = trackObj.mediaMid;
+      musicInfo.meta = { songmid: trackObj.id, strMediaMid: trackObj.mediaMid };
+    }
     if (trackObj.durationMs > 0) {
       musicInfo.interval = Math.round(trackObj.durationMs / 1000);
     }

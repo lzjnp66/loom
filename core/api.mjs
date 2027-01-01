@@ -1887,9 +1887,15 @@ function readJson(req, limit) {
 /** Query params -> the musicInfo object LX hands to a script. Only what the caller sent. */
 function musicInfoOf(params) {
   const info = {};
-  for (const key of ['id', 'songmid', 'hash', 'name', 'singer', 'album', 'albumName', 'albumId', 'interval']) {
+  for (const key of ['id', 'songmid', 'hash', 'mediaMid', 'strMediaMid', 'name', 'singer', 'album', 'albumName', 'albumId', 'interval']) {
     const value = params.get(key);
     if (value !== null && value !== '') info[key] = value;
+  }
+  const mid = info.mediaMid || info.strMediaMid || '';
+  if (mid) {
+    info.mediaMid = mid;
+    info.strMediaMid = mid;
+    info.meta = { songmid: info.songmid || info.id || '', strMediaMid: mid };
   }
   return info;
 }
